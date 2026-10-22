@@ -125,15 +125,18 @@ def summarize_event_addons(
     prompt = (
         f"Event add-on fulfilment data for {event.name}: {safe_addons}. "
         f"There are {payload.confirmed_participants} confirmed participants in total. "
-        "Write a concise add-on preparation brief using exactly three headings: Prepare, Coordinate, Double-check. "
-        "Under each heading write at most two short bullets. Keep the entire answer under 120 words. "
-        "Prepare: state the recorded add-on quantities and sizes. Coordinate: suggest assigning distribution roles and confirming supplier quantities and delivery. "
-        "Double-check: suggest separately confirming any additional portions needed for volunteers, organizers, officials or vendors; these people are not included in the supplied add-on quantities. Never invent a buffer or headcount. "
+        "Write a concise add-on preparation summary with exactly these headings: Overview, Preparation, Needs Attention. "
+        "Keep the entire answer under 140 words. Overview must state the confirmed participant count and number of add-on types. "
+        "Preparation must include every supplied add-on name, its exact total quantity, option counts when present, and one relevant preparation action. "
+        "Use direct actions such as 'Prepare 3 extra breakfast portions' or 'Sort 45 T-shirts by size'. "
+        "Needs Attention must be omitted or say 'None identified' unless the supplied data contains a genuine missing selection or discrepancy. "
+        "The supplied add-on records are the source of truth. Do not write generic supplier, volunteer, police, medical, permission or event advice. "
+        "Do not introduce any add-on, item, size, quantity, role, vendor, date, place, contact or percentage that is not supplied. "
         "Never output templates, placeholders, bracketed fields, dates, contacts, locations or names that were not supplied. "
         "Do not discuss police, permissions or medical requirements: this brief concerns add-on preparation only. "
         "Separate confirmed facts from suggestions. Never claim that a volunteer, vendor, police support, medical team, permission, delivery, or arrangement has been confirmed unless it appears in the supplied data. "
         "Quantities are items, not people. Do not calculate participant adoption percentages or claim all participants selected an add-on. "
-        "Mention the most important quantities and option counts. Use only supplied facts."
+        "Mention the important quantities and option counts. Use only supplied facts. If there is one add-on, focus the whole brief on that add-on."
     )
     lease_id: UUID | None = None
     try:
@@ -141,7 +144,19 @@ def summarize_event_addons(
         lease_id = acquire_inference_lease(db, purpose="addon-summary", organization_id=event.organization_id)
         db.commit()
         result = generate_prompt(load_config(), prompt, max_output_tokens=240)
-        return {"summary": str(result["response"]).strip()}
+        summary = str(result["response"]).strip()
+        # Keep the factual preparation line visible even if the small local model
+        # spends too much of its short response on generic coordination advice.
+        factual_lines = []
+        for addon in safe_addons:
+            if addon["name"].casefold() in summary.casefold():
+                continue
+            option_text = ", ".join(f"{option['name']}: {option['count']}" for option in addon["options"])
+            suffix = f" ({option_text})" if option_text else ""
+            factual_lines.append(f"- {addon['name']}: prepare {addon['total_quantity']} total{suffix}")
+        if factual_lines:
+            summary = "Prepare:\n" + "\n".join(factual_lines) + "\n\n" + summary
+        return {"summary": summary}
     except (RateLimitExceeded, AiInferenceBusy, DiagnosticError) as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
