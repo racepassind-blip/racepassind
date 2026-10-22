@@ -121,6 +121,7 @@ def summarize_event_addons(
     safe_addons = [{
         "name": str(item.get("name", "Add-on"))[:120],
         "total_quantity": int(item.get("total_quantity", 0)),
+        "registration_count": int(item.get("registration_count", 0)),
         "options": [{"name": str(option.get("name", ""))[:80], "count": int(option.get("count", 0))} for option in item.get("options", [])[:30]],
     } for item in payload.addons[:50]]
     prompt = (
@@ -128,11 +129,11 @@ def summarize_event_addons(
         "Think like a careful event organizer preparing only the confirmed add-ons listed in the data. "
         "Your job is to turn verified quantities into a short preparation note, not to design the event or invent supplies. "
         f"Input data (authoritative): event_name={event.name!r}; confirmed_participants={payload.confirmed_participants}; addons={safe_addons}. "
-        "Write a concise add-on preparation summary with exactly these headings: Overview, Preparation, Needs Attention. "
-        "Keep the entire answer under 140 words. Overview must state the confirmed participant count and number of add-on types. "
-        "Preparation must include every supplied add-on name, its exact total quantity, option counts when present, and one relevant preparation action. "
+        "Act as a practical event operations assistant. Write concise add-on guidance with exactly these headings: What this means, Action plan, Checks. "
+        "Keep the answer under 160 words. What this means should explain the relationship between confirmed participants, registrations selecting each add-on, and total quantity without repeating every KPI card. "
+        "Action plan must include every supplied add-on name, its exact total quantity, option counts when present, and one useful preparation or distribution action. "
         "Use direct actions such as 'Prepare 3 extra breakfast portions' or 'Sort 45 T-shirts by size'. "
-        "Needs Attention must be omitted or say 'None identified' unless the supplied data contains a genuine missing selection or discrepancy. "
+        "Checks must be omitted when there is no genuine missing selection or discrepancy. Never write 'None identified'. "
         "The supplied add-on records are the source of truth. Do not write generic supplier, volunteer, police, medical, permission or event advice. "
         "Do not introduce any add-on, item, size, quantity, role, vendor, date, place, contact or percentage that is not supplied. "
         "Never output templates, placeholders, bracketed fields, dates, contacts, locations or names that were not supplied. "
@@ -158,10 +159,7 @@ def summarize_event_addons(
         mentions_known_addon = any(name in summary.casefold() for name in generated_names)
         if not mentions_known_addon or not generated_numbers.issubset(allowed_numbers):
             summary = (
-                f"Overview:\n- {payload.confirmed_participants} confirmed participants. "
-                f"{len(safe_addons)} add-on type requires preparation.\n\n"
-                "Preparation:\n" + "\n".join(f"- Prepare {addon['total_quantity']} {addon['name']}" for addon in safe_addons) +
-                "\n\nNeeds Attention:\n- None identified from the supplied add-on data."
+                "Action plan:\n" + "\n".join(f"- Prepare {addon['total_quantity']} {addon['name']}" for addon in safe_addons)
             )
         # Keep the factual preparation line visible even if the small local model
         # spends too much of its short response on generic coordination advice.
