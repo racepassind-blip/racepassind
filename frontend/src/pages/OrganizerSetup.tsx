@@ -269,7 +269,7 @@ const OrganizerSetup = ({ embedded = false }: OrganizerSetupProps) => {
 
         </div>
         <div id="organization-panel-verification" role="tabpanel" aria-labelledby="organization-tab-verification" hidden={section !== "verification"}>
-          {organization ? <PaidVerification organizationId={organization.id} onStatusChange={setVerificationStatus} /> : <p className="p-6 text-sm text-muted-foreground">{loading ? "Loading organization…" : "Organization details could not be loaded. Reload to try again."}</p>}
+          {organization ? <PaidVerification organizationId={organization.id} organizationName={organization.name} onStatusChange={setVerificationStatus} /> : <p className="p-6 text-sm text-muted-foreground">{loading ? "Loading organization…" : "Organization details could not be loaded. Reload to try again."}</p>}
         </div>
       </div>
   );
