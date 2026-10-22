@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.sports import get_adapter
 
 import datetime as dt
+import re
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -123,8 +124,10 @@ def summarize_event_addons(
         "options": [{"name": str(option.get("name", ""))[:80], "count": int(option.get("count", 0))} for option in item.get("options", [])[:30]],
     } for item in payload.addons[:50]]
     prompt = (
-        f"Event add-on fulfilment data for {event.name}: {safe_addons}. "
-        f"There are {payload.confirmed_participants} confirmed participants in total. "
+        "You are the SportPass India event organizer's fulfilment assistant. "
+        "Think like a careful event organizer preparing only the confirmed add-ons listed in the data. "
+        "Your job is to turn verified quantities into a short preparation note, not to design the event or invent supplies. "
+        f"Input data (authoritative): event_name={event.name!r}; confirmed_participants={payload.confirmed_participants}; addons={safe_addons}. "
         "Write a concise add-on preparation summary with exactly these headings: Overview, Preparation, Needs Attention. "
         "Keep the entire answer under 140 words. Overview must state the confirmed participant count and number of add-on types. "
         "Preparation must include every supplied add-on name, its exact total quantity, option counts when present, and one relevant preparation action. "
@@ -136,7 +139,8 @@ def summarize_event_addons(
         "Do not discuss police, permissions or medical requirements: this brief concerns add-on preparation only. "
         "Separate confirmed facts from suggestions. Never claim that a volunteer, vendor, police support, medical team, permission, delivery, or arrangement has been confirmed unless it appears in the supplied data. "
         "Quantities are items, not people. Do not calculate participant adoption percentages or claim all participants selected an add-on. "
-        "Mention the important quantities and option counts. Use only supplied facts. If there is one add-on, focus the whole brief on that add-on."
+        "Mention the important quantities and option counts. Use only supplied facts. If there is one add-on, focus the whole brief on that add-on. "
+        "For example, if the input contains only Extra breakfast quantity 3, write only about 3 Extra breakfast portions. Never add T-shirts, bottles, maps, first-aid kits or any other item unless it appears in addons."
     )
     lease_id: UUID | None = None
     try:
@@ -145,6 +149,20 @@ def summarize_event_addons(
         db.commit()
         result = generate_prompt(load_config(), prompt, max_output_tokens=240)
         summary = str(result["response"]).strip()
+        allowed_numbers = {str(payload.confirmed_participants)}
+        for addon in safe_addons:
+            allowed_numbers.add(str(addon["total_quantity"]))
+            allowed_numbers.update(str(option["count"]) for option in addon["options"])
+        generated_numbers = set(re.findall(r"(?<![A-Za-z])\d+(?![A-Za-z])", summary))
+        generated_names = {addon["name"].casefold() for addon in safe_addons}
+        mentions_known_addon = any(name in summary.casefold() for name in generated_names)
+        if not mentions_known_addon or not generated_numbers.issubset(allowed_numbers):
+            summary = (
+                f"Overview:\n- {payload.confirmed_participants} confirmed participants. "
+                f"{len(safe_addons)} add-on type requires preparation.\n\n"
+                "Preparation:\n" + "\n".join(f"- Prepare {addon['total_quantity']} {addon['name']}" for addon in safe_addons) +
+                "\n\nNeeds Attention:\n- None identified from the supplied add-on data."
+            )
         # Keep the factual preparation line visible even if the small local model
         # spends too much of its short response on generic coordination advice.
         factual_lines = []
