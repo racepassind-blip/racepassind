@@ -136,7 +136,7 @@ def summarize_event_addons(
         enforce_ai_rewrite_limit(db, organization_id=str(event.organization_id))
         lease_id = acquire_inference_lease(db, purpose="addon-summary", organization_id=event.organization_id)
         db.commit()
-        result = generate_prompt(load_config(), prompt)
+        result = generate_prompt(load_config(), prompt, max_output_tokens=240)
         return {"summary": str(result["response"]).strip()}
     except (RateLimitExceeded, AiInferenceBusy, DiagnosticError) as exc:
         db.rollback()

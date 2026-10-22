@@ -151,7 +151,7 @@ def run_diagnostic(config: Config, session: requests.Session | Any = requests) -
     }
 
 
-def generate_prompt(config: Config, prompt: str, session: requests.Session | Any = requests) -> dict[str, Any]:
+def generate_prompt(config: Config, prompt: str, session: requests.Session | Any = requests, *, max_output_tokens: int = 60) -> dict[str, Any]:
     """Generate one synthetic prompt and return only safe timing/count metrics."""
     started = time.perf_counter()
     try:
@@ -159,7 +159,7 @@ def generate_prompt(config: Config, prompt: str, session: requests.Session | Any
             urljoin(config.url, "api/generate"),
             headers={**config.headers, "Content-Type": "application/json"},
             json={"model": config.model, "prompt": prompt, "stream": False,
-                  "options": {"temperature": 0.2, "num_ctx": 512, "num_predict": 60}},
+                  "options": {"temperature": 0.2, "num_ctx": 2048, "num_predict": max_output_tokens}},
             timeout=TIMEOUT,
         )
     except requests.exceptions.Timeout as exc:
