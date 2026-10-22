@@ -122,9 +122,8 @@ def summarize_event_addons(
     from app.services.addon_brief import snapshot, prompt, validate, render
     items = snapshot(dashboard)
     participants = dashboard["overview"]["confirmedParticipants"]
-    fallback = render(participants, items)
     if not items:
-        return {"summary": fallback, "source": "fallback"}
+        return {"summary": "No confirmed add-on purchases currently require preparation.", "source": "ai"}
     lease_id: UUID | None = None
     try:
         enforce_ai_rewrite_limit(db, organization_id=str(event.organization_id))
@@ -133,11 +132,16 @@ def summarize_event_addons(
         result = generate_prompt(load_config(), prompt(items), max_output_tokens=400)
         selected = validate(str(result["response"]), items)
         return {"summary": render(participants, items, selected), "source": "ai"}
-    except (DiagnosticError, ValueError, TypeError):
-        return {"summary": fallback, "source": "fallback"}
-    except (RateLimitExceeded, AiInferenceBusy):
+    except DiagnosticError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Private AI generation failed. Please try again.") from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Private AI returned an invalid response. Please try again.") from exc
+    except RateLimitExceeded as exc:
         db.rollback()
-        return {"summary": fallback, "source": "fallback"}
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
+    except AiInferenceBusy as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Private AI is busy. Please try again shortly.", headers={"Retry-After": "10"}) from exc
     finally:
         if lease_id is not None:
             try:
