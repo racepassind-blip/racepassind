@@ -36,3 +36,5 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Prepare 3", text)
         with self.assertRaises(ValueError):
             validate_brief("7 participants selected Extra breakfast and 45 shirts.", 7, self.items)
+        with self.assertRaises(ValueError):
+            validate_brief("Confirm breakfast orders for all participants and prepare 3 Extra breakfast.", 7, self.items)

@@ -133,7 +133,12 @@ def summarize_event_addons(
         # a short briefing and does not need the diagnostic script's larger cap.
         result = generate_prompt(load_config(), prompt(items), max_output_tokens=180)
         summary = validate_brief(result["response"], participants, items)
-        return {"summary": summary, "source": "ai"}
+        facts = " ".join(
+            f"{participants} participants are confirmed. {item['registrations']} registrations selected "
+            f"{item['name']}, so prepare exactly {item['quantity']} units."
+            for item in items
+        )
+        return {"summary": facts + "\n\n" + summary, "source": "ai"}
     except DiagnosticError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Private AI generation failed. Please try again.") from exc
     except (ValueError, TypeError) as exc:

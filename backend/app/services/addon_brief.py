@@ -18,9 +18,11 @@ def snapshot(dashboard):
 
 
 def prompt(items):
-    return ("You are a practical assistant for a sports event organizer. Write a short, friendly briefing "
-            "using only the supplied confirmed add-on data. Start by explaining the participant and add-on "
-            "numbers. Then give a short 'Next actions' section with concrete preparation, packing, sorting, "
+    return ("You are a practical assistant for a sports event organizer. Write only a short 'Next actions' "
+            "and 'Keep in mind' briefing using the supplied confirmed add-on data. The recorded add-on "
+            "quantity is the only quantity to prepare. Never prepare or order an add-on for all participants. "
+            "Do not assume the standard ticket includes or excludes any meal. Do not tell the organizer to "
+            "confirm or order anything beyond the supplied add-on quantity. Give concrete preparation, packing, sorting, "
             "or handover actions for the named add-ons. End with a short 'Keep in mind' section saying that "
             "volunteers, officials, organizers, or vendors are not included unless separately recorded. "
             "Do not invent items, quantities, options, dates, suppliers, promises, or event requirements. "
@@ -34,6 +36,13 @@ def validate_brief(raw, participants, items):
         raise ValueError("Invalid brief")
     text = raw.strip()
     lowered = text.casefold()
+    forbidden = (
+        "for all participants", "for everyone", "all participants", "all attendees",
+        "confirm breakfast orders", "order breakfast for", "prepare breakfast for all",
+        "order for all", "order supplies for all",
+    )
+    if any(phrase in lowered for phrase in forbidden):
+        raise ValueError("Brief expanded an add-on beyond its recorded quantity")
     if any(item["name"].casefold() not in lowered for item in items):
         raise ValueError("Brief omitted an add-on")
     allowed_numbers = {str(participants)}
