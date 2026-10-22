@@ -129,7 +129,9 @@ def summarize_event_addons(
         enforce_ai_rewrite_limit(db, organization_id=str(event.organization_id))
         lease_id = acquire_inference_lease(db, purpose="addon-summary", organization_id=event.organization_id)
         db.commit()
-        result = generate_prompt(load_config(), prompt(items), max_output_tokens=400)
+        # Keep the response small for the home CPU model; the prompt asks for
+        # a short briefing and does not need the diagnostic script's larger cap.
+        result = generate_prompt(load_config(), prompt(items), max_output_tokens=180)
         summary = validate_brief(result["response"], participants, items)
         return {"summary": summary, "source": "ai"}
     except DiagnosticError as exc:
