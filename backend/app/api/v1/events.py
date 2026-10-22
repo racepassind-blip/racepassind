@@ -118,66 +118,26 @@ def summarize_event_addons(
 ) -> dict[str, str]:
     """Summarize sanitized add-on totals; no participant data is sent to AI."""
     event = get_authorized_event(db, user, event_id)
-    safe_addons = [{
-        "name": str(item.get("name", "Add-on"))[:120],
-        "total_quantity": int(item.get("total_quantity", 0)),
-        "registration_count": int(item.get("registration_count", 0)),
-        "options": [{"name": str(option.get("name", ""))[:80], "count": int(option.get("count", 0))} for option in item.get("options", [])[:30]],
-    } for item in payload.addons[:50]]
-    prompt = (
-        "You are the SportPass India event organizer's fulfilment assistant. "
-        "Think like a careful event organizer preparing only the confirmed add-ons listed in the data. "
-        "Your job is to turn verified quantities into a short preparation note, not to design the event or invent supplies. "
-        f"Input data (authoritative): event_name={event.name!r}; confirmed_participants={payload.confirmed_participants}; addons={safe_addons}. "
-        "Act as a practical event operations assistant speaking directly to the organizer. Start with a short briefing that begins with the confirmed participant count and explains how many registrations selected each add-on and what quantity that means. "
-        "Then use exactly two short headings: Next actions and Keep in mind. Keep the answer under 180 words. "
-        "Next actions must include specific actions based on the supplied add-on names, quantities and options: what to prepare, separate, sort, pack or distribute. "
-        "Keep in mind may mention that volunteers, officials, organizers or vendors are not included in participant add-on quantities, but phrase this as a conditional check rather than an invented requirement. "
-        "Do not repeat KPI labels as a list. Make the briefing explain what the numbers mean and what the organizer should do next. "
-        "Use direct, useful actions such as 'Prepare 3 extra breakfast portions and keep them separate for add-on distribution' or 'Sort 45 T-shirts by size before pickup'. "
-        "Checks must be omitted when there is no genuine missing selection or discrepancy. Never write 'None identified'. "
-        "The supplied add-on records are the source of truth. Do not write generic supplier, volunteer, police, medical, permission or event advice. "
-        "Do not introduce any add-on, item, size, quantity, role, vendor, date, place, contact or percentage that is not supplied. "
-        "Never output templates, placeholders, bracketed fields, dates, contacts, locations or names that were not supplied. "
-        "Do not discuss police, permissions or medical requirements: this brief concerns add-on preparation only. "
-        "Separate confirmed facts from suggestions. Never claim that a volunteer, vendor, police support, medical team, permission, delivery, or arrangement has been confirmed unless it appears in the supplied data. "
-        "Quantities are items, not people. Do not calculate participant adoption percentages or claim all participants selected an add-on. "
-        "Mention the important quantities and option counts. Use only supplied facts. If there is one add-on, focus the whole brief on that add-on. "
-        "For example, if the input contains only Extra breakfast quantity 3, write only about 3 Extra breakfast portions. Never add T-shirts, bottles, maps, first-aid kits or any other item unless it appears in addons."
-    )
+    dashboard = build_organizer_event_dashboard(db, user, event)
+    from app.services.addon_brief import snapshot, prompt, validate, render
+    items = snapshot(dashboard)
+    participants = dashboard["overview"]["confirmedParticipants"]
+    fallback = render(participants, items)
+    if not items:
+        return {"summary": fallback, "source": "fallback"}
     lease_id: UUID | None = None
     try:
         enforce_ai_rewrite_limit(db, organization_id=str(event.organization_id))
         lease_id = acquire_inference_lease(db, purpose="addon-summary", organization_id=event.organization_id)
         db.commit()
-        result = generate_prompt(load_config(), prompt, max_output_tokens=240)
-        summary = str(result["response"]).strip()
-        allowed_numbers = {str(payload.confirmed_participants)}
-        for addon in safe_addons:
-            allowed_numbers.add(str(addon["total_quantity"]))
-            allowed_numbers.update(str(option["count"]) for option in addon["options"])
-        generated_numbers = set(re.findall(r"(?<![A-Za-z])\d+(?![A-Za-z])", summary))
-        generated_names = {addon["name"].casefold() for addon in safe_addons}
-        mentions_known_addon = any(name in summary.casefold() for name in generated_names)
-        if not mentions_known_addon or not generated_numbers.issubset(allowed_numbers):
-            summary = (
-                "Action plan:\n" + "\n".join(f"- Prepare {addon['total_quantity']} {addon['name']}" for addon in safe_addons)
-            )
-        # Keep the factual preparation line visible even if the small local model
-        # spends too much of its short response on generic coordination advice.
-        factual_lines = []
-        for addon in safe_addons:
-            if addon["name"].casefold() in summary.casefold():
-                continue
-            option_text = ", ".join(f"{option['name']}: {option['count']}" for option in addon["options"])
-            suffix = f" ({option_text})" if option_text else ""
-            factual_lines.append(f"- {addon['name']}: prepare {addon['total_quantity']} total{suffix}")
-        if factual_lines:
-            summary = "Prepare:\n" + "\n".join(factual_lines) + "\n\n" + summary
-        return {"summary": summary}
-    except (RateLimitExceeded, AiInferenceBusy, DiagnosticError) as exc:
+        result = generate_prompt(load_config(), prompt(items), max_output_tokens=400)
+        selected = validate(str(result["response"]), items)
+        return {"summary": render(participants, items, selected), "source": "ai"}
+    except (DiagnosticError, ValueError, TypeError):
+        return {"summary": fallback, "source": "fallback"}
+    except (RateLimitExceeded, AiInferenceBusy):
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        return {"summary": fallback, "source": "fallback"}
     finally:
         if lease_id is not None:
             try:
