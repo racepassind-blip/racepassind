@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, Ban, Clock, FileCheck2, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowRight, BadgeCheck, Ban, CheckCircle2, Clock, FileCheck2, ShieldCheck, XCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -40,8 +40,11 @@ type PaidVerification = {
   allowCashfree: boolean;
 };
 
+type VerificationDocument = { id: string; documentType: string; filename: string };
+
 interface PaidVerificationProps {
   organizationId: string;
+  organizationName?: string;
   onStatusChange?: (status: string) => void;
 }
 
@@ -79,13 +82,18 @@ const emptyForm = {
   payeeName: "",
 };
 
-const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationProps) => {
+const PaidVerification = ({ organizationId, organizationName = "Your organization", onStatusChange }: PaidVerificationProps) => {
   const queryClient = useQueryClient();
   const [verification, setVerification] = useState<PaidVerification | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
+  const [documents, setDocuments] = useState<VerificationDocument[]>([]);
+  const [panCard, setPanCard] = useState<File | null>(null);
+  const [requestMethod, setRequestMethod] = useState<"DIRECT_UPI" | "CASHFREE" | null>(null);
+  const [requestUpiId, setRequestUpiId] = useState("");
+  const [requestPayeeName, setRequestPayeeName] = useState("");
 
   const update = <K extends keyof typeof form>(field: K, value: (typeof form)[K]) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -94,8 +102,12 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
   const load = async () => {
     setError(null);
     try {
-      const data = await apiRequest<PaidVerification>(`/organizer/organizations/${organizationId}/paid-verification`);
+      const [data, uploadedDocuments] = await Promise.all([
+        apiRequest<PaidVerification>(`/organizer/organizations/${organizationId}/paid-verification`),
+        apiRequest<VerificationDocument[]>(`/organizer/organizations/${organizationId}/paid-verification/documents`),
+      ]);
       setVerification(data);
+      setDocuments(uploadedDocuments);
       onStatusChange?.(data.paidVerificationStatus);
       setForm({
         panNumber: data.panNumber ?? "",
@@ -145,10 +157,12 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
     form.billingState.trim().length > 0 &&
     form.billingPincode.trim().length > 0 &&
     form.acceptTerms &&
+    (documents.some((document) => document.documentType === "PAN_CARD") || panCard !== null) &&
     (form.directUpi || form.cashfree);
 
   const getValidationError = (): string | null => {
     if (!PAN_PATTERN.test(pan)) return "Enter a valid 10-character PAN (e.g. ABCDE1234F).";
+    if (!documents.some((document) => document.documentType === "PAN_CARD") && !panCard) return "Upload the PAN card for paid payment access.";
     if (!form.directUpi && !form.cashfree) return "Select at least one payment method.";
     if (form.directUpi && (!form.upiId.trim() || !form.payeeName.trim())) return "Enter the UPI ID and payee name for Direct UPI.";
     if (form.nameAsPerPan.trim().length < 2) return "Enter the name as printed on the PAN.";
@@ -171,6 +185,12 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
     setSaving(true);
     setError(null);
     try {
+      if (panCard) {
+        const upload = new FormData();
+        upload.append("document_type", "PAN_CARD");
+        upload.append("file", panCard);
+        await apiRequest(`/organizer/organizations/${organizationId}/paid-verification/documents`, { method: "POST", body: upload, timeoutMs: 60_000 });
+      }
       await apiRequest(`/organizer/organizations/${organizationId}/paid-verification`, {
         method: "POST",
         body: JSON.stringify({
@@ -201,6 +221,36 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
     }
   };
 
+  const requestAdditionalMethod = async () => {
+    if (!requestMethod) return;
+    if (requestMethod === "DIRECT_UPI" && (!requestUpiId.trim() || !requestPayeeName.trim())) {
+      setError("Enter the UPI ID and payee name for Direct UPI.");
+      return;
+    }
+    if (requestMethod === "CASHFREE" && !documents.some((document) => document.documentType === "PAN_CARD") && !panCard) {
+      setError("Upload the PAN card before requesting the payment gateway.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      if (requestMethod === "CASHFREE" && panCard) {
+        const upload = new FormData();
+        upload.append("document_type", "PAN_CARD");
+        upload.append("file", panCard);
+        await apiRequest(`/organizer/organizations/${organizationId}/paid-verification/documents`, { method: "POST", body: upload, timeoutMs: 60_000 });
+      }
+      await apiRequest(`/organizer/organizations/${organizationId}/payment-methods/request`, {
+        method: "POST",
+        body: JSON.stringify({ requested_payment_methods: [requestMethod], upi_id: requestMethod === "DIRECT_UPI" ? requestUpiId.trim() : null, payee_name: requestMethod === "DIRECT_UPI" ? requestPayeeName.trim() : null }),
+      });
+      toast.success("Payment method request submitted for review.");
+      setRequestMethod(null); setRequestUpiId(""); setRequestPayeeName(""); setLoading(true); await load();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not request this payment method.");
+    } finally { setSaving(false); }
+  };
+
   if (loading) {
     return <Card><CardContent className="p-6 text-sm text-muted-foreground">Loading verification status…</CardContent></Card>;
   }
@@ -227,9 +277,29 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
       </CardHeader>
       <CardContent className="space-y-5">
         {status === "VERIFIED" && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-100">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="font-semibold">Payment access is ready.</p><p className="mt-1 leading-5">Choose an enabled method and complete its event-level setup before publishing a paid event.{verification?.reviewedAt ? ` Verified on ${formatDate(verification.reviewedAt)}.` : ""}</p></div><Button asChild size="sm" className="shrink-0"><Link to="/organizer/events/new">Create paid event</Link></Button></div>
-            <div className="mt-4 grid gap-2 sm:grid-cols-2"><p className="rounded-md border border-emerald-100 bg-white/70 px-3 py-2"><span className="font-medium">Direct UPI</span><span className="ml-2 text-emerald-700">{verification.allowDirectUpi ? "Enabled" : "Not enabled"}</span></p><p className="rounded-md border border-emerald-100 bg-white/70 px-3 py-2"><span className="font-medium">Cashfree</span><span className="ml-2 text-emerald-700">{verification.allowCashfree ? "Enabled" : "Not enabled"}</span></p></div>
+          <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50/70 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-100">
+            <div className="flex flex-col gap-4 border-b border-emerald-200/80 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-900/50">
+              <div className="flex items-start gap-3"><div className="rounded-full bg-emerald-100 p-2 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200"><CheckCircle2 className="h-5 w-5" /></div><div><p className="font-semibold">Paid event access is approved</p><p className="mt-1 text-sm leading-5 text-emerald-800/80 dark:text-emerald-100/80">{organizationName} can collect paid registrations using the enabled methods below.{verification?.reviewedAt ? ` Reviewed ${formatDate(verification.reviewedAt)}.` : ""}</p></div></div>
+              <Button asChild size="sm" className="shrink-0 bg-emerald-700 text-white hover:bg-emerald-800"><Link to="/organizer/events/new">Create paid event <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
+            </div>
+            <div className="grid gap-3 p-5 sm:grid-cols-2">
+              {[{ label: "Direct UPI", enabled: verification.allowDirectUpi, detail: verification.allowDirectUpi ? `${verification.upiId || "UPI destination"}${verification.payeeName ? ` · ${verification.payeeName}` : ""}` : "Not enabled for this organization" }, { label: "Payment gateway", enabled: verification.allowCashfree, detail: verification.allowCashfree ? "Ready for event-level setup" : "Not enabled for this organization" }].map((method) => <div key={method.label} className={`rounded-xl border p-4 ${method.enabled ? "border-emerald-200 bg-white/80 dark:border-emerald-800/60 dark:bg-emerald-950/30" : "border-emerald-200/60 bg-emerald-50/40 dark:border-emerald-900/50"}`}><div className="flex items-center justify-between gap-3"><p className="font-semibold">{method.label}</p><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${method.enabled ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-100" : "bg-emerald-100/50 text-emerald-800/70 dark:bg-emerald-900/40 dark:text-emerald-100/70"}`}><CheckCircle2 className="h-3.5 w-3.5" />{method.enabled ? "Enabled" : "Unavailable"}</span></div><p className="mt-2 text-sm text-emerald-800/75 dark:text-emerald-100/75">{method.detail}</p></div>)}
+            </div>
+            <div className="px-5 pb-5 text-xs leading-5 text-emerald-800/75 dark:text-emerald-100/75">Payment approval allows paid events. You still need to choose an enabled method and finish payment setup inside each event before publishing.</div>
+          </div>
+        )}
+
+        {status === "VERIFIED" && (!verification.allowDirectUpi || !verification.allowCashfree) && (
+          <div className="rounded-xl border bg-muted/20 p-4">
+            <p className="font-semibold">Request another payment method</p>
+            <p className="mt-1 text-sm text-muted-foreground">Your approved methods stay active while SportPass reviews this additional request.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {!verification.allowDirectUpi && <button type="button" onClick={() => setRequestMethod("DIRECT_UPI")} className={`rounded-lg border p-3 text-left ${requestMethod === "DIRECT_UPI" ? "border-primary bg-primary/5" : "bg-background"}`}><span className="block text-sm font-semibold">Direct UPI</span><span className="mt-1 block text-xs text-muted-foreground">Add a UPI ID and payee name for review.</span></button>}
+              {!verification.allowCashfree && <button type="button" onClick={() => setRequestMethod("CASHFREE")} className={`rounded-lg border p-3 text-left ${requestMethod === "CASHFREE" ? "border-primary bg-primary/5" : "bg-background"}`}><span className="block text-sm font-semibold">Payment gateway</span><span className="mt-1 block text-xs text-muted-foreground">Uses your approved PAN and legal details.</span></button>}
+            </div>
+            {requestMethod === "DIRECT_UPI" && <div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="additional-upi">UPI ID</Label><Input id="additional-upi" value={requestUpiId} onChange={(event) => setRequestUpiId(event.target.value)} placeholder="club@bank" /></div><div className="space-y-2"><Label htmlFor="additional-payee">UPI payee name</Label><Input id="additional-payee" value={requestPayeeName} onChange={(event) => setRequestPayeeName(event.target.value)} placeholder="Name shown on your UPI account" /></div></div>}
+            {requestMethod === "CASHFREE" && !documents.some((document) => document.documentType === "PAN_CARD") && <div className="mt-3 space-y-2"><Label htmlFor="additional-pan-card">PAN card</Label><Input id="additional-pan-card" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(event) => setPanCard(event.target.files?.[0] ?? null)} /><p className="text-xs text-muted-foreground">A PAN card is required before SportPass can review the payment gateway request.</p></div>}
+            {requestMethod && <div className="mt-4 flex justify-end"><Button type="button" onClick={() => void requestAdditionalMethod()} disabled={saving}>Request {requestMethod === "DIRECT_UPI" ? "Direct UPI" : "payment gateway"}</Button></div>}
           </div>
         )}
 
@@ -270,9 +340,16 @@ const PaidVerification = ({ organizationId, onStatusChange }: PaidVerificationPr
               </div>
             </div>
 
+            <div className="space-y-2 rounded-xl border bg-muted/20 p-4">
+              <Label htmlFor="pv-pan-card">PAN card <span className="font-normal text-muted-foreground">(required for paid payment access)</span></Label>
+              <Input id="pv-pan-card" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(event) => setPanCard(event.target.files?.[0] ?? null)} required={!documents.some((document) => document.documentType === "PAN_CARD")} />
+              <p className="text-xs text-muted-foreground">Upload a clear PAN card as PDF, PNG, JPG, or WebP. It is visible only to authorized SportPass reviewers.</p>
+              {documents.some((document) => document.documentType === "PAN_CARD") && <p className="text-xs font-medium text-emerald-700">PAN card on file: {documents.find((document) => document.documentType === "PAN_CARD")?.filename}</p>}
+            </div>
+
             <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
               <div><p className="font-semibold">Payment methods you want to request</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Request one or both. SportPass will review each method separately; selecting a method does not enable it automatically.</p></div>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="flex items-start gap-3 rounded-lg border bg-background p-3"><Checkbox checked={form.directUpi} onCheckedChange={(checked) => update("directUpi", checked === true)} /><span><span className="block text-sm font-semibold">Direct UPI</span><span className="text-xs text-muted-foreground">Requires your UPI ID and payee name.</span></span></label><label className="flex items-start gap-3 rounded-lg border bg-background p-3"><Checkbox checked={form.cashfree} onCheckedChange={(checked) => update("cashfree", checked === true)} /><span><span className="block text-sm font-semibold">Cashfree Payment Gateway</span><span className="text-xs text-muted-foreground">Requires PAN and legal verification.</span></span></label></div>
+              <div className="grid gap-3 sm:grid-cols-2"><label className="flex items-start gap-3 rounded-lg border bg-background p-3"><Checkbox checked={form.directUpi} onCheckedChange={(checked) => update("directUpi", checked === true)} /><span><span className="block text-sm font-semibold">Direct UPI</span><span className="text-xs text-muted-foreground">Requires your UPI ID and payee name.</span></span></label><label className="flex items-start gap-3 rounded-lg border bg-background p-3"><Checkbox checked={form.cashfree} onCheckedChange={(checked) => update("cashfree", checked === true)} /><span><span className="block text-sm font-semibold">Payment gateway</span><span className="text-xs text-muted-foreground">Uses your PAN card and legal verification. SportPass activates it after review.</span></span></label></div>
               {form.directUpi && <div className="grid gap-4 border-t pt-3 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="pv-upi">UPI ID</Label><Input id="pv-upi" value={form.upiId} onChange={(event) => update("upiId", event.target.value)} placeholder="club@bank" required /></div><div className="space-y-2"><Label htmlFor="pv-payee">UPI payee name</Label><Input id="pv-payee" value={form.payeeName} onChange={(event) => update("payeeName", event.target.value)} placeholder="Name shown on your UPI account" required /></div></div>}
             </div>
 

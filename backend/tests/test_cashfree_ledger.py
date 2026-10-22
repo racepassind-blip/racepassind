@@ -139,6 +139,23 @@ class CashfreeLedgerTests(unittest.TestCase):
         for path in ("", "/overview", "/export"):
             self.assertEqual(self.client.get(f"/organizer/payments{path}?event_id={other_event.id}").status_code, 404)
 
+    def test_organizer_can_view_sandbox_without_affecting_settlement_summary(self):
+        self.f.db.add(OrganizationMember(organization_id=self.f.organization.id,
+            user_id=self.f.admin.id, member_role="organizer"))
+        self.f.admin.role = "organizer"
+        self.checkout.provider_environment = "sandbox"
+        self.f.db.commit()
+        ledger = self.client.get("/organizer/payments?environment=sandbox")
+        self.assertEqual(ledger.status_code, 200, ledger.text)
+        self.assertEqual(ledger.json()["total"], 1)
+        self.assertEqual(self.client.get("/organizer/payments").json()["total"], 0)
+        overview = self.client.get("/organizer/payments/overview?environment=sandbox")
+        self.assertEqual(overview.status_code, 200, overview.text)
+        self.assertFalse(overview.json()["settlementEligible"])
+        self.assertEqual(overview.json()["payouts"], [])
+        self.assertEqual(overview.json()["summary"]["organizerPayablePaise"], 0)
+        self.assertEqual(self.client.get("/organizer/payments?environment=all").status_code, 422)
+
     def test_organizer_without_membership_has_no_financial_data(self):
         self.f.admin.role = "organizer"
         self.f.db.commit()

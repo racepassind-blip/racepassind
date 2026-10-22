@@ -167,7 +167,7 @@ def organizer_resend_waitlist(entry_id: UUID, user: User = Depends(require_roles
 
 VERIFICATION_DOCUMENT_TYPES = {
     "BUSINESS_REGISTRATION", "GST_CERTIFICATE", "UDYAM_CERTIFICATE",
-    "ASSOCIATION_PROOF", "BANK_OR_UPI_PROOF", "OTHER",
+    "ASSOCIATION_PROOF", "BANK_OR_UPI_PROOF", "PAN_CARD", "OTHER",
 }
 VERIFICATION_DOCUMENT_MIME = {
     "application/pdf": ("pdf", lambda data: data.startswith(b"%PDF-")),
@@ -192,6 +192,7 @@ def _credit_org_ids(db: Session, user: User) -> list[UUID]:
 def organizer_payment_filters(event_id: UUID | None = None, date_from: dt.date | None = None,
     date_to: dt.date | None = None, search: str = Query(default="", max_length=120),
     status: Literal["all", "successful", "awaiting", "needs_review", "paid_needs_review", "refund_in_progress", "refunded", "partially_refunded", "expired", "failed"] = "all",
+    environment: Literal["production", "sandbox"] = "production",
     user: User = Depends(require_roles("organizer", "admin")), db: Session = Depends(get_db)) -> dict:
     org_ids = _credit_org_ids(db, user)
     if event_id:
@@ -202,7 +203,7 @@ def organizer_payment_filters(event_id: UUID | None = None, date_from: dt.date |
         raise HTTPException(status_code=422, detail="Choose a valid date range")
     return dict(event_id=event_id, date_from=date_from, date_to=date_to, search=search,
         status="needs_review" if status == "paid_needs_review" else status,
-        environment="production", organization_ids=org_ids)
+        environment=environment, organization_ids=org_ids)
 
 
 @router.get("/payments")
@@ -221,6 +222,7 @@ def organizer_payments_export(filters: dict = Depends(organizer_payment_filters)
 
 @router.get("/payments/overview")
 def organizer_payments_overview(event_id: UUID | None = None,
+    environment: Literal["production", "sandbox"] = "production",
     user: User = Depends(require_roles("organizer", "admin")), db: Session = Depends(get_db)) -> dict:
     from app.services.organizer_settlement_service import settlement_summary
     from models import OrganizerSettlement
@@ -230,6 +232,9 @@ def organizer_payments_overview(event_id: UUID | None = None,
         raise HTTPException(status_code=404, detail="Event not found")
     selected = [e for e in events if not event_id or e.id == event_id]
     totals = dict(organizerPayablePaise=0, settledAmountPaise=0, outstandingAmountPaise=0, pendingSettlementPaise=0)
+    if environment == "sandbox":
+        return {"events": [{"id": str(e.id), "name": e.name, "paymentMode": e.payment_collection_method} for e in events],
+            "summary": totals, "payouts": [], "environment": "sandbox", "settlementEligible": False}
     for event in sorted(selected, key=lambda e: str(e.id)):
         summary = settlement_summary(db, event_id=event.id)
         for key in totals:
@@ -239,7 +244,8 @@ def organizer_payments_overview(event_id: UUID | None = None,
     names = {e.id: e.name for e in events}
     return {"events": [{"id": str(e.id), "name": e.name, "paymentMode": e.payment_collection_method} for e in events],
         "summary": totals, "payouts": [{"id": str(p.id), "eventName": names[p.event_id], "amountPaise": p.amount_paise,
-            "status": p.status, "method": p.method, "reference": p.reference_number, "date": p.settlement_date} for p in payouts]}
+            "status": p.status, "method": p.method, "reference": p.reference_number, "date": p.settlement_date} for p in payouts],
+        "environment": "production", "settlementEligible": True}
 
 
 class OrganizationProfileIn(BaseModel):
@@ -400,6 +406,19 @@ class PaidVerificationIn(BaseModel):
         return value
 
 
+class PaymentMethodRequestIn(BaseModel):
+    requested_payment_methods: list[Literal["DIRECT_UPI", "CASHFREE"]] = Field(min_length=1, max_length=2)
+    upi_id: str | None = Field(default=None, max_length=320)
+    payee_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("requested_payment_methods")
+    @classmethod
+    def _unique_methods(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("Select each payment method only once")
+        return value
+
+
 @router.get("/organizations/{organization_id}/paid-verification")
 def get_paid_verification_status(
     organization_id: UUID,
@@ -440,6 +459,49 @@ def get_paid_verification_status(
     }
 
 
+@router.post("/organizations/{organization_id}/payment-methods/request", status_code=status.HTTP_201_CREATED)
+def request_additional_payment_methods(
+    organization_id: UUID,
+    payload: PaymentMethodRequestIn,
+    user: User = Depends(require_roles("organizer", "admin")),
+    _: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Request a further payment method without interrupting existing paid access."""
+    organization = get_authorized_organization(db, user, organization_id)
+    if organization.paid_verification_status != "VERIFIED":
+        raise HTTPException(status_code=409, detail="Complete paid verification before requesting another payment method")
+    requested = set(organization.requested_payment_methods or [])
+    methods = set(payload.requested_payment_methods)
+    unavailable = {"DIRECT_UPI" for method in methods if method == "DIRECT_UPI" and not organization.allow_direct_upi}
+    unavailable.update({"CASHFREE" for method in methods if method == "CASHFREE" and not organization.allow_cashfree})
+    if not unavailable:
+        raise HTTPException(status_code=409, detail="The selected payment method is already enabled")
+    if "CASHFREE" in unavailable:
+        has_pan_card = db.scalar(select(OrganizationVerificationDocument.id).where(
+            OrganizationVerificationDocument.organization_id == organization.id,
+            OrganizationVerificationDocument.document_type == "PAN_CARD",
+        ).limit(1)) is not None
+        if not has_pan_card:
+            raise HTTPException(status_code=422, detail="Upload the PAN card before requesting the payment gateway")
+    if "DIRECT_UPI" in unavailable:
+        if not payload.upi_id or not payload.payee_name:
+            raise HTTPException(status_code=422, detail="UPI ID and payee name are required for Direct UPI")
+        try:
+            normalize_upi_id(payload.upi_id)
+            if not 2 <= len(payload.payee_name.strip()) <= 200:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Enter a valid UPI ID and payee name") from exc
+        submit_destination(db, organization_id=organization.id, upi_id=payload.upi_id, payee_name=payload.payee_name, actor_user_id=user.id)
+    organization.requested_payment_methods = sorted(requested | unavailable)
+    record_audit(db, actor_user_id=user.id, action="additional_payment_method_requested",
+        resource_type="organization", resource_id=organization.id,
+        metadata={"requested_payment_methods": sorted(unavailable)})
+    db.commit()
+    return {"organizationId": str(organization.id), "requestedPaymentMethods": organization.requested_payment_methods}
+
+
 @router.post("/organizations/{organization_id}/paid-verification", status_code=status.HTTP_201_CREATED)
 def submit_paid_verification(
     organization_id: UUID,
@@ -453,6 +515,12 @@ def submit_paid_verification(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="You must accept the Organizer Terms to proceed")
     
     organization = get_authorized_organization(db, user, organization_id)
+    has_pan_card = db.scalar(select(OrganizationVerificationDocument.id).where(
+        OrganizationVerificationDocument.organization_id == organization.id,
+        OrganizationVerificationDocument.document_type == "PAN_CARD",
+    ).limit(1)) is not None
+    if not has_pan_card:
+        raise HTTPException(status_code=422, detail="Upload the PAN card before submitting paid payment access")
     methods = list(dict.fromkeys(payload.requested_payment_methods))
     if "DIRECT_UPI" in methods:
         if not payload.upi_id or not payload.payee_name:
