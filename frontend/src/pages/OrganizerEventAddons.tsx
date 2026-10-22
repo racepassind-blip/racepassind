@@ -15,10 +15,10 @@ const money = (paise: number) => paise === 0 ? "Free" : `₹${(paise / 100).toLo
 
 function SummaryText({ text }: { text: string }) {
   const normalized = text.replace(/\*\*/g, "").replace(/^\s*#{1,6}\s*/gm, "").replace(/^\s*[-•]\s*/gm, "");
-  const sections = normalized.split(/(?=(?:What this means|Action plan|Checks|Overview|Preparation|Needs Attention|Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:)/i).map((part) => part.trim()).filter(Boolean);
+  const sections = normalized.split(/(?=(?:Next actions|Keep in mind|What this means|Action plan|Checks|Overview|Preparation|Needs Attention|Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:)/i).map((part) => part.trim()).filter(Boolean);
   return <div className="grid gap-3 md:grid-cols-3">{sections.map((section, index) => {
     const cleaned = section.replace(/^Summary\s*:?/i, "").trim();
-    const match = cleaned.match(/^(What this means|Action plan|Checks|Overview|Preparation|Needs Attention|Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:?(?:\n|$)([\s\S]*)/i);
+    const match = cleaned.match(/^(Next actions|Keep in mind|What this means|Action plan|Checks|Overview|Preparation|Needs Attention|Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:?(?:\n|$)([\s\S]*)/i);
     const title = match?.[1] ?? (index === 0 ? "Summary" : "Details");
     const body = (match?.[2] ?? cleaned).replace(/\*\*/g, "").replace(/^\d+\.\s*/gm, "").trim();
     if (!body) return null;
