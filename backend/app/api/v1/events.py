@@ -125,10 +125,14 @@ def summarize_event_addons(
     prompt = (
         f"Event add-on fulfilment data for {event.name}: {safe_addons}. "
         f"There are {payload.confirmed_participants} confirmed participants in total. "
-        "Write an AI Event Operations Brief with exactly these labelled sections: Event snapshot, Priority actions, Assign before event day, Confirm with vendors, Event-day checks, and Important note. "
-        "Use short bullets or sentences. Lead with actual quantities and percentages. "
+        "Write a concise add-on preparation brief using exactly three headings: Prepare, Coordinate, Double-check. "
+        "Under each heading write at most two short bullets. Keep the entire answer under 120 words. "
+        "Prepare: state the recorded add-on quantities and sizes. Coordinate: suggest assigning distribution roles and confirming supplier quantities and delivery. "
+        "Double-check: suggest separately confirming any additional portions needed for volunteers, organizers, officials or vendors; these people are not included in the supplied add-on quantities. Never invent a buffer or headcount. "
+        "Never output templates, placeholders, bracketed fields, dates, contacts, locations or names that were not supplied. "
+        "Do not discuss police, permissions or medical requirements: this brief concerns add-on preparation only. "
         "Separate confirmed facts from suggestions. Never claim that a volunteer, vendor, police support, medical team, permission, delivery, or arrangement has been confirmed unless it appears in the supplied data. "
-        "Compare add-on quantities with the total confirmed participant count and calculate the percentage only when the denominator is greater than zero. "
+        "Quantities are items, not people. Do not calculate participant adoption percentages or claim all participants selected an add-on. "
         "Mention the most important quantities and option counts. Use only supplied facts."
     )
     lease_id: UUID | None = None

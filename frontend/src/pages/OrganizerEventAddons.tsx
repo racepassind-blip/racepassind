@@ -14,15 +14,17 @@ import { apiRequest } from "@/lib/api";
 const money = (paise: number) => paise === 0 ? "Free" : `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 function SummaryText({ text }: { text: string }) {
-  const sections = text.split(/(?=###?\s*[A-Za-z][\w -]{2,50}\s*:?)|(?=\*\*[A-Za-z][\w -]{2,50}\*\*\s*:?)|(?=\b(?:Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:)/i).map((part) => part.trim()).filter(Boolean);
-  return <div className="space-y-3">{sections.map((section, index) => {
-    const cleaned = section.replace(/^#+\s*/, "").replace(/^\*\*/, "").replace(/\*\*\s*:?/, ":").trim();
-    const match = cleaned.match(/^([A-Za-z][\w -]{2,50})\s*:?(.*)$/is);
+  const normalized = text.replace(/\*\*/g, "").replace(/^\s*#{1,6}\s*/gm, "");
+  const sections = normalized.split(/(?=^(?:Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:?(?:\n|$))/im).map((part) => part.trim()).filter(Boolean);
+  return <div className="grid gap-3 md:grid-cols-3">{sections.map((section, index) => {
+    const cleaned = section.trim();
+    const match = cleaned.match(/^(Prepare|Coordinate|Double-check|Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:?(?:\n|$)([\s\S]*)/i);
     const title = match?.[1] ?? (index === 0 ? "Summary" : "Details");
     const body = (match?.[2] ?? cleaned).replace(/\*\*/g, "").replace(/^\d+\.\s*/gm, "").trim();
     if (!body) return null;
-    const highlighted = body.split(/(₹?\d[\d,]*(?:\.\d+)?%?)/g).map((part, partIndex) => /^₹?\d/.test(part) ? <strong key={partIndex} className="font-black text-violet-700 dark:text-violet-300">{part}</strong> : part);
-    return <div key={`${title}-${index}`} className="rounded-lg border bg-background/80 p-4"><p className="text-xs font-bold uppercase tracking-[0.12em] text-violet-700 dark:text-violet-300">{title}</p><p className="mt-2 text-sm leading-6 text-foreground">{highlighted}</p></div>;
+    const bullets = body.split(/\n+/).map((line) => line.replace(/^\s*[-*•:]\s*/, "").trim()).filter((line) => line && !/\[[^\]]+\]/.test(line));
+    if (!bullets.length) return null;
+    return <div key={`${title}-${index}`} className="rounded-xl border bg-background/90 p-4"><p className="text-sm font-bold text-violet-700 dark:text-violet-300">{title}</p><ul className="mt-3 space-y-3 pl-4 text-sm leading-6 list-disc marker:text-violet-400">{bullets.map((bullet, bulletIndex) => <li key={bulletIndex}>{bullet.split(/(₹?\d[\d,]*(?:\.\d+)?%?)/g).map((part, partIndex) => /^₹?\d/.test(part) ? <strong key={partIndex} className="rounded bg-violet-100 px-1 font-bold text-violet-900 dark:bg-violet-900 dark:text-violet-100">{part}</strong> : part)}</li>)}</ul></div>;
   })}</div>;
 }
 
