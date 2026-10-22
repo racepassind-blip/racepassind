@@ -119,7 +119,7 @@ def summarize_event_addons(
     """Summarize sanitized add-on totals; no participant data is sent to AI."""
     event = get_authorized_event(db, user, event_id)
     dashboard = build_organizer_event_dashboard(db, user, event)
-    from app.services.addon_brief import snapshot, prompt, validate, render
+    from app.services.addon_brief import snapshot, prompt, validate_brief
     items = snapshot(dashboard)
     participants = dashboard["overview"]["confirmedParticipants"]
     if not items:
@@ -130,8 +130,8 @@ def summarize_event_addons(
         lease_id = acquire_inference_lease(db, purpose="addon-summary", organization_id=event.organization_id)
         db.commit()
         result = generate_prompt(load_config(), prompt(items), max_output_tokens=400)
-        selected = validate(str(result["response"]), items)
-        return {"summary": render(participants, items, selected), "source": "ai"}
+        summary = validate_brief(result["response"], participants, items)
+        return {"summary": summary, "source": "ai"}
     except DiagnosticError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Private AI generation failed. Please try again.") from exc
     except (ValueError, TypeError) as exc:

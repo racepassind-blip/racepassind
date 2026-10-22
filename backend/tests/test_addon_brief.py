@@ -1,6 +1,6 @@
 import json
 import unittest
-from app.services.addon_brief import validate, render
+from app.services.addon_brief import validate, render, validate_brief
 
 
 class BriefTests(unittest.TestCase):
@@ -24,3 +24,15 @@ class BriefTests(unittest.TestCase):
         self.items[0]["options"] = [{"option": "M", "count": 3}]
         self.assertIn("M: 3", render(7, self.items))
         self.assertIn("No confirmed", render(7, []))
+
+    def test_plain_brief_accepts_only_supplied_facts(self):
+        text = validate_brief(
+            "7 participants are confirmed. Extra breakfast was selected by 2 registrations for 3 units.\n\n"
+            "Next actions:\n- Prepare 3 portions and use the selection list at handover.\n\n"
+            "Keep in mind:\n- Confirm any separate volunteer requirement.",
+            7,
+            self.items,
+        )
+        self.assertIn("Prepare 3", text)
+        with self.assertRaises(ValueError):
+            validate_brief("7 participants selected Extra breakfast and 45 shirts.", 7, self.items)
