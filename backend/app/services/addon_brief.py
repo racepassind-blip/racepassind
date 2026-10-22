@@ -50,7 +50,13 @@ def validate_brief(raw, participants, items):
         allowed_numbers.update({str(item["quantity"]), str(item["registrations"])})
         allowed_numbers.update(str(option["count"]) for option in item["options"])
     import re
-    numbers = set(re.findall(r"(?<![A-Za-z])\d+(?![A-Za-z])", text))
+    numbers = set()
+    for match in re.finditer(r"(?<![A-Za-z])\d+(?![A-Za-z])", text):
+        # Numbered prose lists ("1.", "2.") are formatting, not facts.
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        if text[match.end():].lstrip().startswith(".") and not text[line_start:match.start()].strip():
+            continue
+        numbers.add(match.group(0))
     if not numbers.issubset(allowed_numbers):
         raise ValueError("Brief introduced an unsupported number")
     return text

@@ -38,3 +38,4 @@ class BriefTests(unittest.TestCase):
             validate_brief("7 participants selected Extra breakfast and 45 shirts.", 7, self.items)
         with self.assertRaises(ValueError):
             validate_brief("Confirm breakfast orders for all participants and prepare 3 Extra breakfast.", 7, self.items)
+        self.assertIn("1.", validate_brief("Extra breakfast: 3 units.\n1. Prepare the portions.\n2. Use the selection list.", 7, self.items))
