@@ -14,13 +14,15 @@ import { apiRequest } from "@/lib/api";
 const money = (paise: number) => paise === 0 ? "Free" : `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 function SummaryText({ text }: { text: string }) {
-  const sections = text.split(/(?=###?\s*(?:Prepare|Patterns|Check before ordering)\s*:?)|(?=\*\*(?:Prepare|Patterns|Check before ordering)\*\*\s*:?)|(?=\b(?:Prepare|Patterns|Check before ordering)\s*:)/i).map((part) => part.trim()).filter(Boolean);
+  const sections = text.split(/(?=###?\s*[A-Za-z][\w -]{2,50}\s*:?)|(?=\*\*[A-Za-z][\w -]{2,50}\*\*\s*:?)|(?=\b(?:Event snapshot|Priority actions|Assign before event day|Confirm with vendors|Event-day checks|Important note)\s*:)/i).map((part) => part.trim()).filter(Boolean);
   return <div className="space-y-3">{sections.map((section, index) => {
     const cleaned = section.replace(/^#+\s*/, "").replace(/^\*\*/, "").replace(/\*\*\s*:?/, ":").trim();
-    const match = cleaned.match(/^(Prepare|Patterns|Check before ordering)\s*:?(.*)$/is);
+    const match = cleaned.match(/^([A-Za-z][\w -]{2,50})\s*:?(.*)$/is);
     const title = match?.[1] ?? (index === 0 ? "Summary" : "Details");
     const body = (match?.[2] ?? cleaned).replace(/\*\*/g, "").replace(/^\d+\.\s*/gm, "").trim();
-    return <div key={`${title}-${index}`} className="rounded-lg border bg-background/80 p-3"><p className="text-xs font-bold uppercase tracking-[0.12em] text-violet-700 dark:text-violet-300">{title}</p><p className="mt-1 text-sm leading-6 text-foreground">{body}</p></div>;
+    if (!body) return null;
+    const highlighted = body.split(/(₹?\d[\d,]*(?:\.\d+)?%?)/g).map((part, partIndex) => /^₹?\d/.test(part) ? <strong key={partIndex} className="font-black text-violet-700 dark:text-violet-300">{part}</strong> : part);
+    return <div key={`${title}-${index}`} className="rounded-lg border bg-background/80 p-4"><p className="text-xs font-bold uppercase tracking-[0.12em] text-violet-700 dark:text-violet-300">{title}</p><p className="mt-2 text-sm leading-6 text-foreground">{highlighted}</p></div>;
   })}</div>;
 }
 

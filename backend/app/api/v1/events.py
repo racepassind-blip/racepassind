@@ -125,7 +125,9 @@ def summarize_event_addons(
     prompt = (
         f"Event add-on fulfilment data for {event.name}: {safe_addons}. "
         f"There are {payload.confirmed_participants} confirmed participants in total. "
-        "Write a short practical summary with exactly three labelled sections: Prepare, Patterns, and Check before ordering. "
+        "Write an AI Event Operations Brief with exactly these labelled sections: Event snapshot, Priority actions, Assign before event day, Confirm with vendors, Event-day checks, and Important note. "
+        "Use short bullets or sentences. Lead with actual quantities and percentages. "
+        "Separate confirmed facts from suggestions. Never claim that a volunteer, vendor, police support, medical team, permission, delivery, or arrangement has been confirmed unless it appears in the supplied data. "
         "Compare add-on quantities with the total confirmed participant count and calculate the percentage only when the denominator is greater than zero. "
         "Mention the most important quantities and option counts. Use only supplied facts."
     )
