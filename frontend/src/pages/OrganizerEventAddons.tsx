@@ -58,7 +58,7 @@ export default function OrganizerEventAddons() {
   const summarizeWithAi = async () => {
     setSummarizing(true);
     try {
-      const result = await apiRequest<{ summary: string }>(`/organizer/events/${eventId}/addons/ai-summary`, { method: "POST", body: JSON.stringify({ confirmed_participants: data?.overview.confirmedParticipants ?? 0, addons: addons.map((addon) => ({ name: addon.addonName, total_quantity: addon.totalQuantity, options: addon.byOption.map((option) => ({ name: option.option, count: option.count })) })) }) });
+      const result = await apiRequest<{ summary: string }>(`/organizer/events/${eventId}/addons/ai-summary`, { method: "POST", timeoutMs: 180_000, body: JSON.stringify({ confirmed_participants: data?.overview.confirmedParticipants ?? 0, addons: addons.map((addon) => ({ name: addon.addonName, total_quantity: addon.totalQuantity, options: addon.byOption.map((option) => ({ name: option.option, count: option.count })) })) }) });
       setAiSummary(result.summary);
     } catch (error) { toast.error(error instanceof Error ? error.message : "Could not create an AI summary."); }
     finally { setSummarizing(false); }
