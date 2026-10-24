@@ -189,6 +189,14 @@ def _marketing_attribution(db: Session, now: dt.datetime) -> dict:
         .where(*base_conditions, Registration.utm_campaign.is_not(None))
         .group_by(Registration.utm_campaign).order_by(desc("count")).limit(10)
     ).all()
+    discovery_rows = db.execute(
+        select(
+            func.coalesce(OrganizerApplication.discovery_source, "Unknown").label("name"),
+            func.count(OrganizerApplication.id).label("count"),
+        )
+        .where(OrganizerApplication.created_at >= start)
+        .group_by("name").order_by(desc("count")).limit(10)
+    ).all()
     daily_rows = db.execute(
         select(func.date(Registration.created_at).label("day"), func.count(Registration.id).label("count"))
         .where(*base_conditions).group_by("day").order_by("day")
@@ -197,6 +205,7 @@ def _marketing_attribution(db: Session, now: dt.datetime) -> dict:
         "periodDays": 30,
         "sources": [{"name": row.name, "count": _number(row.count)} for row in source_rows],
         "campaigns": [{"name": row.name, "count": _number(row.count)} for row in campaign_rows],
+        "discoverySources": [{"name": row.name, "count": _number(row.count)} for row in discovery_rows],
         "daily": [{"date": str(row.day), "count": _number(row.count)} for row in daily_rows],
         "region": {"india": 0, "outsideIndia": 0, "unknown": sum(_number(row.count) for row in source_rows)},
     }
