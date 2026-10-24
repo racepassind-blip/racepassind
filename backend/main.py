@@ -128,6 +128,9 @@ def _apply_security_headers(response: JSONResponse) -> None:
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+    response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
     response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -178,6 +181,11 @@ async def security_and_observability_middleware(request: Request, call_next):
             path="/",
         )
     _apply_security_headers(response)
+    # Prevent browser and intermediary caches from retaining account, payment,
+    # organizer, or administrative responses containing personal data.
+    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/admin/", "/api/v1/organizer/")):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
     route = request.scope.get("route")
     route_path = getattr(route, "path", request.url.path.split("?", 1)[0])
     logger.info(

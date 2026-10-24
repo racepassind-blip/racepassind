@@ -1400,7 +1400,8 @@ class Refund(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # registration_id is NULL for manual (organizer-created) refunds
     registration_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("registrations.id"), nullable=True, index=True)
-    event_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("events.id"), nullable=False, index=True)
+    event_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("events.id"), nullable=True, index=True)
+    product_order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("product_orders.id"), nullable=True, unique=True, index=True)
     # participant_id is NULL for manual refunds (no SportPass account required)
     participant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("participants.id"), nullable=True, index=True)
     organizer_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("organizations.id"), nullable=False, index=True)
@@ -1604,6 +1605,7 @@ class ProductListing(Base):
     catalog: Mapped[dict] = mapped_column(JSON_CONFIG, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     fee_bearer: Mapped[str] = mapped_column(String(20), nullable=False, default="ORGANIZER")
+    payment_method: Mapped[str] = mapped_column(String(24), nullable=False, server_default="DIRECT_UPI", default="DIRECT_UPI")
     upi_id: Mapped[str] = mapped_column(String(320), nullable=False)
     payee_name: Mapped[str] = mapped_column(String(200), nullable=False)
     payment_destination_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("organization_payment_destinations.id"), nullable=True, index=True)

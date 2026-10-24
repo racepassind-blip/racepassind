@@ -77,11 +77,17 @@ def assert_paid_event_available(db, event: Event) -> OrganizationPaymentDestinat
     return destination
 
 
-def assert_product_sales_available(db, listing) -> OrganizationPaymentDestination:
+def assert_product_sales_available(db, listing) -> OrganizationPaymentDestination | None:
     organization = db.scalar(select(Organization).where(Organization.id == listing.organization_id).with_for_update())
     if (organization is None or organization.status != "active" or
-        organization.paid_verification_status != "VERIFIED" or not organization.allow_direct_upi or
-        listing.status != "published" or listing.payment_destination_id is None):
+        organization.paid_verification_status != "VERIFIED" or
+        listing.status != "published"):
+        raise ValueError("Purchases are temporarily unavailable for this store.")
+    if listing.payment_method == "CASHFREE_PLATFORM":
+        if not organization.allow_cashfree:
+            raise ValueError("Purchases are temporarily unavailable for this store.")
+        return None
+    if not organization.allow_direct_upi or listing.payment_destination_id is None:
         raise ValueError("Purchases are temporarily unavailable for this store.")
     destination = db.scalar(select(OrganizationPaymentDestination).where(
         OrganizationPaymentDestination.id == listing.payment_destination_id,

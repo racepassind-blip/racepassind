@@ -10,16 +10,21 @@ from sqlalchemy.orm import Session
 from app.services.audit_service import record_audit
 from app.services.auth_service import utc_now
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable, amount_paise
-from models import CheckoutPayment, Event, OrderItem, Refund, Registration, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
+from models import CheckoutPayment, Event, OrderItem, ProductOrder, Refund, Registration, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
 
 logger = logging.getLogger(__name__)
 
 
 def _refund_binding(db: Session, refund: Refund, gateway: CashfreeGateway) -> CheckoutPayment:
-    if refund.payment_provider != "CASHFREE" or refund.registration_id is None or refund.is_manual_refund:
+    if refund.payment_provider != "CASHFREE" or refund.is_manual_refund:
         raise ValueError("This is not a managed Cashfree refund")
-    checkout = db.scalar(select(CheckoutPayment).join(OrderItem, OrderItem.order_id == CheckoutPayment.event_order_id)
-        .where(OrderItem.registration_id == refund.registration_id))
+    if refund.product_order_id is not None:
+        checkout = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == refund.product_order_id))
+    elif refund.registration_id is not None:
+        checkout = db.scalar(select(CheckoutPayment).join(OrderItem, OrderItem.order_id == CheckoutPayment.event_order_id)
+            .where(OrderItem.registration_id == refund.registration_id))
+    else:
+        checkout = None
     if (checkout is None or checkout.mode != "CASHFREE_PLATFORM" or checkout.status != "successful"
             or (checkout.provider_account, checkout.provider_environment) != (gateway.account, gateway.environment)):
         raise ValueError("Refund does not match a verified Cashfree collection")
@@ -29,9 +34,8 @@ def _refund_binding(db: Session, refund: Refund, gateway: CashfreeGateway) -> Ch
 def reconcile_cashfree_refund(db: Session, *, refund_id: UUID, initiate: bool, actor_user_id=None) -> str:
     gateway = CashfreeGateway()
     event_id = db.scalar(select(Refund.event_id).where(Refund.id == refund_id))
-    if event_id is None:
-        raise ValueError("Refund not found")
-    db.scalar(select(Event).where(Event.id == event_id).with_for_update())
+    if event_id is not None:
+        db.scalar(select(Event).where(Event.id == event_id).with_for_update())
     refund = db.scalar(select(Refund).where(Refund.id == refund_id).with_for_update().execution_options(populate_existing=True))
     if refund is None:
         raise ValueError("Refund not found")

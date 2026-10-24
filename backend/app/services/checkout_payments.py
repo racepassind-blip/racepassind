@@ -136,8 +136,10 @@ def ensure_payment(db, *, plan: PaymentPlan, product_order_id=None, event_order_
     return payment
 
 
-def sync_product_payment(db, order, *, request_fingerprint=None):
-    payment = ensure_payment(db, plan=PaymentPlan(PaymentMode.DIRECT_UPI, order.snapshot["total_paise"], order.snapshot["platform_fee_paise"]),
+def sync_product_payment(db, order, *, request_fingerprint=None, payment_method=None):
+    method = payment_method or order.snapshot.get("payment_method") or "DIRECT_UPI"
+    mode = PaymentMode.CASHFREE_PLATFORM if method == PaymentMode.CASHFREE_PLATFORM else PaymentMode.DIRECT_UPI
+    payment = ensure_payment(db, plan=PaymentPlan(mode, order.snapshot["total_paise"], order.snapshot["platform_fee_paise"]),
         product_order_id=order.id, request_fingerprint=request_fingerprint)
     # Cancellation/expiry is not proof that money was refunded.
     if payment.status not in {"successful", "not_required"}:

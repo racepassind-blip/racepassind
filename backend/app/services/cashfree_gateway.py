@@ -5,6 +5,7 @@ import base64
 from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
+import time
 
 import httpx
 
@@ -71,7 +72,10 @@ class CashfreeGateway:
             raise ProviderUnavailable("Cashfree payment must be at least ₹1")
         order_id = self.order_id(payment)
         body = self._request("POST", "/pg/orders", payload={
-            "order_id": order_id, "order_amount": float(rupees(payment.amount_paise)), "order_currency": "INR",
+            # Keep currency values decimal-exact across JSON serialization. A
+            # binary float can otherwise turn a paise-bound amount into a
+            # neighboring decimal representation at the provider boundary.
+            "order_id": order_id, "order_amount": str(rupees(payment.amount_paise)), "order_currency": "INR",
             "customer_details": {"customer_id": customer_id, "customer_phone": phone,
                 **({"customer_name": customer_name} if customer_name else {}),
                 **({"customer_email": customer_email} if customer_email else {})},
@@ -165,6 +169,17 @@ class CashfreeGateway:
     def verify_webhook(self, raw_body: bytes, timestamp: str | None, signature: str | None) -> None:
         if not timestamp or not signature or len(raw_body) > 1_000_000:
             raise ProviderUnavailable("Invalid Cashfree webhook")
+        # Cashfree signs the timestamp together with the raw body. Rejecting
+        # stale signed messages prevents an intercepted webhook from being
+        # replayed indefinitely. Keep the window generous for provider retry
+        # delivery while still bounding replay risk.
+        try:
+            webhook_time = int(timestamp)
+        except (TypeError, ValueError):
+            raise ProviderUnavailable("Invalid Cashfree webhook") from None
+        now = int(time.time())
+        if webhook_time < now - 600 or webhook_time > now + 60:
+            raise ProviderUnavailable("Stale Cashfree webhook")
         expected = base64.b64encode(hmac.new(self.secret.encode(), timestamp.encode() + raw_body, hashlib.sha256).digest()).decode()
         if not hmac.compare_digest(expected, signature):
             raise ProviderUnavailable("Invalid Cashfree webhook signature")
@@ -174,7 +189,7 @@ class CashfreeGateway:
 
     def create_refund(self, order_id: str, refund_id: str, amount: int, *, idempotency_key: str):
         body = self._request("POST", f"/pg/orders/{order_id}/refunds", payload={
-            "refund_amount": float(rupees(amount)), "refund_id": refund_id,
+            "refund_amount": str(rupees(amount)), "refund_id": refund_id,
             "refund_note": "SportPass approved registration refund", "refund_speed": "STANDARD",
         }, idempotency_key=idempotency_key)
         if isinstance(body, list) and len(body) == 1:

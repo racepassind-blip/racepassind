@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
+  Megaphone,
   ListChecks,
   MapPin,
   Mail,
@@ -132,6 +133,7 @@ const coreFeatures = [
   { icon: ClipboardCheck, title: "One registration link", description: "Participants see the event, choose a category, pay, and submit their details in one flow." },
   { icon: WalletCards, title: "Choose one payment mode per event", description: "Use admin-enabled Direct UPI with SportPass Credits or admin-enabled Cashfree checkout, with the payment status attached to every registration." },
   { icon: ClipboardCheck, title: "Waivers and pickup points", description: "Collect event-specific acknowledgements and publish meeting or pickup instructions before participants arrive." },
+  { icon: Megaphone, title: "Announcements that reach everyone", description: "Publish schedule changes, venue notes, kit collection details, and event-day updates on the event page." },
   { icon: Users, title: "A usable participant list", description: "Search by name, phone, email, or registration number and export the exact view you need." },
   { icon: Mail, title: "Event communication", description: "Send confirmations and participant updates without maintaining separate contact lists." },
   { icon: QrCode, title: "Event-day tools", description: "Scan tickets, prevent duplicate check-ins, and follow participants across multiple checkpoints." },
@@ -155,7 +157,6 @@ const OrganizerInfo = () => {
             <p className="mt-4 max-w-2xl text-base leading-7 text-white/75 sm:mt-6 sm:text-lg sm:leading-8">SportPass gives organizers one working record for participants, payments, check-in, and sport-specific results. Your team sees what needs attention without reconciling forms, chats, and spreadsheets.</p>
             <div className="mt-6 grid gap-2 sm:mt-8 sm:flex sm:flex-wrap sm:gap-3">
               <Button asChild size="lg" className="h-11 justify-center font-bold"><Link to="/signup?type=organizer">Create organizer account <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
-              <Button asChild size="lg" variant="outline" className="h-11 justify-center border-white/25 bg-white/5 font-bold text-white hover:bg-white/10 hover:text-white"><Link to="/signup?type=organizer">Sell your merchandise <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
               <Button asChild size="lg" variant="outline" className="h-11 justify-center border-white/25 bg-white/5 font-bold text-white hover:bg-white/10 hover:text-white"><a href={createWhatsAppUrl(WHATSAPP_MESSAGES.organizerInterest)} target="_blank" rel="noopener noreferrer">Talk to SportPass</a></Button>
             </div>
             <div className="mt-5 grid gap-2 text-sm text-white/70 sm:mt-7 sm:flex sm:flex-wrap sm:gap-x-6"><span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Direct UPI or Cashfree</span><span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Trekking-ready forms</span><span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Event-wise audit trail</span></div>
@@ -171,8 +172,8 @@ const OrganizerInfo = () => {
       </section>
 
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
-        <div className="max-w-3xl"><p className="text-sm font-bold uppercase tracking-[0.18em] text-primary">What your team gets</p><h2 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">The tools needed between opening registration and publishing results.</h2><p className="mt-4 text-lg leading-7 text-muted-foreground">Each tool uses the same participant and event data, so an approval, check-in, refund, or result does not need to be copied elsewhere.</p></div>
-        <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">{coreFeatures.map((feature) => { const Icon = feature.icon; return <Card key={feature.title}><CardContent className="p-6"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5" /></span><h3 className="mt-5 font-black">{feature.title}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{feature.description}</p></CardContent></Card>; })}</div>
+        <div className="max-w-3xl"><p className="text-sm font-bold uppercase tracking-[0.18em] text-primary">What your team gets</p><h2 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">Everything participants need before event day.</h2><p className="mt-4 text-lg leading-7 text-muted-foreground">Keep registration, important updates, and arrival instructions together on the event page.</p></div>
+        <div id="organizer-features" className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">{coreFeatures.map((feature) => { const Icon = feature.icon; return <Card key={feature.title}><CardContent className="p-6"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5" /></span><h3 className="mt-5 font-black">{feature.title}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{feature.description}</p></CardContent></Card>; })}</div>
       </section>
 
       <section className="border-y bg-muted/40">

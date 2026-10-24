@@ -3,6 +3,7 @@ import base64
 import asyncio
 import hashlib
 import hmac
+import time
 import json
 import datetime as dt
 import unittest
@@ -260,11 +261,13 @@ class CashfreeIntegrationTests(unittest.TestCase):
         gateway = object.__new__(CashfreeGateway)
         gateway.secret = "test-secret"
         raw = b'{"type":"PAYMENT_SUCCESS_WEBHOOK"}'
-        timestamp = "1760000000"
+        timestamp = str(int(time.time()))
         signature = base64.b64encode(hmac.new(b"test-secret", timestamp.encode() + raw, hashlib.sha256).digest()).decode()
         gateway.verify_webhook(raw, timestamp, signature)
         with self.assertRaises(ProviderUnavailable):
             gateway.verify_webhook(raw + b" ", timestamp, signature)
+        with self.assertRaises(ProviderUnavailable):
+            gateway.verify_webhook(raw, str(int(time.time()) - 601), signature)
 
     def test_payment_state_distinguishes_pending_failed_and_user_dropped(self):
         gateway = object.__new__(CashfreeGateway)
@@ -489,7 +492,7 @@ class CashfreeIntegrationTests(unittest.TestCase):
             "order": {"order_id": self.checkout.provider_order_id},
             "payment": {"cf_payment_id": "cf-payment-1", "payment_status": "SUCCESS"},
         }}, separators=(",", ":")).encode()
-        timestamp = "1760000000"
+        timestamp = str(int(time.time()))
         signature = base64.b64encode(hmac.new(b"test-secret", timestamp.encode() + raw, hashlib.sha256).digest()).decode()
 
         class Request:

@@ -10,16 +10,17 @@ import { MerchQrDownload } from "@/components/products/MerchQrDownload";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
+import { launchCashfree } from "@/lib/cashfree";
 import { isValidIndianMobile } from "@/lib/phone";
 import { productOrderReference } from "@/lib/productOrderReference";
 import { CITIES_BY_DISTRICT, DISTRICTS_BY_STATE, INDIA_STATES } from "@/data/indiaLocations";
 
 type Variant = { id: string; label: string; price_paise: number; stock: number };
 type Product = { active?: boolean; id: string; name: string; description: string; image_ids: string[]; size_chart_image_id: string | null; customization_label: string | null; variants: Variant[] };
-type Listing = { id: string; name: string; description: string; status: string; fee_bearer?: "ORGANIZER" | "PARTICIPANT"; price_previews?: Record<string, { participantTotalPaise: number; platformFeePaise: number }>; organizer?: { name: string; logo_url?: string | null }; catalog: { products: Product[]; max_units_per_order: number; fulfillment: "pickup" | "home_delivery"; delivery_address_required?: boolean; pickup_instructions: string }; images: Record<string, string> };
+type Listing = { id: string; name: string; description: string; status: string; payment_method?: "DIRECT_UPI" | "CASHFREE_PLATFORM"; fee_bearer?: "ORGANIZER" | "PARTICIPANT"; price_previews?: Record<string, { participantTotalPaise: number; platformFeePaise: number }>; organizer?: { name: string; logo_url?: string | null }; catalog: { products: Product[]; max_units_per_order: number; fulfillment: "pickup" | "home_delivery"; delivery_address_required?: boolean; pickup_instructions: string }; images: Record<string, string> };
 type Cart = Record<string, { quantity: number; customization: string }>;
 type Quote = { subtotal_paise: number; platform_fee_paise: number; total_paise: number; fee_bearer: string };
-type Order = { id: string; status: string; snapshot: Quote & { payment?: { upiUri: string; qrDataUrl: string; amountPaise: number }; pickup_instructions: string } };
+type Order = { id: string; status: string; snapshot: Quote & { payment_method?: string; payment?: { upiUri: string; qrDataUrl: string; amountPaise: number }; pickup_instructions: string } };
 
 const money = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: paise % 100 ? 2 : 0 }).format(paise / 100);
 const PRODUCTS_PER_PAGE = 12;
@@ -51,9 +52,29 @@ export default function ProductStorefront() {
   useEffect(() => {
     let current = true;
     setLoadError(""); setListing(null); setCart({}); setOrder(null); setProductPage(1);
+    const saved = listingId ? sessionStorage.getItem(`sportpass_product_checkout_${listingId}`) : null;
+    if (saved) {
+      try {
+        const restored = JSON.parse(saved) as { order: Order; token: string };
+        if (restored.order?.id && restored.token) { setOrder(restored.order); setToken(restored.token); }
+      } catch { sessionStorage.removeItem(`sportpass_product_checkout_${listingId}`); }
+    }
     if (listingId) void apiRequest<Listing>(`/products/${listingId}`).then((value) => { if (current) setListing(value); }).catch((error) => { if (current) setLoadError(error instanceof Error ? error.message : "Storefront unavailable."); });
     return () => { current = false; };
   }, [listingId, retry]);
+
+  useEffect(() => {
+    if (!listingId || !order || !token) return;
+    if (order.status !== "awaiting_payment") { sessionStorage.removeItem(`sportpass_product_checkout_${listingId}`); return; }
+    sessionStorage.setItem(`sportpass_product_checkout_${listingId}`, JSON.stringify({ order, token }));
+    if (order.snapshot.payment_method !== "CASHFREE_PLATFORM") return;
+    const timer = window.setInterval(() => {
+      void apiRequest<Order>(`/product-orders/${order.id}/cashfree/status`, { method: "POST", headers: { "X-Order-Token": token } })
+        .then((updated) => { setOrder(updated); if (updated.status === "confirmed") window.clearInterval(timer); })
+        .catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [listingId, order, token]);
   useEffect(() => {
     let current = true;
     setQuote(null); setQuoteError("");
@@ -61,6 +82,15 @@ export default function ProductStorefront() {
     const timer = window.setTimeout(() => void apiRequest<Quote>(`/products/${listingId}/quote`, { method: "POST", body: JSON.stringify({ lines }) }).then((value) => { if (current) setQuote(value); }).catch((error) => { if (current) setQuoteError(error instanceof Error ? error.message : "Could not update total. Adjust your cart to try again."); }), 250);
     return () => { current = false; window.clearTimeout(timer); };
   }, [listingId, lines]);
+
+  useEffect(() => {
+    if (!order || !token || order.status !== "awaiting_payment" || order.snapshot.payment_method !== "CASHFREE_PLATFORM") return;
+    let active = true;
+    void apiRequest<{ paymentSessionId: string; environment: "sandbox" | "production" }>(`/product-orders/${order.id}/cashfree/session`, { method: "POST", headers: { "X-Order-Token": token } })
+      .then((session) => { if (active) return launchCashfree(session.paymentSessionId, session.environment); })
+      .catch((error) => { if (active) toast.error(error instanceof Error ? error.message : "Could not open Cashfree checkout."); });
+    return () => { active = false; };
+  }, [order, token]);
 
   if (loadError) return <Layout><div role="alert" className="mx-auto max-w-lg px-6 py-24 text-center"><Package className="mx-auto mb-4 h-9 w-9 text-slate-400" /><h1 className="text-2xl font-semibold">Storefront unavailable</h1><p className="my-4 text-muted-foreground">{loadError}</p><Button onClick={() => setRetry((value) => value + 1)}>Try again</Button></div></Layout>;
 
@@ -72,6 +102,7 @@ export default function ProductStorefront() {
   const canCheckout = Boolean(quote && buyer.name.trim().length >= 2 && (!buyer.email.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyer.email.trim())) && isValidIndianMobile(buyer.phone) && deliveryComplete && !placing && (quote.total_paise === 0 || responsibilityAcknowledged));
   const place = async () => { if (!listingId || !quote) return; setPlacing(true); const identity = checkoutIdentityRef.current ?? { requestKey: crypto.randomUUID(), accessToken: Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("") }; checkoutIdentityRef.current = identity; try { const result = await apiRequest<Order>(`/products/${listingId}/orders`, { method: "POST", body: JSON.stringify({ lines, buyer_name: buyer.name, buyer_email: buyer.email.trim(), buyer_phone: buyer.phone, ...(deliveryRequired ? { delivery_address: address.address, delivery_state: address.state, delivery_district: address.district, delivery_city: address.city, delivery_pincode: address.pincode } : {}), request_key: identity.requestKey, access_token: identity.accessToken }) }); setToken(identity.accessToken); setOrder(result); checkoutIdentityRef.current = null; } catch (error) { toast.error(error instanceof Error ? error.message : "Could not place order."); } finally { setPlacing(false); } };
   const submitReference = async () => { if (!order || reference.trim().length < 4 || reference.trim().length > 120) return; try { const updated = await apiRequest<Order>(`/product-orders/${order.id}/reference`, { method: "POST", headers: { "X-Order-Token": token }, body: JSON.stringify({ reference: reference.trim() }) }); setOrder(updated); toast.success("Payment reference submitted for review."); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not submit payment reference."); } };
+  const startCashfree = async () => { if (!order || !token) return; try { const session = await apiRequest<{ paymentSessionId: string; environment: "sandbox" | "production" }>(`/product-orders/${order.id}/cashfree/session`, { method: "POST", headers: { "X-Order-Token": token } }); await launchCashfree(session.paymentSessionId, session.environment); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not open Cashfree checkout."); } };
   const initials = (listing.organizer?.name || listing.name).split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const activeProducts = listing.catalog.products.filter((product) => product.active !== false);
   const singleProduct = activeProducts.length === 1;

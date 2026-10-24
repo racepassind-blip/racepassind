@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import get_db
-from models import Organization, OrganizationMember, OrganizationPaymentDestination, ProductListing, ProductImage, ProductOrder, User
+from models import CheckoutPayment, Organization, OrganizationMember, OrganizationPaymentDestination, ProductListing, ProductImage, ProductOrder, User
 from app.api.deps import get_authorized_organization, require_csrf, require_roles
 from app.config import get_settings
 from app.infrastructure.storage.factory import get_storage_service
@@ -26,7 +26,7 @@ from app.services.organizer_payment_security import assert_product_sales_availab
 from app.services.platform_fee_service import compute_product_order_pricing
 from app.services.product_order_email import send_product_order_cancellation
 from app.services.credit_service import debit_credits, CreditValidationError
-from app.services.checkout_payments import fingerprint, sync_product_payment
+from app.services.checkout_payments import fingerprint, sync_product_payment, ProviderUnavailable
 
 router = APIRouter()
 
@@ -39,6 +39,7 @@ class ListingInput(BaseModel):
     catalog: ProductCatalog
     stock_baseline: dict[UUID, int] | None = None
     fee_bearer: Literal["ORGANIZER", "PARTICIPANT"] = "ORGANIZER"
+    payment_method: Literal["DIRECT_UPI", "CASHFREE_PLATFORM"] = "DIRECT_UPI"
     upi_id: str = Field(max_length=320)
     payee_name: str = Field(default="", max_length=200)
 
@@ -143,7 +144,7 @@ def expire_orders(db, item):
 def serialize_listing(db, item, storage, private=False):
     images = db.scalars(select(ProductImage).where(ProductImage.listing_id == item.id)).all()
     organization = db.get(Organization, item.organization_id)
-    result = {"id": str(item.id), "name": item.name, "description": item.description, "catalog": item.catalog, "status": item.status, "fee_bearer": item.fee_bearer, "images": {str(image.id): resolve_media_url(image.reference, storage, get_settings().storage_signed_url_ttl_seconds) for image in images}, "organizer": {"name": organization.name if organization else "Organizer", "logo_url": resolve_media_url(organization.logo_url, storage, get_settings().storage_signed_url_ttl_seconds) if organization else None}}
+    result = {"id": str(item.id), "name": item.name, "description": item.description, "catalog": item.catalog, "status": item.status, "fee_bearer": item.fee_bearer, "payment_method": item.payment_method, "images": {str(image.id): resolve_media_url(image.reference, storage, get_settings().storage_signed_url_ttl_seconds) for image in images}, "organizer": {"name": organization.name if organization else "Organizer", "logo_url": resolve_media_url(organization.logo_url, storage, get_settings().storage_signed_url_ttl_seconds) if organization else None}}
     result["price_previews"] = {
         str(variant.id): compute_product_order_pricing(base_amount_paise=variant.price_paise, fee_bearer=item.fee_bearer)
         for product in ProductCatalog.model_validate(item.catalog).products for variant in product.variants
@@ -172,7 +173,9 @@ def create_listing(payload: ListingInput, db: Session = Depends(get_db), user: U
     if any(product.image_ids or product.size_chart_image_id for product in payload.catalog.products):
         raise HTTPException(422, "Save the listing before uploading images")
     destination = submit_destination(db, organization_id=organization.id, upi_id=upi_id, payee_name=payload.payee_name, actor_user_id=user.id)
-    item = ProductListing(organization_id=payload.organization_id, name=payload.name, description=payload.description, catalog=payload.catalog.model_dump(mode="json"), upi_id=upi_id, payee_name=payload.payee_name, payment_destination_id=destination.id, fee_bearer=payload.fee_bearer, status="draft")
+    if payload.payment_method == "CASHFREE_PLATFORM" and (not get_settings().cashfree_ready or not organization.allow_cashfree):
+        raise HTTPException(422, "Cashfree is not enabled for this organization")
+    item = ProductListing(organization_id=payload.organization_id, name=payload.name, description=payload.description, catalog=payload.catalog.model_dump(mode="json"), upi_id=upi_id, payee_name=payload.payee_name, payment_destination_id=destination.id, fee_bearer=payload.fee_bearer, payment_method=payload.payment_method, status="draft")
     db.add(item)
     db.commit()
     return serialize_listing(db, item, storage, True)
@@ -216,6 +219,12 @@ def update_listing(listing_id: UUID, payload: ListingInput, db: Session = Depend
     item = listing(db, listing_id, user)
     if payload.organization_id != item.organization_id:
         raise HTTPException(422, "A listing cannot be transferred to another organization")
+    organization = db.get(Organization, item.organization_id)
+    settings = get_settings()
+    if payload.payment_method == "CASHFREE_PLATFORM" and (not settings.cashfree_ready or not organization.allow_cashfree):
+        raise HTTPException(422, "Cashfree is not enabled for this organization")
+    if payload.payment_method == "DIRECT_UPI" and not organization.allow_direct_upi:
+        raise HTTPException(422, "Direct UPI is not enabled for this organization")
     if item.status == "published" and not any(product.active for product in payload.catalog.products):
         raise HTTPException(422, "Close sales before removing every active product")
     expire_orders(db, item)
@@ -253,7 +262,7 @@ def update_listing(listing_id: UUID, payload: ListingInput, db: Session = Depend
         raise HTTPException(422, str(exc))
     upi_id = normalize_upi_id(payload.upi_id)
     destination = submit_destination(db, organization_id=item.organization_id, upi_id=upi_id, payee_name=payload.payee_name, actor_user_id=user.id)
-    item.name, item.description, item.upi_id, item.payee_name, item.payment_destination_id, item.fee_bearer = payload.name, payload.description, upi_id, payload.payee_name, destination.id, payload.fee_bearer
+    item.name, item.description, item.upi_id, item.payee_name, item.payment_destination_id, item.fee_bearer, item.payment_method = payload.name, payload.description, upi_id, payload.payee_name, destination.id, payload.fee_bearer, payload.payment_method
     item.catalog = payload.catalog.model_dump(mode="json")
     db.commit()
     return serialize_listing(db, item, storage, True)
@@ -295,19 +304,26 @@ def set_status(listing_id: UUID, payload: StatusInput, db: Session = Depends(get
         catalog = ProductCatalog.model_validate(item.catalog)
         if not any(product.active for product in catalog.products):
             raise HTTPException(422, "Add at least one active product before publishing")
-        if org.status != "active" or not org.allow_direct_upi:
-            raise HTTPException(422, "Product sales currently require Direct UPI access")
+        if org.status != "active":
+            raise HTTPException(422, "Product sales are unavailable for this organization")
+        if payload.payment_method == "DIRECT_UPI" and not org.allow_direct_upi:
+            raise HTTPException(422, "Direct UPI is not enabled for this organization")
         if org.credit_deduction_mode == "MANUAL_EVENT_SETTLEMENT":
             raise HTTPException(422, "Product sales require automatic SportPass credit settlement")
         if any(v.price_paise > 0 for p in catalog.products for v in p.variants) and org.paid_verification_status != "VERIFIED":
             raise HTTPException(422, "Complete paid organizer verification before publishing")
-        if any(v.price_paise > 0 for p in catalog.products for v in p.variants):
+        if payload.payment_method == "DIRECT_UPI" and any(v.price_paise > 0 for p in catalog.products for v in p.variants):
             destination = db.get(OrganizationPaymentDestination, item.payment_destination_id)
             if (destination is None or destination.organization_id != item.organization_id
                     or destination.status not in USABLE_DESTINATION_STATUSES
                     or destination.upi_id != item.upi_id or destination.payee_name != item.payee_name):
                 raise HTTPException(422, "Approve the Direct UPI payment destination before publishing")
     item.status = payload.status
+    if payload.status == "published" and payload.payment_method == "CASHFREE_PLATFORM":
+        settings = get_settings()
+        if not settings.cashfree_ready or not org.allow_cashfree:
+            raise HTTPException(422, "Cashfree is not enabled for this organization")
+    item.payment_method = payload.payment_method
     db.commit()
     return {"status": item.status}
 
@@ -391,7 +407,7 @@ def place_order(listing_id: UUID, payload: OrderInput, db: Session = Depends(get
     order = ProductOrder(listing_id=item.id, request_key=str(payload.request_key), access_hash=digest(payload.access_token), buyer_name=payload.buyer_name, buyer_email=str(payload.buyer_email), buyer_phone=payload.buyer_phone, snapshot=result, status="awaiting_payment" if result["total_paise"] else "confirmed", reserved_until=utc_now() + dt.timedelta(minutes=30) if result["total_paise"] else None)
     db.add(order)
     db.flush()
-    result = {**result, "fulfillment": catalog.fulfillment, "pickup_instructions": catalog.pickup_instructions, "listing_name": item.name}
+    result = {**result, "fulfillment": catalog.fulfillment, "pickup_instructions": catalog.pickup_instructions, "listing_name": item.name, "payment_method": item.payment_method}
     if catalog.fulfillment == "home_delivery" or catalog.delivery_address_required:
         result["delivery_address"] = {
             "address": payload.delivery_address.strip(),
@@ -400,11 +416,11 @@ def place_order(listing_id: UUID, payload: OrderInput, db: Session = Depends(get
             "city": payload.delivery_city.strip(),
             "pincode": payload.delivery_pincode,
         }
-    if result["total_paise"]:
+    if result["total_paise"] and item.payment_method == "DIRECT_UPI":
         settings = SimpleNamespace(method="manual_upi", is_active=True, upi_id=item.upi_id, payee_name=(item.payee_name or "").strip() or item.name, instructions="Pay the exact total, then submit your payment reference for organizer review.", qr_image_url=None)
         result["payment"] = build_upi_payment_details(settings, amount_paise=result["total_paise"], registration_reference=str(order.id), merchandise_order=True)
     order.snapshot = result
-    sync_product_payment(db, order, request_fingerprint=request_fingerprint)
+    sync_product_payment(db, order, request_fingerprint=request_fingerprint, payment_method=item.payment_method)
     db.commit()
     return serialize_order(order)
 
@@ -451,6 +467,41 @@ def authorized_order(db, order_id, token):
 def get_order(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
     _, order = authorized_order(db, order_id, x_order_token)
     db.commit()
+    return serialize_order(order)
+
+
+@router.post("/product-orders/{order_id}/cashfree/session", dependencies=[Depends(require_csrf)])
+def cashfree_product_session(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    item, order = authorized_order(db, order_id, x_order_token)
+    if item.payment_method != "CASHFREE_PLATFORM":
+        raise HTTPException(422, "This merchandise order uses Direct UPI")
+    from app.services.cashfree_registration_service import start_product_checkout
+    try:
+        return start_product_checkout(db, order=order, item=item)
+    except ProviderUnavailable as exc:
+        db.rollback()
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/product-orders/{order_id}/cashfree/status", dependencies=[Depends(require_csrf)])
+def cashfree_product_status(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    item, order = authorized_order(db, order_id, x_order_token)
+    if item.payment_method != "CASHFREE_PLATFORM":
+        raise HTTPException(422, "This merchandise order uses Direct UPI")
+    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == order.id))
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
+    if payment.status == "awaiting" and payment.provider_order_id:
+        from app.services.cashfree_registration_service import reconcile_product_order
+        try:
+            reconcile_product_order(db, provider_order_id=payment.provider_order_id)
+        except ProviderUnavailable as exc:
+            db.rollback()
+            raise HTTPException(503, str(exc)) from exc
+    db.refresh(order)
     return serialize_order(order)
 
 

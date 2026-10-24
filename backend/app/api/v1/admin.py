@@ -14,7 +14,7 @@ from app.api.deps import require_csrf, require_roles
 from app.api.v1.admin_bills import router as bills_router
 from app.services.admin_dashboard_service import get_admin_dashboard
 from app.services.admin_organizers_service import get_admin_organizers_overview
-from app.services.audit_service import record_audit
+from app.services.audit_service import audit_history, record_audit
 from app.services.credit_service import CreditValidationError, add_credits, approve_topup, credit_event_discount, event_settlement_summary, get_balance, get_credit_payment_settings, reject_topup, update_credit_payment_settings
 from app.services.auth_service import hash_password, normalize_email, normalize_phone, public_user, utc_now, validate_required_phone
 from app.services.communication_service import (
@@ -51,7 +51,7 @@ from app.services.platform_fee_service import (
 )
 from db import get_db
 from app.services.event_archive_service import restore_event_record
-from models import CreditTopupRequest, CreditTransaction, Event, OrganizerApplication, Organization, OrganizationMember, OrganizationPaymentDestination, OrganizationVerificationSubmission, Registration, User
+from models import CreditTopupRequest, CreditTransaction, Event, OrganizerApplication, Organization, OrganizationMember, OrganizationPaymentDestination, OrganizationVerificationSubmission, ProductListing, Registration, User
 
 router = APIRouter()
 
@@ -106,9 +106,17 @@ def admin_transaction_detail(kind: Literal["registration", "merchandise"], trans
         if item is None:
             raise HTTPException(404, "Order not found")
         checkout = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == item.id))
+        for refund in db.scalars(select(Refund).where(Refund.product_order_id == item.id)).all():
+            history.append({"date": refund.refunded_at or refund.requested_at, "label": f"Refund: {refund.status}", "reference": refund.provider_refund_id, "note": None})
     if checkout:
+        for entry in audit_history(db, resource_type="checkout_payment", resource_id=checkout.id):
+            history.append({"date": entry["createdAt"], "label": entry["action"], "reference": None, "note": entry.get("details")})
         for receipt in db.scalars(select(CheckoutReceipt).where(CheckoutReceipt.checkout_payment_id == checkout.id)).all():
             history.append({"date": receipt.created_at, "label": f"Payment receipt: {receipt.disposition}", "reference": receipt.payment_id, "note": None})
+    if kind == "merchandise":
+        for refund in db.scalars(select(Refund).where(Refund.product_order_id == item.id)).all():
+            for entry in audit_history(db, resource_type="refund", resource_id=refund.id):
+                history.append({"date": entry["createdAt"], "label": entry["action"], "reference": refund.provider_refund_id, "note": entry.get("details")})
     history.sort(key=lambda row: str(row["date"]))
     return {"history": history}
 
@@ -1124,6 +1132,7 @@ def update_cashfree_access(
     if payload.allow and organization.paid_verification_status != "VERIFIED":
         raise HTTPException(status_code=409, detail="Paid verification must be verified before enabling Cashfree")
     active_events = []
+    active_merchandise = []
     if not payload.allow and organization.allow_cashfree:
         active_events = [{"id": str(event_id), "name": name} for event_id, name in db.execute(
             select(Event.id, Event.name).where(
@@ -1133,6 +1142,13 @@ def update_cashfree_access(
                 Event.archived_at.is_(None),
             )
         ).all()]
+        active_merchandise = [{"id": str(listing_id), "name": name} for listing_id, name in db.execute(
+            select(ProductListing.id, ProductListing.name).where(
+                ProductListing.organization_id == organization_id,
+                ProductListing.payment_method == "CASHFREE_PLATFORM",
+                ProductListing.status == "published",
+            )
+        ).all()]
     previous = organization.allow_cashfree
     organization.allow_cashfree = payload.allow
     record_audit(db, actor_user_id=admin.id, action="cashfree_access_updated",
@@ -1140,7 +1156,7 @@ def update_cashfree_access(
         metadata={"allowCashfree": payload.allow, "previousValue": previous})
     db.commit()
     return {"organizationId": str(organization.id), "allowCashfree": organization.allow_cashfree,
-            "activeCashfreeEvents": active_events}
+            "activeCashfreeEvents": active_events, "activeCashfreeMerchandise": active_merchandise}
 
 
 @router.put("/organizations/{organization_id}/direct-upi")
@@ -1167,6 +1183,7 @@ def update_direct_upi_access(
 
     # Warn before disabling if there are active Direct UPI events.
     active_direct_upi_events = []
+    active_direct_upi_merchandise = []
     if not payload.allow and organization.allow_direct_upi:
         rows = db.execute(
             select(Event.id, Event.name)
@@ -1178,6 +1195,13 @@ def update_direct_upi_access(
             )
         ).all()
         active_direct_upi_events = [{"id": str(row.id), "name": row.name} for row in rows]
+        active_direct_upi_merchandise = [{"id": str(listing_id), "name": name} for listing_id, name in db.execute(
+            select(ProductListing.id, ProductListing.name).where(
+                ProductListing.organization_id == organization_id,
+                ProductListing.payment_method == "DIRECT_UPI",
+                ProductListing.status == "published",
+            )
+        ).all()]
 
     old_value = organization.allow_direct_upi
     organization.allow_direct_upi = payload.allow
@@ -1201,6 +1225,7 @@ def update_direct_upi_access(
         "organizationName": organization.name,
         "allowDirectUpi": organization.allow_direct_upi,
         "activeDirectUpiEvents": active_direct_upi_events,
+        "activeDirectUpiMerchandise": active_direct_upi_merchandise,
     }
 
 

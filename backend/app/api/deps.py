@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.sports import get_adapter
 
 import datetime as dt
+import hmac
 import ipaddress
 from collections.abc import Callable
 
@@ -118,7 +119,9 @@ def require_csrf(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="csrf_missing: CSRF token header not sent. Please refresh the page and try again.",
         )
-    if csrf_cookie != csrf_header:
+    # Compare secrets in constant time to avoid leaking token-prefix
+    # information through timing differences.
+    if not hmac.compare_digest(csrf_cookie, csrf_header):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="csrf_mismatch: CSRF token does not match. Please refresh the page and try again.",

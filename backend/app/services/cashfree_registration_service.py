@@ -8,12 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.services.auth_service import hash_opaque_token, utc_now
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
-from app.services.checkout_payments import bind_provider_order, reconcile_gateway_success
+from app.services.checkout_payments import bind_provider_order, reconcile_gateway_success, sync_product_payment
 from app.services.registration_service import _registrations_for_order, _release_reservation
 from app.services.ticket_service import ticket_token_for_registration
 from app.services.auth_service import hash_opaque_token as hash_token
 from app.services.audit_service import record_audit
-from models import CheckoutPayment, EmailLog, Event, Order, OrderItem, Payment, Registration, Ticket, User
+from models import CheckoutPayment, EmailLog, Event, Order, OrderItem, Payment, ProductOrder, ProductListing, Registration, Ticket, User
 
 
 def queue_paid_needs_review_notifications(db: Session, payment: CheckoutPayment) -> None:
@@ -219,6 +219,69 @@ def reconcile_order(db: Session, *, provider_order_id: str, expected_payment_id:
     db.commit()
     # The recovery worker delivers committed notification intents independently
     # of webhook/browser requests. Never hold up provider acknowledgement on Gmail.
+    return disposition
+
+
+def _finalize_product_order(db: Session, payment: CheckoutPayment) -> bool:
+    order = db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id).with_for_update())
+    if order is None or order.status != "awaiting_payment":
+        return False
+    order.status = "confirmed"
+    order.reserved_until = None
+    return True
+
+
+def start_product_checkout(db: Session, *, order: ProductOrder, item: ProductListing) -> dict:
+    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == order.id).with_for_update())
+    if payment is None or payment.mode != "CASHFREE_PLATFORM":
+        raise ValueError("This merchandise order is not configured for Cashfree")
+    if payment.status == "successful" or order.status == "confirmed":
+        return {"status": "paid"}
+    if order.status != "awaiting_payment":
+        raise ValueError("This order is no longer payable")
+    gateway = CashfreeGateway()
+    phone = _cashfree_phone(order.buyer_phone)
+    if payment.provider_order_id:
+        recovered = gateway.recover_session(payment, missing_ok=True)
+        if recovered is not None:
+            db.commit()
+            return {"status": payment.status, **recovered}
+    else:
+        bind_provider_order(payment, account=gateway.account, environment=gateway.environment,
+                            provider_order_id=gateway.order_id(payment))
+        db.commit()
+        db.refresh(payment)
+    from app.config import get_settings
+    result = gateway.create_session(payment, phone=phone, customer_id=str(order.id),
+        return_url=f"{get_settings().frontend_origins[0]}/products/{item.id}?cashfree_return={order.id}",
+        customer_name=order.buyer_name, customer_email=order.buyer_email or None)
+    db.commit()
+    return {"status": payment.status, **result}
+
+
+def reconcile_product_order(db: Session, *, provider_order_id: str, expected_payment_id: str | None = None) -> str:
+    gateway = CashfreeGateway()
+    payment = db.scalar(select(CheckoutPayment).where(
+        CheckoutPayment.provider_account == gateway.account,
+        CheckoutPayment.provider_environment == gateway.environment,
+        CheckoutPayment.provider_order_id == provider_order_id,
+        CheckoutPayment.product_order_id.is_not(None)))
+    if payment is None:
+        raise ValueError("Cashfree merchandise order not found")
+
+    class Evidence:
+        def verify_payment(self, bound_payment):
+            return gateway.verify_payment(bound_payment, expected_payment_id=expected_payment_id)
+
+    def lock_owner():
+        db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id).with_for_update())
+
+    disposition = reconcile_gateway_success(
+        db, payment, provider=Evidence(), account=gateway.account,
+        environment=gateway.environment, lock_owner=lock_owner,
+        finalize=lambda: _finalize_product_order(db, payment),
+    )
+    db.commit()
     return disposition
 
 

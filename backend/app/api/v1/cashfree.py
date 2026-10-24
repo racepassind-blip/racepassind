@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import datetime as dt
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
@@ -16,7 +17,7 @@ from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
 from app.services.cashfree_registration_service import payment_for_token, reconcile_order, start_checkout
 from app.services.cashfree_refunds import reconcile_cashfree_refund
 from db import get_db
-from models import CashfreePaymentResolution, CheckoutPayment, Event, Organization, OrderItem, Registration, Refund, User
+from models import CashfreePaymentResolution, CheckoutPayment, Event, Organization, OrderItem, ProductListing, ProductOrder, Registration, Refund, User, REFUND_STATUS_APPROVED, PAYMENT_PROVIDER_CASHFREE
 from app.services.audit_service import audit_history
 
 router = APIRouter()
@@ -66,6 +67,38 @@ def payment_reviews(search: str = Query(default="", max_length=160), page: int =
 class PaymentResolutionIn(BaseModel):
     action: Literal["FULFILL", "REFUND"]
     reason: str = Field(min_length=5, max_length=1000)
+
+
+class ProductRefundIn(BaseModel):
+    amount_paise: int = Field(gt=0)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/admin/cashfree/product-orders/{order_id}/refund")
+def create_product_cashfree_refund(order_id: UUID, payload: ProductRefundIn,
+                                   user=Depends(require_roles("admin")),
+                                   _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+    order = db.scalar(select(ProductOrder).where(ProductOrder.id == order_id).with_for_update())
+    if order is None:
+        raise HTTPException(404, "Product order not found")
+    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == order.id))
+    listing = db.get(ProductListing, order.listing_id)
+    if payment is None or listing is None or payment.mode != "CASHFREE_PLATFORM" or payment.status != "successful":
+        raise HTTPException(422, "This order does not have a verified Cashfree payment")
+    if payload.amount_paise > payment.amount_paise:
+        raise HTTPException(422, "Refund cannot exceed the verified payment amount")
+    if db.scalar(select(Refund.id).where(Refund.product_order_id == order.id, Refund.status.in_({"REQUESTED", "APPROVED", "PROCESSING", "REFUND_SENT", "REFUNDED"}))):
+        raise HTTPException(409, "A refund already exists for this product order")
+    refund = Refund(product_order_id=order.id, organizer_id=listing.organization_id,
+        payment_provider=PAYMENT_PROVIDER_CASHFREE, is_manual_refund=False,
+        original_total_paid=payment.amount_paise, original_registration_amount=payment.amount_paise,
+        original_platform_fee=payment.fee_paise, requested_refund_amount=payload.amount_paise,
+        approved_refund_amount=payload.amount_paise, platform_fee_refund_amount=0,
+        refund_reason=payload.reason, status=REFUND_STATUS_APPROVED,
+        requested_at=dt.datetime.now(dt.timezone.utc), reviewed_at=dt.datetime.now(dt.timezone.utc),
+        approved_at=dt.datetime.now(dt.timezone.utc))
+    db.add(refund); db.commit(); db.refresh(refund)
+    return {"refundId": str(refund.id), "status": refund.status, "amountPaise": refund.approved_refund_amount}
 
 
 @router.post("/admin/cashfree/payment-reviews/{payment_id}/resolve")
@@ -192,7 +225,12 @@ async def cashfree_webhook(request: Request, db: Session = Depends(get_db)):
         payment_id = str(body["data"]["payment"]["cf_payment_id"])
         if not order_id or not payment_id or body["data"]["payment"]["payment_status"] != "SUCCESS":
             raise ValueError("Invalid success webhook")
-        disposition = reconcile_order(db, provider_order_id=order_id, expected_payment_id=payment_id)
+        from app.services.cashfree_registration_service import reconcile_product_order
+        product_payment = db.scalar(select(CheckoutPayment.id).where(
+            CheckoutPayment.provider_order_id == order_id,
+            CheckoutPayment.product_order_id.is_not(None)))
+        disposition = (reconcile_product_order(db, provider_order_id=order_id, expected_payment_id=payment_id)
+                        if product_payment else reconcile_order(db, provider_order_id=order_id, expected_payment_id=payment_id))
         return {"accepted": True, "disposition": disposition}
     except ProviderUnavailable as exc:
         db.rollback()

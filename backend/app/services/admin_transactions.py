@@ -1,7 +1,7 @@
 """Unified read-only transaction index, keeping each money flow distinct."""
 import datetime as dt
 
-from sqlalchemy import case, cast, func, literal, or_, select, String, union_all
+from sqlalchemy import and_, case, cast, func, literal, or_, select, String, union_all
 
 from models import CheckoutPayment, CheckoutReceipt, Event, Organization, Participant, Payment, ProductListing, ProductOrder, Refund, Registration
 from app.services.cashfree_ledger_service import IST, ledger_query
@@ -49,14 +49,19 @@ def transaction_query():
         cast(ProductOrder.id, String), literal("merchandise"),
         literal("SPM-") + func.upper(func.substr(func.replace(cast(ProductOrder.id, String), "-", ""), 1, 12)),
         ProductOrder.buyer_name, ProductListing.name, literal(None, String),
-        Organization.name, cast(Organization.id, String), literal("direct_upi"),
+        Organization.name, cast(Organization.id, String),
+        case((CheckoutPayment.mode.in_(("CASHFREE_PLATFORM", "CASHFREE_SPLIT")), "cashfree"), else_="direct_upi"),
         case((or_(ProductOrder.status.in_(("confirmed", "fulfilled")), CheckoutPayment.status == "successful"), "successful"),
              (ProductOrder.status == "under_review", "needs_review"),
              (ProductOrder.status == "awaiting_payment", "awaiting"), else_=ProductOrder.status),
         ProductOrder.snapshot["total_paise"].as_integer(),
         func.coalesce(CheckoutPayment.fee_paise, ProductOrder.snapshot["platform_fee_paise"].as_integer(), 0), literal(0),
         ProductOrder.payment_reference, ProductOrder.created_at,
-        case((or_(ProductOrder.status.in_(("confirmed", "fulfilled")), CheckoutPayment.status == "successful"), "Confirmed by organizer"), else_="Awaiting organizer confirmation"),
+        case(
+            (and_(CheckoutPayment.mode.in_(("CASHFREE_PLATFORM", "CASHFREE_SPLIT")), CheckoutPayment.status == "successful"), "Verified by Cashfree"),
+            (ProductOrder.status.in_(("confirmed", "fulfilled")), "Confirmed by organizer"),
+            else_="Awaiting confirmation",
+        ),
     ).select_from(ProductOrder).join(ProductListing, ProductListing.id == ProductOrder.listing_id
     ).join(Organization, Organization.id == ProductListing.organization_id
     ).outerjoin(CheckoutPayment, CheckoutPayment.product_order_id == ProductOrder.id)
