@@ -115,7 +115,7 @@ class OrganizerApplicationIn(BaseModel):
         return validate_required_phone(value)
 
 
-ORGANIZER_ID_PROOF_TYPES = {"PAN", "GST", "REGISTRATION_CERTIFICATE", "ASSOCIATION_ID", "OTHER"}
+ORGANIZER_ID_PROOF_TYPES = {"PAN", "DRIVING_LICENCE", "VOTER_ID", "PASSPORT", "GST", "REGISTRATION_CERTIFICATE", "ASSOCIATION_ID", "OTHER"}
 ORGANIZER_ID_PROOF_MIME = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
 
