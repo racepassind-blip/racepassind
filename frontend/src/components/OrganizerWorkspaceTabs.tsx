@@ -15,6 +15,9 @@ export function OrganizerWorkspaceTabs({ organizationEmbedded = false, onOrganiz
   const organizationActive = onOrganizationSelect ? organizationEmbedded : location.pathname === "/organizer/setup";
   const creditsActive = location.pathname === "/organizer/credits";
   const transactionsActive = creditsActive || location.pathname === "/organizer/payments";
+  const requestedScope = new URLSearchParams(location.search).get("scope");
+  const scope = requestedScope === "merchandise" ? "merchandise" : requestedScope === "all" || (creditsActive && !requestedScope) ? "all" : "events";
+  const financeSearch = `?scope=${scope}`;
 
   return (
     <>
@@ -23,7 +26,7 @@ export function OrganizerWorkspaceTabs({ organizationEmbedded = false, onOrganiz
         <Link className="min-w-0 whitespace-nowrap" to="/organizer" onClick={onEventsSelect}><Calendar className="h-4 w-4 shrink-0" /><span className="truncate">Events</span></Link>
       </Button>
       <Button asChild variant="ghost" className={`min-w-0 gap-1 rounded-b-none border-b-2 px-1 text-[11px] sm:gap-2 sm:px-4 sm:text-sm ${transactionsActive ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}>
-        <Link className="min-w-0 whitespace-nowrap" to="/organizer/payments" aria-current={transactionsActive ? "page" : undefined}><CreditCard className="h-4 w-4 shrink-0" /><span className="truncate">Transactions</span></Link>
+        <Link className="min-w-0 whitespace-nowrap" to={`/organizer/payments${financeSearch}`} aria-current={transactionsActive ? "page" : undefined}><CreditCard className="h-4 w-4 shrink-0" /><span className="truncate">Transactions</span></Link>
       </Button>
       {onOrganizationSelect ? (
         <Button type="button" variant="ghost" className={`min-w-0 gap-1 rounded-b-none border-b-2 px-1 text-[11px] sm:gap-2 sm:px-4 sm:text-sm ${organizationActive ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:border-primary/40 hover:text-foreground"}`} onClick={onOrganizationSelect}>
@@ -36,8 +39,8 @@ export function OrganizerWorkspaceTabs({ organizationEmbedded = false, onOrganiz
       )}
     </nav>
     {transactionsActive && <nav aria-label="Transaction sections" className="mt-4 flex flex-wrap gap-2">
-      <Button asChild variant={creditsActive ? "default" : "outline"}><Link to={`/organizer/credits${location.search}`} aria-current={creditsActive ? "page" : undefined}>SportPass Credits</Link></Button>
-      <Button asChild variant={!creditsActive ? "default" : "outline"}><Link to={`/organizer/payments${location.search}`} aria-current={!creditsActive ? "page" : undefined}>Payments & Settlements</Link></Button>
+      <Button asChild variant={creditsActive ? "default" : "outline"}><Link to={`/organizer/credits${financeSearch}`} aria-current={creditsActive ? "page" : undefined}>SportPass Credits</Link></Button>
+      <Button asChild variant={!creditsActive ? "default" : "outline"}><Link to={`/organizer/payments?scope=${scope === "all" ? "events" : scope}`} aria-current={!creditsActive ? "page" : undefined}>Payments & Settlements</Link></Button>
     </nav>}
     </>
   );

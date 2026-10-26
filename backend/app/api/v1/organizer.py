@@ -1287,6 +1287,7 @@ def _credit_month_bounds(month: str, timezone_offset_minutes: int) -> tuple[dt.d
 
 @router.get("/credits/transactions")
 def organizer_credit_transactions(
+    scope: Literal["all", "events", "merchandise"] = "all",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     event_id: UUID | None = Query(default=None),
@@ -1298,6 +1299,10 @@ def organizer_credit_transactions(
 ) -> dict:
     organization_ids = _credit_org_ids(db, user)
     filters = [CreditTransaction.organization_id.in_(organization_ids)]
+    if scope == "merchandise":
+        filters.append(CreditTransaction.source_type == "PRODUCT_ORDER")
+    elif scope == "events":
+        filters.append(CreditTransaction.event_id.is_not(None))
     if event_id:
         filters.append(CreditTransaction.event_id == event_id)
     if month:
@@ -1313,7 +1318,7 @@ def organizer_credit_transactions(
     event_ids = {row.event_id for row in rows if row.event_id}
     event_names = {str(event.id): event.name for event in db.scalars(select(Event).where(Event.id.in_(event_ids))).all()} if event_ids else {}
     event_options = db.execute(select(Event.id, Event.name).where(Event.organization_id.in_(organization_ids)).order_by(Event.start_date.desc().nullslast(), Event.name)).all() if organization_ids else []
-    return {"items": [{"id": str(row.id), "organizationId": str(row.organization_id), "type": row.type, "amountPaise": row.balance_after_paise - row.balance_before_paise, "balanceBeforePaise": row.balance_before_paise, "balanceAfterPaise": row.balance_after_paise, "eventId": str(row.event_id) if row.event_id else None, "eventName": event_names.get(str(row.event_id)) if row.event_id else None, "registrationId": str(row.registration_id) if row.registration_id else None, "registrationReference": registration_refs.get(str(row.registration_id)) if row.registration_id else None, "description": f"{row.description} · Registration: {registration_refs.get(str(row.registration_id))}" if row.registration_id else row.description, "reason": row.reason, "createdAt": row.created_at} for row in rows], "page": page, "pageSize": page_size, "total": total, "eventOptions": [{"id": str(row.id), "name": row.name} for row in event_options]}
+    return {"items": [{"id": str(row.id), "organizationId": str(row.organization_id), "type": row.type, "activityKind": "merchandise" if row.source_type == "PRODUCT_ORDER" else "event" if row.event_id else "account", "productOrderId": row.source_id if row.source_type == "PRODUCT_ORDER" else None, "amountPaise": row.balance_after_paise - row.balance_before_paise, "balanceBeforePaise": row.balance_before_paise, "balanceAfterPaise": row.balance_after_paise, "eventId": str(row.event_id) if row.event_id else None, "eventName": event_names.get(str(row.event_id)) if row.event_id else None, "registrationId": str(row.registration_id) if row.registration_id else None, "registrationReference": registration_refs.get(str(row.registration_id)) if row.registration_id else None, "description": f"{row.description} · Registration: {registration_refs.get(str(row.registration_id))}" if row.registration_id else row.description, "reason": row.reason, "createdAt": row.created_at} for row in rows], "page": page, "pageSize": page_size, "total": total, "eventOptions": [{"id": str(row.id), "name": row.name} for row in event_options]}
 
 
 @router.get("/credits/topups")

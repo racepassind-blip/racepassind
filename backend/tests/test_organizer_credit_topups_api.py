@@ -62,6 +62,28 @@ class OrganizerCreditTopupsApiTests(unittest.TestCase):
             response = self.client.get("/organizer/credits/topups", params=params)
             self.assertEqual(response.status_code, 422, response.text)
 
+    def test_merchandise_activity_filter_keeps_account_and_other_organizations_separate(self):
+        from uuid import uuid4
+        other = Organization(name="Other merchandise club", status="active")
+        self.db.add(other)
+        self.db.flush()
+        order_id = str(uuid4())
+        for org_id, source_type, source_id in ((self.organization.id, "PRODUCT_ORDER", order_id),
+                                               (self.organization.id, "TOPUP", str(uuid4())),
+                                               (other.id, "PRODUCT_ORDER", str(uuid4()))):
+            self.db.add(CreditTransaction(organization_id=org_id, type="REGISTRATION_DEBIT", amount_paise=100,
+                balance_before_paise=200, balance_after_paise=100, description="Fee", source_type=source_type, source_id=source_id))
+        self.db.commit()
+        response = self.client.get("/organizer/credits/transactions?scope=merchandise&page_size=1")
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["items"][0]["activityKind"], "merchandise")
+        self.assertEqual(result["items"][0]["productOrderId"], order_id)
+        self.assertEqual(self.client.get("/organizer/credits/transactions?scope=all").json()["total"], 2)
+        self.assertEqual(self.client.get("/organizer/credits/transactions?scope=events").json()["total"], 0)
+        self.assertEqual(self.client.get("/organizer/credits/transactions?scope=invalid").status_code, 422)
+
     def test_activity_filters_count_and_paginate_by_signed_balance_change(self):
         other = Organization(name="Unrelated club", status="active")
         self.db.add(other)

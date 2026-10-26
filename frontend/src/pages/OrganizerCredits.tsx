@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, CreditCard, ReceiptText, ShieldCheck } from "lucide-react";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
 import { OrganizerWorkspaceTabs } from "@/components/OrganizerWorkspaceTabs";
+import { OrganizerCommerceTabs } from "@/components/OrganizerCommerceTabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,7 +14,7 @@ import "./OrganizerCredits.css";
 
 interface CreditAccount { organizationId: string; balancePaise: number; }
 interface PaymentSettings { configured: boolean; payeeName?: string; upiId?: string; qrDataUrl?: string | null; }
-interface CreditTransaction { id: string; organizationId: string; type: string; amountPaise: number; balanceAfterPaise: number; eventId: string | null; eventName: string | null; registrationReference: string | null; description: string; reason: string | null; createdAt: string; }
+interface CreditTransaction { id: string; organizationId: string; type: string; activityKind?: "merchandise" | "event" | "account"; productOrderId?: string | null; amountPaise: number; balanceAfterPaise: number; eventId: string | null; eventName: string | null; registrationReference: string | null; description: string; reason: string | null; createdAt: string; }
 interface EventOption { id: string; name: string; }
 interface CreditTopup { id: string; amountPaise: number; utrReference: string; status: "PENDING" | "APPROVED" | "REJECTED"; requestedAt: string; rejectionReason: string | null; }
 interface PagedResponse<T> { items: T[]; page: number; pageSize: number; total: number; }
@@ -32,6 +34,8 @@ const parseAmountPaise = (value: string) => {
 
 export default function OrganizerCredits() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const scope = ["events", "merchandise"].includes(searchParams.get("scope") || "") ? searchParams.get("scope")! : "all";
   const [amount, setAmount] = useState("500");
   const [qrAmount, setQrAmount] = useState("500");
   const [utr, setUtr] = useState("");
@@ -59,10 +63,10 @@ export default function OrganizerCredits() {
     placeholderData: (previous) => previous,
   });
   const ledgerQuery = useQuery({
-    queryKey: ["organizer-credits", "transactions", page, eventFilter, activityMonth, activityDirection],
+    queryKey: ["organizer-credits", "transactions", scope, page, eventFilter, activityMonth, activityDirection],
     queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
-      if (eventFilter) params.set("event_id", eventFilter);
+      const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE), scope });
+      if (eventFilter && scope !== "merchandise") params.set("event_id", eventFilter);
       if (activityDirection) params.set("direction", activityDirection);
       if (activityMonth) {
         params.set("month", activityMonth);
@@ -131,13 +135,16 @@ export default function OrganizerCredits() {
   return (
     <OrganizerDashboardLayout showNavigation={false}>
       <div className="credits-page">
+        <OrganizerCommerceTabs />
+        <nav aria-label="Credit activity scope" className="mb-6 flex flex-wrap gap-3">{[["all", "Everything"], ["events", "Events"], ["merchandise", "Merchandise"]].map(([value, label]) => <Button key={value} variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} onClick={() => { const next = new URLSearchParams(searchParams); next.set("scope", value); next.delete("event_id"); setSearchParams(next); setEventFilter(""); setPage(1); }}>{label}</Button>)}</nav>
         <OrganizerWorkspaceTabs />
         <main className="credits-content">
           <header className="credits-heading">
             <div>
               <p className="text-sm font-bold uppercase tracking-[0.16em] text-primary">Organizer workspace</p>
               <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">SportPass Credits</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">Manage your balance, top-up requests, and credit activity.</p>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">Your organization shares one credit balance for events and merchandise. The selection above filters credit activity; top-ups and balances cover the whole account.</p>
+              {scope === "merchandise" && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Direct UPI merchandise orders use credits when you approve payment. Cashfree fees are deducted from collections. View Everything to see shared top-ups and account adjustments.</p>}
             </div>
             <a className="credits-text-link" href="#credit-activity">View credit activity <ArrowUpRight size={15} /></a>
           </header>
@@ -247,7 +254,7 @@ export default function OrganizerCredits() {
             <div className="credits-filters">
               <div className="credits-filter"><Label htmlFor="activity-month">Month</Label><Input id="activity-month" type="month" value={activityMonth} onChange={(event) => { setActivityMonth(event.target.value); setPage(1); }} /></div>
               <div className="credits-filter"><Label htmlFor="activity-direction">Activity</Label><select id="activity-direction" value={activityDirection} onChange={(event) => { setActivityDirection(event.target.value); setPage(1); }}><option value="">All activity</option><option value="CREDIT">Credits added</option><option value="DEBIT">Credits deducted</option></select></div>
-              <div className="credits-filter credits-event-filter"><Label htmlFor="credit-event-filter">Event</Label><select id="credit-event-filter" value={eventFilter} onChange={(event) => { setEventFilter(event.target.value); setPage(1); }}><option value="">All events and account activity</option>{ledgerQuery.data?.eventOptions.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></div>
+              {scope !== "merchandise" && <div className="credits-filter credits-event-filter"><Label htmlFor="credit-event-filter">Event</Label><select id="credit-event-filter" value={eventFilter} onChange={(event) => { setEventFilter(event.target.value); setPage(1); }}><option value="">{scope === "events" ? "All events" : "All events and account activity"}</option>{ledgerQuery.data?.eventOptions.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></div>}
               {(eventFilter || activityMonth || activityDirection) && <Button type="button" variant="ghost" size="sm" onClick={() => { setEventFilter(""); setActivityMonth(""); setActivityDirection(""); setPage(1); }}>Clear filters</Button>}
             </div>
             {ledgerQuery.isPending || ledgerQuery.isPlaceholderData ? <p className="credits-empty" role="status">Loading activity…</p> : ledgerQuery.isError ? <div className="credits-empty">Could not load activity. <Button variant="link" onClick={() => void ledgerQuery.refetch()}>Try again</Button></div> : transactions.length === 0 ? <div className="credits-empty"><ReceiptText size={24} /><strong>No credit activity</strong><p>{eventFilter || activityMonth || activityDirection ? "No entries match these filters. Try another selection or clear your filters." : "Credits added or used will appear here."}</p></div> : <div className="credits-table-scroll" role="region" aria-label="Credit activity history" tabIndex={0}>
@@ -255,7 +262,7 @@ export default function OrganizerCredits() {
                 <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col" className="credits-numeric">Credits</th><th scope="col" className="credits-numeric">Balance</th></tr></thead>
                 <tbody>{transactions.map((transaction) => <tr key={transaction.id}>
                   <td className="credits-date">{dateTime(transaction.createdAt)}</td>
-                  <td><p className="credits-description">{transaction.description}</p><p className="credits-caption">{transaction.eventName ?? "Account activity"}</p>{transaction.reason && <p className="credits-caption">{transaction.reason}</p>}</td>
+                  <td><p className="credits-description">{transaction.description}</p><p className="credits-caption">{transaction.activityKind === "merchandise" ? "Merchandise · Platform fee" : transaction.eventName ?? "Shared account activity"}</p>{transaction.productOrderId && <p className="credits-caption break-all">Order: {transaction.productOrderId}</p>}{transaction.reason && <p className="credits-caption">{transaction.reason}</p>}</td>
                   <td className={`credits-numeric credits-number ${transaction.amountPaise >= 0 ? "credits-positive" : ""}`}>{transaction.amountPaise >= 0 ? "+" : "−"}{creditValue(Math.abs(transaction.amountPaise))}</td>
                   <td className="credits-numeric">{creditValue(transaction.balanceAfterPaise)}</td>
                 </tr>)}</tbody>
