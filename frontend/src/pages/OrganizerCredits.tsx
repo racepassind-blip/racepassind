@@ -34,7 +34,7 @@ const parseAmountPaise = (value: string) => {
 
 export default function OrganizerCredits() {
   const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const scope = ["events", "merchandise"].includes(searchParams.get("scope") || "") ? searchParams.get("scope")! : "all";
   const [amount, setAmount] = useState("500");
   const [qrAmount, setQrAmount] = useState("500");
@@ -136,7 +136,6 @@ export default function OrganizerCredits() {
     <OrganizerDashboardLayout showNavigation={false}>
       <div className="credits-page">
         <OrganizerCommerceTabs />
-        <nav aria-label="Credit activity scope" className="mb-6 flex flex-wrap gap-3">{[["all", "Everything"], ["events", "Events"], ["merchandise", "Merchandise"]].map(([value, label]) => <Button key={value} variant={scope === value ? "default" : "outline"} aria-pressed={scope === value} onClick={() => { const next = new URLSearchParams(searchParams); next.set("scope", value); next.delete("event_id"); setSearchParams(next); setEventFilter(""); setPage(1); }}>{label}</Button>)}</nav>
         <OrganizerWorkspaceTabs />
         <main className="credits-content">
           <header className="credits-heading">
