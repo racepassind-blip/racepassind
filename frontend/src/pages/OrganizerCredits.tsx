@@ -5,7 +5,6 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, CreditCard, ReceiptTex
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
 import { OrganizerWorkspaceTabs } from "@/components/OrganizerWorkspaceTabs";
-import { OrganizerCommerceTabs } from "@/components/OrganizerCommerceTabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,7 +33,7 @@ const parseAmountPaise = (value: string) => {
 
 export default function OrganizerCredits() {
   const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const scope = ["events", "merchandise"].includes(searchParams.get("scope") || "") ? searchParams.get("scope")! : "all";
   const [amount, setAmount] = useState("500");
   const [qrAmount, setQrAmount] = useState("500");
@@ -135,7 +134,6 @@ export default function OrganizerCredits() {
   return (
     <OrganizerDashboardLayout showNavigation={false}>
       <div className="credits-page">
-        <OrganizerCommerceTabs />
         <OrganizerWorkspaceTabs />
         <main className="credits-content">
           <header className="credits-heading">
@@ -251,6 +249,7 @@ export default function OrganizerCredits() {
               {!ledgerQuery.isPending && !ledgerQuery.isError && !ledgerQuery.isPlaceholderData && <span className="credits-caption">{transactionTotal.toLocaleString("en-IN")} {eventFilter || activityMonth || activityDirection ? "matching" : "total"} entries</span>}
             </div>
             <div className="credits-filters">
+              <div className="credits-filter"><Label htmlFor="activity-source">Source</Label><select id="activity-source" value={scope} onChange={(event) => { const next = new URLSearchParams(searchParams); next.set("scope", event.target.value); next.delete("event_id"); setSearchParams(next); setEventFilter(""); setPage(1); }}><option value="all">Everything</option><option value="events">Events</option><option value="merchandise">Merchandise</option></select></div>
               <div className="credits-filter"><Label htmlFor="activity-month">Month</Label><Input id="activity-month" type="month" value={activityMonth} onChange={(event) => { setActivityMonth(event.target.value); setPage(1); }} /></div>
               <div className="credits-filter"><Label htmlFor="activity-direction">Activity</Label><select id="activity-direction" value={activityDirection} onChange={(event) => { setActivityDirection(event.target.value); setPage(1); }}><option value="">All activity</option><option value="CREDIT">Credits added</option><option value="DEBIT">Credits deducted</option></select></div>
               {scope !== "merchandise" && <div className="credits-filter credits-event-filter"><Label htmlFor="credit-event-filter">Event</Label><select id="credit-event-filter" value={eventFilter} onChange={(event) => { setEventFilter(event.target.value); setPage(1); }}><option value="">{scope === "events" ? "All events" : "All events and account activity"}</option>{ledgerQuery.data?.eventOptions.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></div>}

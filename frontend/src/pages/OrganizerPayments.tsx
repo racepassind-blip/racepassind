@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { apiRequest, downloadApiFile } from "@/lib/api";
 import OrganizerRefunds from "./OrganizerRefunds";
 import MerchandisePayments from "@/components/MerchandisePayments";
-import { OrganizerCommerceTabs } from "@/components/OrganizerCommerceTabs";
 
 type Overview = { events: { id: string; name: string; paymentMode: string }[];
   summary: { organizerPayablePaise: number; settledAmountPaise: number; outstandingAmountPaise: number; pendingSettlementPaise: number };
@@ -66,9 +65,8 @@ export default function OrganizerPayments() {
   const exportCsv = async () => { setExporting(true); setExportError(""); try { await downloadApiFile(`/organizer/payments/export?${key}`, "event-payments.csv"); } catch (error) { setExportError(error instanceof Error ? error.message : "Export failed"); } finally { setExporting(false); } };
   const summary = overview.data?.summary;
   const selected = overview.data?.events.find(e => e.id === eventId);
-  if (params.get("scope") === "merchandise") return <OrganizerDashboardLayout showNavigation={false}><div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6"><OrganizerCommerceTabs /><MerchandisePayments /></div></OrganizerDashboardLayout>;
+  if (params.get("scope") === "merchandise") return <OrganizerDashboardLayout showNavigation={false}><div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6"><OrganizerWorkspaceTabs /><MerchandisePayments /></div></OrganizerDashboardLayout>;
   return <OrganizerDashboardLayout showNavigation={false}><div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-    <OrganizerCommerceTabs />
     <OrganizerWorkspaceTabs />
     <header><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Organizer workspace</p><h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Payments & Settlements</h1><p className="mt-2 text-sm text-muted-foreground">Track participant payments, manage refunds, and see payouts to your organization.</p></header>
     <section aria-label="Payment environment" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4"><div><p className="font-semibold">Viewing {environment === "sandbox" ? "sandbox test payments" : "live payments"}</p><p className="mt-1 text-sm text-muted-foreground">{environment === "sandbox" ? "Test activity is separate from real collections and cannot create a payout." : "Use sandbox mode to review test checkout activity without mixing it into financial records."}</p></div><div className="inline-flex rounded-lg border bg-muted/40 p-1"><Button size="sm" variant={environment === "production" ? "default" : "ghost"} onClick={() => changeEnvironment("production")}>Live payments</Button><Button size="sm" variant={environment === "sandbox" ? "default" : "ghost"} onClick={() => changeEnvironment("sandbox")}>Sandbox / test</Button></div></section>
