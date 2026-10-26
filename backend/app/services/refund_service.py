@@ -163,6 +163,25 @@ def apply_completed_refund(db: Session, refund: Refund) -> None:
     Full refunds revoke admission; partial refunds retain admission. Organizer
     credit fees are retained and any credit adjustment is recorded separately.
     """
+    if refund.product_order_id is not None and not refund.is_manual_refund:
+        from models import ProductOrder, ProductListing
+        from app.api.v1.products import restore_stock
+        candidate = db.get(ProductOrder, refund.product_order_id)
+        item = db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+        order = db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
+                          .execution_options(populate_existing=True))
+        if refund.status != REFUND_STATUS_REFUNDED:
+            return
+        if int(refund.approved_refund_amount or 0) >= order.snapshot["total_paise"]:
+            if order.status in {"awaiting_payment", "under_review", "confirmed"}:
+                restore_stock(item, order)
+            order.status = "refunded"
+            order.reserved_until = None
+        order.snapshot = {**order.snapshot, "refund_status": "refunded" if order.status == "refunded" else "partially_refunded",
+                          "refunded_amount_paise": refund.approved_refund_amount}
+        record_audit(db, actor_user_id=None, action="product_order_refund_applied", resource_type="product_order",
+                     resource_id=order.id, metadata={"refundId": str(refund.id), "status": order.snapshot["refund_status"]})
+        return
     if refund.registration_id is None or refund.is_manual_refund:
         return
     registration = db.scalar(select(Registration).where(Registration.id == refund.registration_id)

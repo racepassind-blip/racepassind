@@ -114,6 +114,12 @@ def admin_transaction_detail(kind: Literal["registration", "merchandise"], trans
         for receipt in db.scalars(select(CheckoutReceipt).where(CheckoutReceipt.checkout_payment_id == checkout.id)).all():
             history.append({"date": receipt.created_at, "label": f"Payment receipt: {receipt.disposition}", "reference": receipt.payment_id, "note": None})
     if kind == "merchandise":
+        for entry in audit_history(db, resource_type="product_listing", resource_id=item.listing_id):
+            history.append({"date": entry["createdAt"], "label": entry["action"], "reference": None,
+                            "note": {**entry.get("details", {}), "actor": entry["actor"]}})
+        for entry in audit_history(db, resource_type="product_order", resource_id=item.id):
+            history.append({"date": entry["createdAt"], "label": entry["action"], "reference": None,
+                            "note": {**entry.get("details", {}), "actor": entry["actor"]}})
         for refund in db.scalars(select(Refund).where(Refund.product_order_id == item.id)).all():
             for entry in audit_history(db, resource_type="refund", resource_id=refund.id):
                 history.append({"date": entry["createdAt"], "label": entry["action"], "reference": refund.provider_refund_id, "note": entry.get("details")})

@@ -11,7 +11,7 @@ from sqlalchemy import select, text, and_, or_
 
 from app.config import get_settings
 from app.services.cashfree_gateway import CashfreeGateway
-from app.services.cashfree_registration_service import reconcile_order, expire_cashfree_order, queue_paid_needs_review_notifications
+from app.services.cashfree_registration_service import reconcile_order, reconcile_product_order, expire_cashfree_order, queue_paid_needs_review_notifications
 from app.services.cashfree_refunds import reconcile_cashfree_refund
 from app.services.email_service import _deliver_existing_log, check_email_capacity
 from models import CashfreePaymentResolution, CheckoutPayment, EmailLog, Refund, Registration, Participant, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
@@ -26,7 +26,6 @@ def recover_once(session_factory, stop=None):
         gateway = CashfreeGateway()
         payments = list(db.scalars(select(CheckoutPayment.id).where(
             CheckoutPayment.mode == "CASHFREE_PLATFORM",
-            CheckoutPayment.event_order_id.is_not(None),
             CheckoutPayment.status == "awaiting",
             or_(and_(CheckoutPayment.provider_account == gateway.account,
                      CheckoutPayment.provider_environment == gateway.environment),
@@ -114,7 +113,8 @@ def recover_once(session_factory, stop=None):
                         continue
                     state = gateway.payment_state(payment)
                     if state == "successful":
-                        reconcile_order(db, provider_order_id=payment.provider_order_id)
+                        reconcile = reconcile_product_order if payment.product_order_id else reconcile_order
+                        reconcile(db, provider_order_id=payment.provider_order_id)
                     elif state == "expired":
                         expire_cashfree_order(db, payment.id)
                 elif kind == "payment_review":

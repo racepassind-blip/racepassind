@@ -14,13 +14,20 @@ from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable, 
 from app.services.cashfree_registration_service import finalize_paid_order
 from app.services.registration_service import _registrations_for_order, _release_reservation
 from models import (CashfreePaymentResolution, CheckoutPayment, CheckoutReceipt, EmailLog,
-                    Event, Order, Ticket, User, OrganizationMember)
+                    Event, Order, Ticket, User, OrganizationMember, ProductOrder, ProductListing)
 
 
 def _locked_checkout(db: Session, payment_id: UUID):
     payment = db.get(CheckoutPayment, payment_id)
-    if payment is None or payment.mode != "CASHFREE_PLATFORM" or payment.event_order_id is None:
+    if payment is None or payment.mode != "CASHFREE_PLATFORM":
         raise ValueError("Cashfree booking not found")
+    if payment.product_order_id:
+        candidate = db.get(ProductOrder, payment.product_order_id)
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+        order = db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
+                          .execution_options(populate_existing=True))
+        db.refresh(payment, with_for_update=True)
+        return payment, order, []
     order = db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update()
                       .execution_options(populate_existing=True))
     registrations = _registrations_for_order(db, order.id)
@@ -53,6 +60,8 @@ def resolve_payment(db: Session, *, payment_id: UUID, action: str, reason: str, 
     if actor is None or actor.role != "admin" or not actor.is_active:
         raise ValueError("Only an active admin may resolve payments")
     payment, order, registrations = _locked_checkout(db, payment_id)
+    if payment.product_order_id and action == "FULFILL":
+        raise ValueError("Use a full refund for an unfulfilled merchandise payment; the buyer can place a new order")
     existing = db.scalar(select(CashfreePaymentResolution).where(
         CashfreePaymentResolution.checkout_payment_id == payment.id))
     if existing:
@@ -80,6 +89,14 @@ def resolve_payment(db: Session, *, payment_id: UUID, action: str, reason: str, 
             raise ValueError("Booking cannot be confirmed: event and reserved tickets must still be valid. Use a full refund if it cannot be fulfilled.")
         payment.status = "successful"
         resolution.completed_at = utc_now()
+    elif payment.product_order_id:
+        if order.status not in {"awaiting_payment", "expired", "cancelled", "rejected"}:
+            raise ValueError("Merchandise order is not eligible for an unfulfilled-payment refund")
+        if order.status == "awaiting_payment":
+            from app.api.v1.products import restore_stock
+            restore_stock(db.get(ProductListing, order.listing_id), order)
+        order.status, order.reserved_until = "cancelled", None
+        resolution.provider_refund_id = f"sp_review_{payment.id.hex}"
     else:
         paid = [r for r in registrations if r.payment and r.payment.payment_gateway == "cashfree"]
         if not paid or any(r.status not in {"awaiting_payment", "cancelled"} for r in paid):
@@ -119,6 +136,8 @@ def resolve_payment(db: Session, *, payment_id: UUID, action: str, reason: str, 
 
 
 def _queue_refund_notice(db, payment, resolution):
+    if payment.product_order_id:
+        return  # Merchandise does not use event ticket notification templates.
     from app.services.email_service import _get_or_create_email_log, EMAIL_TYPE_REFUND
     registrations = _registrations_for_order(db, payment.event_order_id)
     event = db.get(Event, registrations[0].event_id)
@@ -178,6 +197,9 @@ def reconcile_review_refund(db: Session, *, payment_id: UUID, actor_user_id=None
     if state == "SUCCESS":
         resolution.completed_at = utc_now()
         payment.status = "refunded"
+        if payment.product_order_id:
+            order.status = "refunded"
+            order.snapshot = {**order.snapshot, "refund_status": "refunded", "refunded_amount_paise": resolution.amount_paise}
         for registration in registrations:
             if registration.payment and registration.payment.payment_gateway == "cashfree":
                 registration.payment_status = "refunded"

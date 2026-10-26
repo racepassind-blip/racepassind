@@ -22,6 +22,7 @@ export function PaymentAuditHistory({ items }: { items: AuditEntry[] }) {
 }
 
 interface Review {
+  kind?: "event" | "merchandise";
   id: string; orderId: string; providerOrderId: string; environment: string;
   eventName: string; organizerName: string; amountPaise: number; status: string;
   resolution: null | { action: string; reason: string; initiatedBy: string; providerRefundId: string | null; providerStatus: string | null };
@@ -89,7 +90,7 @@ export function CashfreePaymentReviews({ reloadKey }: { reloadKey: number }) {
           <p className="text-muted-foreground">{item.resolution.reason}</p>
           {item.resolution.providerRefundId && <p className="break-all text-xs">Refund: {item.resolution.providerRefundId} · {item.resolution.providerStatus || "Awaiting provider response"}</p>}</div>}
         {!item.resolution && selection?.item.id !== item.id && <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => { setSelection({ item, action: "FULFILL" }); setReason(""); }}>Review booking confirmation</Button>
+          {item.kind !== "merchandise" && <Button variant="outline" disabled={busy} onClick={() => { setSelection({ item, action: "FULFILL" }); setReason(""); }}>Review booking confirmation</Button>}
           <Button variant="outline" disabled={busy} onClick={() => { setSelection({ item, action: "REFUND" }); setReason(""); }}>Review full refund</Button></div>}
         {selection?.item.id === item.id && <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-slate-950">
           <p className="text-sm">{selection.action === "REFUND" ? `This initiates a full refund of ${money(item.amountPaise)} through Cashfree and cancels the unconfirmed paid entries. It cannot be switched to ticket confirmation afterward.` : "This confirms the original booking and queues ticket emails only if the event and reserved tickets remain valid. No additional charge is made."}</p>

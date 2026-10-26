@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.services.audit_service import record_audit
 from app.services.auth_service import utc_now
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable, amount_paise
-from models import CheckoutPayment, Event, OrderItem, ProductOrder, Refund, Registration, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
+from models import CheckoutPayment, Event, OrderItem, ProductOrder, ProductListing, Refund, Registration, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,11 @@ def _refund_binding(db: Session, refund: Refund, gateway: CashfreeGateway) -> Ch
 
 def reconcile_cashfree_refund(db: Session, *, refund_id: UUID, initiate: bool, actor_user_id=None) -> str:
     gateway = CashfreeGateway()
+    product_order_id = db.scalar(select(Refund.product_order_id).where(Refund.id == refund_id))
+    if product_order_id:
+        candidate = db.get(ProductOrder, product_order_id)
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+        db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update())
     event_id = db.scalar(select(Refund.event_id).where(Refund.id == refund_id))
     if event_id is not None:
         db.scalar(select(Event).where(Event.id == event_id).with_for_update())

@@ -1717,6 +1717,23 @@ class ManagedRegistrationCollection(Base):
     __table_args__ = (CheckConstraint("registration_amount_paise >= 0 AND platform_fee_paise >= 0 AND total_paid_paise >= 0 AND organizer_payable_paise = total_paid_paise - platform_fee_paise AND organizer_payable_paise >= 0", name="ck_managed_collection_amounts"),)
 
 
+class MerchandiseSettlement(Base):
+    """Append-only recorded transfers for one merchandise storefront."""
+    __tablename__ = "merchandise_settlements"
+    __table_args__ = (
+        CheckConstraint("amount_paise >= 100", name="ck_merch_settlement_amount"),
+        UniqueConstraint("reference_number", name="uq_merch_settlement_reference"),
+        UniqueConstraint("idempotency_key", name="uq_merch_settlement_request"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    listing_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("product_listings.id"), nullable=False, index=True)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    reference_number: Mapped[str] = mapped_column(String(160), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class OrganizerSettlement(Base):
     """An auditable transfer from SportPass to an event organizer."""
     __tablename__ = "organizer_settlements"

@@ -6,7 +6,7 @@ import datetime as dt
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, or_
 from typing import Literal
@@ -18,7 +18,7 @@ from app.services.cashfree_registration_service import payment_for_token, reconc
 from app.services.cashfree_refunds import reconcile_cashfree_refund
 from db import get_db
 from models import CashfreePaymentResolution, CheckoutPayment, Event, Organization, OrderItem, ProductListing, ProductOrder, Registration, Refund, User, REFUND_STATUS_APPROVED, PAYMENT_PROVIDER_CASHFREE
-from app.services.audit_service import audit_history
+from app.services.audit_service import audit_history, record_audit
 
 router = APIRouter()
 
@@ -34,17 +34,19 @@ def refund_history(refund_id: UUID, _=Depends(require_roles("admin")), db: Sessi
 def payment_reviews(search: str = Query(default="", max_length=160), page: int = Query(default=1, ge=1),
                     include_resolved: bool = False, _=Depends(require_roles("admin")), db: Session = Depends(get_db)):
     query = (select(CheckoutPayment, Event.name, Organization.name)
-        .join(OrderItem, OrderItem.order_id == CheckoutPayment.event_order_id)
-        .join(Registration, Registration.id == OrderItem.registration_id)
-        .join(Event, Event.id == Registration.event_id)
-        .join(Organization, Organization.id == Event.organization_id)
+        .outerjoin(OrderItem, OrderItem.order_id == CheckoutPayment.event_order_id)
+        .outerjoin(Registration, Registration.id == OrderItem.registration_id)
+        .outerjoin(Event, Event.id == Registration.event_id)
+        .outerjoin(ProductOrder, ProductOrder.id == CheckoutPayment.product_order_id)
+        .outerjoin(ProductListing, ProductListing.id == ProductOrder.listing_id)
+        .join(Organization, Organization.id == func.coalesce(Event.organization_id, ProductListing.organization_id))
         .outerjoin(CashfreePaymentResolution, CashfreePaymentResolution.checkout_payment_id == CheckoutPayment.id)
         .where(CheckoutPayment.mode == "CASHFREE_PLATFORM"))
     query = query.where(or_(CheckoutPayment.status == "paid_needs_review", CashfreePaymentResolution.id.is_not(None))
                         if include_resolved else CheckoutPayment.status == "paid_needs_review")
     if search.strip():
         term = f"%{search.strip()}%"
-        query = query.where(or_(Event.name.ilike(term), Organization.name.ilike(term), CheckoutPayment.provider_order_id.ilike(term)))
+        query = query.where(or_(Event.name.ilike(term), ProductListing.name.ilike(term), Organization.name.ilike(term), CheckoutPayment.provider_order_id.ilike(term)))
     query = query.distinct()
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.execute(query.order_by(CheckoutPayment.created_at.desc(), CheckoutPayment.id).offset((page - 1) * 20).limit(20)).all()
@@ -52,8 +54,9 @@ def payment_reviews(search: str = Query(default="", max_length=160), page: int =
     for payment, event_name, organizer_name in rows:
         resolution = db.scalar(select(CashfreePaymentResolution).where(CashfreePaymentResolution.checkout_payment_id == payment.id))
         actor = db.get(User, resolution.initiated_by) if resolution else None
-        items.append({"id": str(payment.id), "orderId": str(payment.event_order_id),
-            "eventName": event_name, "organizerName": organizer_name, "amountPaise": payment.amount_paise,
+        items.append({"id": str(payment.id), "orderId": str(payment.event_order_id or payment.product_order_id),
+            "kind": "merchandise" if payment.product_order_id else "event",
+            "eventName": event_name or "Merchandise order", "organizerName": organizer_name, "amountPaise": payment.amount_paise,
             "providerOrderId": payment.provider_order_id, "environment": payment.provider_environment,
             "status": resolution.status if resolution else "NEEDS_DECISION", "createdAt": payment.created_at,
             "resolution": {"action": resolution.action, "reason": resolution.reason,
@@ -70,6 +73,7 @@ class PaymentResolutionIn(BaseModel):
 
 
 class ProductRefundIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     amount_paise: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=1000)
 
@@ -78,6 +82,9 @@ class ProductRefundIn(BaseModel):
 def create_product_cashfree_refund(order_id: UUID, payload: ProductRefundIn,
                                    user=Depends(require_roles("admin")),
                                    _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+    candidate = db.get(ProductOrder, order_id)
+    if candidate is not None:
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
     order = db.scalar(select(ProductOrder).where(ProductOrder.id == order_id).with_for_update())
     if order is None:
         raise HTTPException(404, "Product order not found")
@@ -87,17 +94,24 @@ def create_product_cashfree_refund(order_id: UUID, payload: ProductRefundIn,
         raise HTTPException(422, "This order does not have a verified Cashfree payment")
     if payload.amount_paise > payment.amount_paise:
         raise HTTPException(422, "Refund cannot exceed the verified payment amount")
-    if db.scalar(select(Refund.id).where(Refund.product_order_id == order.id, Refund.status.in_({"REQUESTED", "APPROVED", "PROCESSING", "REFUND_SENT", "REFUNDED"}))):
+    if db.scalar(select(Refund.id).where(Refund.product_order_id == order.id)):
         raise HTTPException(409, "A refund already exists for this product order")
     refund = Refund(product_order_id=order.id, organizer_id=listing.organization_id,
-        payment_provider=PAYMENT_PROVIDER_CASHFREE, is_manual_refund=False,
+        payment_provider=PAYMENT_PROVIDER_CASHFREE, payment_method="cashfree", is_manual_refund=False,
         original_total_paid=payment.amount_paise, original_registration_amount=payment.amount_paise,
         original_platform_fee=payment.fee_paise, requested_refund_amount=payload.amount_paise,
         approved_refund_amount=payload.amount_paise, platform_fee_refund_amount=0,
         refund_reason=payload.reason, status=REFUND_STATUS_APPROVED,
         requested_at=dt.datetime.now(dt.timezone.utc), reviewed_at=dt.datetime.now(dt.timezone.utc),
         approved_at=dt.datetime.now(dt.timezone.utc))
-    db.add(refund); db.commit(); db.refresh(refund)
+    db.add(refund)
+    db.flush()
+    record_audit(db, actor_user_id=user.id, action="refund_approved",
+        resource_type="refund", resource_id=refund.id,
+        metadata={"productOrderId": str(order.id), "approvedAmountPaise": payload.amount_paise,
+                  "reason": payload.reason, "fromStatus": None, "toStatus": REFUND_STATUS_APPROVED})
+    db.commit()
+    db.refresh(refund)
     return {"refundId": str(refund.id), "status": refund.status, "amountPaise": refund.approved_refund_amount}
 
 

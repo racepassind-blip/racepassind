@@ -274,6 +274,8 @@ def reconcile_product_order(db: Session, *, provider_order_id: str, expected_pay
             return gateway.verify_payment(bound_payment, expected_payment_id=expected_payment_id)
 
     def lock_owner():
+        candidate = db.get(ProductOrder, payment.product_order_id)
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
         db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id).with_for_update())
 
     disposition = reconcile_gateway_success(
@@ -288,6 +290,8 @@ def reconcile_product_order(db: Session, *, provider_order_id: str, expected_pay
 def expire_cashfree_order(db: Session, payment_id) -> bool:
     """Release stock only after provider-verified expiry, never a browser timeout."""
     payment = db.get(CheckoutPayment, payment_id)
+    if payment.product_order_id:
+        return expire_cashfree_product_order(db, payment)
     order = db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update())
     db.refresh(payment)
     if payment.status != "awaiting" or order.status != "pending":
@@ -327,5 +331,39 @@ def expire_cashfree_order(db: Session, payment_id) -> bool:
     order.status = "cancelled"
     record_audit(db, actor_user_id=None, action="cashfree_checkout_expired", resource_type="checkout_payment",
                  resource_id=payment.id, metadata={"orderId": str(order.id)})
+    db.commit()
+    return True
+
+
+def expire_cashfree_product_order(db: Session, payment: CheckoutPayment) -> bool:
+    from app.api.v1.products import restore_stock
+    candidate = db.get(ProductOrder, payment.product_order_id)
+    item = db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+    order = db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
+                      .execution_options(populate_existing=True))
+    db.refresh(payment, with_for_update=True)
+    if payment.status != "awaiting" or order.status != "awaiting_payment":
+        return False
+    gateway = CashfreeGateway()
+    if payment.provider_order_id and (payment.provider_account, payment.provider_environment) != (gateway.account, gateway.environment):
+        return False
+    created = payment.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=dt.timezone.utc)
+    if utc_now() - created < dt.timedelta(minutes=30):
+        return False
+    recovered = gateway.recover_session(payment, missing_ok=True)
+    if recovered is not None:
+        if not payment.provider_order_id:
+            bind_provider_order(payment, account=gateway.account, environment=gateway.environment,
+                                provider_order_id=recovered["orderId"])
+            db.commit()
+            return False
+        if gateway.payment_state(payment) != "expired":
+            return False
+    restore_stock(item, order)
+    order.status, order.reserved_until, payment.status = "expired", None, "expired"
+    record_audit(db, actor_user_id=None, action="cashfree_checkout_expired", resource_type="checkout_payment",
+                 resource_id=payment.id, metadata={"productOrderId": str(order.id)})
     db.commit()
     return True
