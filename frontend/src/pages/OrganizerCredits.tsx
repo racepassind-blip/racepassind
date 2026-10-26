@@ -140,8 +140,7 @@ export default function OrganizerCredits() {
             <div>
               <p className="text-sm font-bold uppercase tracking-[0.16em] text-primary">Organizer workspace</p>
               <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">SportPass Credits</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">Your organization shares one credit balance for events and merchandise. The selection above filters credit activity; top-ups and balances cover the whole account.</p>
-              {scope === "merchandise" && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Direct UPI merchandise orders use credits when you approve payment. Cashfree fees are deducted from collections. View Everything to see shared top-ups and account adjustments.</p>}
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">One shared credit balance for Events and Merchandise. Use the filters below to view activity.</p>
             </div>
             <a className="credits-text-link" href="#credit-activity">View credit activity <ArrowUpRight size={15} /></a>
           </header>
