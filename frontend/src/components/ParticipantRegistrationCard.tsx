@@ -153,7 +153,7 @@ export function ParticipantRegistrationCard({
       <CardHeader className="space-y-3 p-5 sm:p-6">
         <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:justify-between sm:gap-3">
           <div className="min-w-0">
-            <CardTitle className="break-words text-xl leading-snug">
+            <CardTitle className="break-words text-lg leading-snug sm:text-xl">
               <Link to={`/event/${encodeURIComponent(registration.event.id)}`} className="transition-colors hover:text-primary hover:underline">
                 {registration.event.name}
               </Link>
@@ -165,51 +165,53 @@ export function ParticipantRegistrationCard({
               {registration.event.location}
             </CardDescription>
           </div>
-          <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
             <RegistrationStatusBadge status={["refunded", "partially_refunded"].includes(registration.paymentStatus) ? registration.paymentStatus : registration.status} />
-            <Button asChild size="sm" variant="outline" className="gap-1.5">
-              <Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event</Link>
-            </Button>
-            <Button asChild size="sm" variant="outline" className="gap-1.5">
-              <Link to={`/event/${encodeURIComponent(registration.event.id)}/results`}>
-                <Trophy className="h-3.5 w-3.5" /> View results
-              </Link>
-            </Button>
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+              <Button asChild size="sm" variant="outline" className="w-full gap-1.5 sm:w-auto">
+                <Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline" className="w-full gap-1.5 sm:w-auto">
+                <Link to={`/event/${encodeURIComponent(registration.event.id)}/results`}>
+                  <Trophy className="h-3.5 w-3.5" /> View results
+                </Link>
+              </Button>
+            </div>
           </div>
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-5">
+      <CardContent className="space-y-4 p-5 sm:space-y-5 sm:p-6">
         {registration.paymentStatus === "refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Fully refunded. This ticket is no longer valid for check-in.</p>}
         {registration.paymentStatus === "partially_refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Part of your payment has been refunded. Your registration remains active.</p>}
-        <div className="grid grid-cols-2 gap-4 rounded-xl bg-muted/30 p-4 text-sm [&_p]:break-words">
+        <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted/30 p-3.5 text-sm [&_p]:break-words sm:gap-4 sm:p-4">
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Registration reference</p>
-            <p className="mt-1 font-mono font-semibold">{registration.registrationReference}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Registration reference</p>
+            <p className="mt-1 break-words text-sm font-mono font-semibold sm:text-base">{registration.registrationReference}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Participants</p>
-            <p className="mt-1 font-medium">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Participants</p>
+            <p className="mt-1 text-sm font-medium sm:text-base">
               {registration.participants?.map((m) => m.participant.name).join(" · ") || registration.participantName}
             </p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Ticket</p>
-            <p className="mt-1 font-medium">{registration.ticketType.name}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Ticket</p>
+            <p className="mt-1 text-sm font-medium sm:text-base">{registration.ticketType.name}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Payment</p>
-            <p className="mt-1 font-medium capitalize">{registration.paymentStatus.replaceAll("_", " ")}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Payment</p>
+            <p className="mt-1 text-sm font-medium capitalize sm:text-base">{registration.paymentStatus.replaceAll("_", " ")}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Amount</p>
-            <p className="mt-1 font-semibold text-primary">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Amount</p>
+            <p className="mt-1 text-sm font-semibold text-primary sm:text-base">
               {formatRegistrationAmount(registration.amountPaise, registration.currency)}
             </p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Check-in</p>
-            <p className="mt-1 font-medium">{checkedInLabel}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Check-in</p>
+            <p className="mt-1 text-sm font-medium sm:text-base">{checkedInLabel}</p>
           </div>
         </div>
 
@@ -220,7 +222,7 @@ export function ParticipantRegistrationCard({
           </Button>
         )}
         {["confirmed", "checked_in"].includes(registration.status) && (
-          <Button onClick={() => void downloadTicket()} disabled={downloadingTicket} variant="outline">
+          <Button onClick={() => void downloadTicket()} disabled={downloadingTicket} variant="outline" className="w-full sm:w-auto">
             {downloadingTicket ? "Preparing ticket PDF…" : "Download ticket PDF"}
           </Button>
         )}
@@ -232,7 +234,7 @@ export function ParticipantRegistrationCard({
             <img
               src={registration.ticket.qrDataUrl}
               alt={`Ticket QR for ${registration.event.name}`}
-              className="mx-auto h-auto w-52 max-w-full rounded-lg bg-white p-2"
+              className="mx-auto h-auto w-40 max-w-full rounded-lg bg-white p-2 sm:w-52"
             />
             <p className="mt-3 text-xs text-muted-foreground">
               This QR contains only an opaque ticket credential. Keep it private and show it at check-in.

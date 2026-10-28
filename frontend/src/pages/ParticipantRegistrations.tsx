@@ -43,7 +43,7 @@ const ParticipantRegistrations = () => {
 
   return (
     <DashboardLayout>
-      <div className="max-w-7xl space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-10">
+      <div className="mx-auto max-w-7xl space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-10">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Your race day</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">My Registrations</h1>
@@ -102,7 +102,7 @@ const ParticipantRegistrations = () => {
             <Card><CardContent className="py-10 text-center"><ClipboardList className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><p className="font-medium">No linked registrations yet</p><p className="mt-1 text-sm text-muted-foreground">Use the claim form above to link a guest registration.</p></CardContent></Card>
           )}
           {!isLoading && !isError && registrations.length > 0 && (
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid gap-5 xl:grid-cols-2">
               {visibleRegistrations.map((registration) => <ParticipantRegistrationCard key={registration.id} registration={registration} />)}
             </div>
           )}
