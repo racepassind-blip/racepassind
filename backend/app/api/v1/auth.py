@@ -34,6 +34,7 @@ from app.services.mfa_service import (
     verify_totp_code,
 )
 from app.services.payment_service import generate_qr_data_url
+from app.services.privacy_service import erase_user_account, user_deletion_preview
 from app.infrastructure.storage.factory import get_storage_service
 from app.services.rate_limit_service import (
     RateLimitExceeded,
@@ -47,7 +48,7 @@ from models import AuthSession, Order, OrganizerApplication, PasswordResetToken,
 from app.services.email_service import send_email
 
 router = APIRouter()
-PRIVACY_POLICY_VERSION = "2026-10-15"
+PRIVACY_POLICY_VERSION = "2026-10-28"
 
 
 @router.get("/csrf")
@@ -122,6 +123,7 @@ ORGANIZER_ID_PROOF_MIME = {"application/pdf": "pdf", "image/png": "png", "image/
 class DeleteAccountIn(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     confirmation: Literal["DELETE"]
+    acknowledge: Literal[True]
 
 
 def _set_session_cookies(response: Response, raw_session: str, csrf_token: str) -> None:
@@ -551,6 +553,16 @@ def me(request: Request, user: User = Depends(get_current_user)) -> dict:
     return {"user": public_user(user), "csrfToken": request.cookies.get(CSRF_COOKIE)}
 
 
+@router.get("/deletion-preview")
+def deletion_preview(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    if user.role in {"admin", "organizer"}:
+        return {
+            "canSelfErase": False,
+            "warning": "Staff accounts require a privacy request because they may control event, settlement, or compliance records.",
+        }
+    return {"canSelfErase": True, **user_deletion_preview(db, user)}
+
+
 @router.get("/data-export")
 def export_my_data(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
     """Return only data tied to the authenticated account for a portable copy."""
@@ -576,6 +588,16 @@ def export_my_data(db: Session = Depends(get_db), user: User = Depends(get_curre
                 "paymentStatus": registration.payment_status,
                 "registrationReference": registration.registration_reference,
                 "createdAt": registration.created_at.isoformat() if registration.created_at else None,
+                "participant": {
+                    "name": registration.participant.name if registration.participant else None,
+                    "email": registration.participant.email if registration.participant else None,
+                    "phone": registration.participant.phone if registration.participant else None,
+                    "dateOfBirth": registration.participant.date_of_birth.isoformat() if registration.participant and registration.participant.date_of_birth else None,
+                    "gender": registration.participant.gender if registration.participant else None,
+                    "jerseySize": registration.participant.jersey_size if registration.participant else None,
+                    "teamName": registration.participant.team_name if registration.participant else None,
+                    "emergencyContact": registration.participant.emergency_contact if registration.participant else None,
+                },
                 "responses": registration.responses,
                 "selections": registration.selections,
             }
@@ -597,30 +619,13 @@ def delete_my_account(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Erase account identifiers and revoke access while preserving required records."""
+    """Erase account and linked personal registration data while preserving required records."""
     if user.role in {"admin", "organizer"}:
         raise HTTPException(status_code=409, detail="Organizer and admin accounts require a privacy request so event and financial obligations can be handled safely.")
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect password")
 
-    now = dt.datetime.now(dt.timezone.utc)
-    erased_id = secrets.token_urlsafe(18).lower()
-    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
-    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
-    db.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
-    db.query(Registration).filter(Registration.user_id == user.id).update({Registration.user_id: None}, synchronize_session=False)
-    db.query(Order).filter(Order.user_id == user.id).update({Order.user_id: None}, synchronize_session=False)
-    user.name = "Deleted user"
-    user.email = f"deleted-{erased_id}@erased.sportpass.invalid"
-    user.normalized_email = user.email
-    user.phone = None
-    user.normalized_phone = None
-    user.password_hash = hash_password(secrets.token_urlsafe(32))
-    user.mfa_secret_encrypted = None
-    user.mfa_enabled = False
-    user.is_active = False
-    user.deleted_at = now
-    record_audit(db, actor_user_id=None, action="account_erased", resource_type="user", resource_id=user.id, metadata={"requested_at": now.isoformat()})
+    erase_user_account(db, user)
     db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.delete_cookie(CSRF_COOKIE, path="/")

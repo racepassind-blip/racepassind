@@ -102,7 +102,7 @@ def test_participant_can_erase_their_account_identifiers():
         user = User(name="Runner", email="runner@example.test", normalized_email="runner@example.test", password_hash=hash_password("strong-password"), role="participant", is_active=True)
         db.add(user)
         db.commit()
-        result = delete_my_account(DeleteAccountIn(password="strong-password", confirmation="DELETE"), Response(), request, None, db, user)
+        result = delete_my_account(DeleteAccountIn(password="strong-password", confirmation="DELETE", acknowledge=True), Response(), request, None, db, user)
         assert result == {"status": "erased"}
         db.refresh(user)
         assert not user.is_active

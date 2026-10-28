@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import logging
 import datetime as dt
+from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
@@ -21,6 +24,14 @@ from models import CashfreePaymentResolution, CheckoutPayment, Event, Organizati
 from app.services.audit_service import audit_history, record_audit
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+@router.get("/admin/cashfree/payments/{payment_id}/history")
+def payment_history(payment_id: UUID, _=Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    if db.get(CheckoutPayment, payment_id) is None:
+        raise HTTPException(404, "Payment not found")
+    return {"items": audit_history(db, resource_type="checkout_payment", resource_id=payment_id)}
 
 
 @router.get("/admin/refunds/{refund_id}/history")
@@ -187,8 +198,9 @@ def cashfree_session(payload: CheckoutToken, _: None = Depends(require_csrf), db
     try:
         payment, registration = payment_for_token(db, payload.confirmation_token)
         origin = get_settings().frontend_origins[0]
+        return_query = urlencode({"confirmation_token": payload.confirmation_token, "cashfree_return": "1"})
         result = start_checkout(db, token=payload.confirmation_token,
-                                return_url=f"{origin}/checkout/{registration.event_id}?cashfree_return=1")
+                                return_url=f"{origin}/checkout/{registration.event_id}?{return_query}")
         return result
     except ProviderUnavailable as exc:
         db.rollback()
@@ -215,6 +227,7 @@ def cashfree_status(payload: CheckoutToken, _: None = Depends(require_csrf), db:
         return {"status": payment.status}
     except ProviderUnavailable as exc:
         db.rollback()
+        logger.warning("cashfree_status_unavailable payment_id=%s reason=%s", payment.id, str(exc))
         # A provider timeout is not evidence of a failed payment. Keep the
         # checkout in an unknown state and let the recovery worker/webhook
         # reconcile it later. Returning a participant-safe state also lets
@@ -237,10 +250,28 @@ async def cashfree_webhook(request: Request, db: Session = Depends(get_db)):
         body = json.loads(raw)
         if not isinstance(body, dict):
             raise ValueError("Invalid Cashfree webhook body")
-        if body.get("type") != "PAYMENT_SUCCESS_WEBHOOK":
+        event_type = body.get("type")
+        if event_type not in {"PAYMENT_SUCCESS_WEBHOOK", "PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK"}:
             return {"accepted": True}
         order_id = body["data"]["order"]["order_id"]
         payment_id = str(body["data"]["payment"]["cf_payment_id"])
+        gateway = CashfreeGateway()
+        checkout = db.scalar(select(CheckoutPayment).where(
+            CheckoutPayment.provider_order_id == order_id,
+            CheckoutPayment.provider_account == gateway.account,
+            CheckoutPayment.provider_environment == gateway.environment))
+        if checkout is None:
+            raise ValueError("Unknown provider order")
+        # Persist the authenticated delivery before contacting the provider.
+        # Keep identifiers only: raw payloads can contain banking/contact data.
+        record_audit(db, actor_user_id=None, action="cashfree_webhook_received",
+            resource_type="checkout_payment", resource_id=checkout.id,
+            metadata={"eventType": event_type, "providerPaymentId": payment_id,
+                      "providerStatus": body["data"]["payment"].get("payment_status"),
+                      "deliveryDigest": hashlib.sha256(raw).hexdigest()})
+        db.commit()
+        if event_type != "PAYMENT_SUCCESS_WEBHOOK":
+            return {"accepted": True}
         if not order_id or not payment_id or body["data"]["payment"]["payment_status"] != "SUCCESS":
             raise ValueError("Invalid success webhook")
         from app.services.cashfree_registration_service import reconcile_product_order

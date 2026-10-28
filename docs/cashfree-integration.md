@@ -10,7 +10,10 @@ create production settlement balances.
 
 This work has not been run with a Cashfree account. No remote database was
 migrated and no live credentials or money were used. Keep `CASHFREE_ENABLED=false`
-until migration 0067 and 0068 are applied and sandbox testing is complete.
+until an isolated staging environment has completed the sandbox acceptance gate.
+The repository currently includes migrations through the Cashfree settlement and
+reconciliation changes; the deployment release step must still apply them to the
+target database before enabling managed payments.
 
 ## Configuration
 
@@ -51,12 +54,15 @@ refund. Cashfree may return a pending status. The admin checks the Cashfree
 status there until it reaches `SUCCESS`; only then does the refund reduce the
 organizer payable balance. The request ID and provider refund ID are stable on
 retries. Cancellation, rejection or a long pending state needs admin review.
-Provider refund status polling is currently operator driven; a scheduled worker
-and refund webhook handling are still needed before unattended operation.
+The API recovery worker polls pending provider refunds when Cashfree is enabled,
+so a browser or admin page does not need to remain open. Cashfree refund webhook
+handling is not implemented; rejected, cancelled, or long-pending refunds still
+require operator review and the worker must be monitored in production.
 
 ## Sandbox acceptance gate
 
-1. Apply migrations 0067 and 0068 to isolated staging, after a backup.
+1. Apply the current migration head to isolated staging, including the
+   Cashfree checkout and settlement migrations, after a backup.
 2. Configure sandbox keys, public HTTPS webhook, and the staging frontend origin.
 3. Create a managed event, pay a single entry and a multi-entry order in sandbox.
    Verify exactly one ticket confirmation per entry and no production ledger

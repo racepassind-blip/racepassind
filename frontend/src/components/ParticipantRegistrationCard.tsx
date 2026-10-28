@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Clock3, MapPin, MessageCircle, QrCode, Trophy, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { participantRegistrationsQueryKey, type ParticipantRegistration } from "@/hooks/useParticipantRegistrations";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, downloadApiFile } from "@/lib/api";
 import { formatRegistrationAmount, formatRegistrationDate, registrationStatusDetails } from "@/lib/registration-format";
 
 export function RegistrationStatusBadge({ status }: { status: string }) {
@@ -69,6 +69,27 @@ export function ParticipantRegistrationCard({
   onRefundUpdated?: (registrationId: string, refund: RefundResult) => void;
 }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [resuming, setResuming] = useState(false);
+  const [downloadingTicket, setDownloadingTicket] = useState(false);
+  const resumePayment = async () => {
+    setResuming(true);
+    try {
+      const saved = await apiRequest<{ confirmationToken: string; [key: string]: unknown }>(`/registrations/${registration.id}/resume`, { method: "POST" });
+      sessionStorage.setItem(`sportpass_cashfree_checkout_${registration.event.id}`, JSON.stringify(saved));
+      navigate(`/checkout/${registration.event.id}?cashfree_return=1`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not reopen your booking");
+    } finally { setResuming(false); }
+  };
+  const downloadTicket = async () => {
+    setDownloadingTicket(true);
+    try {
+      await downloadApiFile(`/registrations/${registration.id}/ticket.pdf`, `sportpass-ticket-${registration.registrationReference}.pdf`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not download the ticket PDF");
+    } finally { setDownloadingTicket(false); }
+  };
   const checkedInLabel =
     registration.checkInStatus === "checked_in"
       ? `Checked in${registration.checkedInAt ? ` · ${new Date(registration.checkedInAt).toLocaleString("en-IN")}` : ""}`
@@ -186,6 +207,16 @@ export function ParticipantRegistrationCard({
         </div>
 
         {/* QR ticket */}
+        {["awaiting_payment", "pending"].includes(registration.status) && (
+          <Button onClick={() => void resumePayment()} disabled={resuming}>
+            {resuming ? "Opening booking…" : "Resume booking / check payment"}
+          </Button>
+        )}
+        {["confirmed", "checked_in"].includes(registration.status) && (
+          <Button onClick={() => void downloadTicket()} disabled={downloadingTicket} variant="outline">
+            {downloadingTicket ? "Preparing ticket PDF…" : "Download ticket PDF"}
+          </Button>
+        )}
         {registration.ticket && registration.paymentStatus !== "refunded" && (
           <div className="border-t border-dashed pt-5 text-center">
             <p className="mb-3 flex items-center justify-center gap-2 text-sm font-semibold">

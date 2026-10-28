@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
 import time
+import logging
 
 import httpx
 
@@ -14,6 +15,7 @@ from app.services.checkout_payments import ProviderUnavailable, VerifiedReceipt,
 
 API_VERSION = "2025-01-01"
 BASE_URLS = {"sandbox": "https://sandbox.cashfree.com", "production": "https://api.cashfree.com"}
+logger = logging.getLogger(__name__)
 
 
 def amount_paise(value) -> int:
@@ -53,9 +55,15 @@ class CashfreeGateway:
             if missing_ok and response.status_code == 404:
                 return None
             if response.status_code >= 400:
+                logger.warning("cashfree_http_error method=%s status=%s environment=%s", method, response.status_code, self.environment)
                 raise ProviderUnavailable(f"Cashfree request failed ({response.status_code})")
             body = response.json()
+        except ProviderUnavailable:
+            # ProviderUnavailable subclasses ValueError: do not erase the
+            # HTTP status by catching it as a JSON decoding failure below.
+            raise
         except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("cashfree_transport_error kind=%s environment=%s", type(exc).__name__, self.environment)
             raise ProviderUnavailable("Cashfree is temporarily unavailable") from exc
         if not isinstance(body, (dict, list)):
             raise ProviderUnavailable("Invalid Cashfree response")

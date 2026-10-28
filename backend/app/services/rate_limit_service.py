@@ -210,6 +210,23 @@ def enforce_confirmation_lookup_limit(db: Session, *, confirmation_token: str, c
     )
 
 
+def enforce_privacy_request_limit(db: Session, *, email: str, client_ip: str) -> None:
+    """Bound unauthenticated privacy-form submissions without storing the email."""
+    _enforce_ip_limit(
+        db,
+        prefix="privacy-request",
+        client_ip=client_ip,
+        max_attempts=10,
+        message="Too many privacy requests from this network. Try again later.",
+    )
+    _enforce_limit(
+        db,
+        key_hash=_rate_limit_key("privacy-request", email, client_ip),
+        max_attempts=5,
+        message="Too many privacy requests for this contact. Try again later.",
+    )
+
+
 def claim_attempt_key(registration_reference: str, claim_code: str, user_id: str, client_ip: str) -> str:
     value = f"claim:{user_id}:{registration_reference}:{hash_opaque_token(claim_code)}:{client_ip}"
     return hashlib.sha256(value.encode("utf-8")).hexdigest()

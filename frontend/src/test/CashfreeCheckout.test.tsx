@@ -4,16 +4,29 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Checkout from "@/pages/Checkout";
 import { apiRequest } from "@/lib/api";
 
+const locationState = vi.hoisted(() => ({ search: "?cashfree_return=1" }));
+
 const event = { id: "event", title: "Race", date: "2026-10-10", tiers: [], paymentCollectionMethod: "CASHFREE_MANAGED", registrationStatus: "closed" };
 vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: "?cashfree_return=1" }), useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: locationState.search }), useNavigate: () => vi.fn() }));
 vi.mock("@/hooks/useEvents", () => ({ useEvent: () => ({ data: event, isLoading: false, isError: false }) }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null, isParticipant: false, isInitialized: true }) }));
 vi.mock("@/lib/api", () => ({ apiRequest: vi.fn() }));
 vi.mock("@/lib/scroll", () => ({ scrollToTop: vi.fn() }));
 
-beforeEach(() => { sessionStorage.clear(); vi.mocked(apiRequest).mockReset(); });
+beforeEach(() => { locationState.search = "?cashfree_return=1"; sessionStorage.clear(); vi.mocked(apiRequest).mockReset(); });
 afterEach(cleanup);
+
+it("preserves the payment-link credential when confirmation omits it", async () => {
+  locationState.search = "?confirmation_token=private-link-token";
+  const child = { registrationReference: "REG-1", amountPaise: 12000, status: "awaiting_payment", paymentStatus: "pending", event: { id: "event", name: "Race" }, paymentSettings: null, paymentCollectionMethod: "CASHFREE_MANAGED" };
+  vi.mocked(apiRequest).mockResolvedValue({ ...child, registrations: [child] });
+  render(<Checkout />);
+  expect(await screen.findByRole("button", { name: "Check payment status" })).toBeInTheDocument();
+  const saved = JSON.parse(sessionStorage.getItem("sportpass_cashfree_checkout_event")!);
+  expect(saved.confirmationToken).toBe("private-link-token");
+  expect(screen.queryByRole("button", { name: "Pay online" })).not.toBeInTheDocument();
+});
 
 it("does not offer another checkout when return credentials are lost", async () => {
   render(<Checkout />);

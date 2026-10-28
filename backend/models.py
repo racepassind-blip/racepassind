@@ -1271,6 +1271,29 @@ class AuditLog(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class PrivacyRequest(Base):
+    """Track privacy-rights requests without storing bearer credentials."""
+
+    __tablename__ = "privacy_requests"
+    __table_args__ = (
+        Index("ix_privacy_requests_status_requested_at", "status", "requested_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+    registration_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("registrations.id"), nullable=True, index=True)
+    request_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="received")
+    requester_email_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    registration_reference: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    verification_method: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
 class CommunicationConfig(Base):
     """Centralized configuration for communication channels (email, WhatsApp, SMS, etc.)."""
 
@@ -1582,6 +1605,7 @@ __all__ = [
     "EventPaymentSettings",
     "AuthSession",
     "AuditLog",
+    "PrivacyRequest",
     "CommunicationConfig",
     "EmailLog",
     "RateLimitBucket",

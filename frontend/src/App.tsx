@@ -58,6 +58,8 @@ import Confirmation from "./pages/Confirmation";
 import NotFound from "./pages/NotFound";
 import PrivacyPolicy from "./pages/TermsAndConditions";
 import TermsOfService from "./pages/TermsOfService";
+import PrivacyRequest from "./pages/PrivacyRequest";
+import AdminPrivacyRequests from "./pages/AdminPrivacyRequests";
 import OurStory from "./pages/OurStory";
 import OrganizerProducts from "./pages/OrganizerProducts";
 import ProductStorefront from "./pages/ProductStorefront";
@@ -125,6 +127,7 @@ const App = () => (
             <Route path="/admin/mfa" element={<ProtectedRoute allowedRoles={["admin"]}><AdminMfaSetup /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/communication" element={<ProtectedRoute allowedRoles={["admin"]}><AdminCommunication /></ProtectedRoute>} />
+            <Route path="/admin/privacy-requests" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPrivacyRequests /></ProtectedRoute>} />
             <Route path="/admin/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventRecovery /></ProtectedRoute>} />
             <Route path="/admin/event-features" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventFeatures /></ProtectedRoute>} />
             <Route path="/admin/organizer-fees" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizerFees /></ProtectedRoute>} />
@@ -168,8 +171,9 @@ const App = () => (
             <Route path="/organizer/refunds" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect refunds /></ProtectedRoute>} />
             <Route path="/organizer/credits" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerCredits /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/refunds" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect refunds /></ProtectedRoute>} />
-            <Route path="/terms-and-conditions" element={<PrivacyPolicy />} />
+            <Route path="/terms-and-conditions" element={<TermsOfService />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/privacy-request" element={<PrivacyRequest />} />
             <Route path="/terms-of-service" element={<TermsOfService />} />
             <Route path="/our-story" element={<OurStory />} />
 

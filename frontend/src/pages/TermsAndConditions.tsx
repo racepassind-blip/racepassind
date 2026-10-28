@@ -14,7 +14,7 @@ const PrivacyPolicy = () => {
           <ScrollArea className="h-[calc(100vh-200px)] pr-4">
             <div className="prose max-w-none space-y-6">
               <p className="text-sm text-muted-foreground">
-                <strong>Last Updated:</strong> 17 October 2026
+                <strong>Last Updated:</strong> 28 October 2026
               </p>
 
               <p>
@@ -68,6 +68,7 @@ const PrivacyPolicy = () => {
                 <li>Event category</li>
                 <li>Ticket or registration category</li>
                 <li>Add-ons selected</li>
+                <li>Registration references, guest claim codes and ticket credentials such as QR or PDF access</li>
                 <li>Participant-specific responses</li>
                 <li>Other information requested by the event organizer</li>
               </ul>
@@ -94,7 +95,7 @@ const PrivacyPolicy = () => {
                 <li>Organizer payment information required to initiate payment</li>
               </ul>
               <p>
-                SportPass India does not require users to provide their UPI PIN, banking password, OTP or similar authentication credentials. Where payments are processed through third-party payment providers, their respective terms and privacy policies may also apply.
+                For Cashfree Managed events, Cashfree may receive the participant contact and order information required to create and verify the payment session. SportPass India does not require users to provide their UPI PIN, banking password, OTP or similar authentication credentials. Where payments are processed through third-party payment providers, their respective terms and privacy policies may also apply.
               </p>
 
               <h2 className="text-xl font-semibold mt-6">4. Event-Day Information</h2>
@@ -276,6 +277,7 @@ const PrivacyPolicy = () => {
                 <li>Understand how the platform is used</li>
                 <li>Prevent abuse and security threats</li>
               </ul>
+              <p>Essential cookies include the signed-in session cookie and the CSRF protection cookie. We also use browser storage for limited checkout recovery and interface preferences. These are used to provide the requested service, not for cross-site advertising.</p>
               <p>You may be able to manage cookies through your browser settings. Disabling certain cookies may affect the functionality of SportPass India.</p>
 
               <h2 className="text-xl font-semibold mt-6">13. Participants Under 18 Years of Age</h2>
@@ -332,7 +334,7 @@ const PrivacyPolicy = () => {
                 <li>Payment processing</li>
               </ul>
               <p>
-                These providers may process information where required to provide their services. Their own terms and privacy policies may apply to their processing activities.
+                Depending on the features used, these providers may include Render or similar application hosting, Neon or similar database hosting, an S3-compatible private storage provider, Gmail API email delivery, Google sign-in or Maps services, Cashfree payment processing, and WhatsApp or other event communication links. These providers may process information where required to provide their services. Their own terms and privacy policies may apply to their processing activities.
               </p>
 
               <h2 className="text-xl font-semibold mt-6">17. Your Privacy Rights</h2>
@@ -356,8 +358,9 @@ const PrivacyPolicy = () => {
                 <li>Dispute resolution</li>
                 <li>Audit requirements</li>
               </ul>
+              <p>Expired, cancelled or rejected guest registrations are automatically redacted 90 days after the event has ended. Personal ticket and claim credentials are revoked as soon as an erasure request is completed. Payment, refund, fraud-prevention and audit records are retained only for the period needed for their specified purpose or applicable law; they are not used to restore a deleted account. Backups and service-provider copies follow the applicable provider retention and deletion controls.</p>
               <p>
-                Signed-in participants can download an account data copy and erase their account from <strong>Dashboard → Profile</strong>. Erasure removes account identifiers, sessions, password-reset tokens, and push subscriptions. We retain only de-identified event or payment records where needed for legal compliance, fraud prevention, disputes, or event operations. Organizers and administrators can submit an erasure request through the grievance contact because their account may control event or settlement records.
+                Signed-in participants can download an account data copy and erase their account from <strong>Dashboard → Profile</strong>. The deletion screen explains the impact and requires an explicit acknowledgement and confirmation. Erasure removes account identifiers, sessions, password-reset tokens, push subscriptions and linked personal registration answers, and revokes ticket and claim credentials. We retain only the minimum event, payment, refund, fraud-prevention or audit records required for a specified purpose or by law. Organizers and administrators can submit a reviewable erasure request because their account may control event or settlement records.
               </p>
 
               <h2 className="text-xl font-semibold mt-6">18. Requests Related to Event Registrations</h2>
@@ -413,7 +416,7 @@ const PrivacyPolicy = () => {
                 <p className="mt-1">Website: https://sportpassindia.com/</p>
               </div>
               <p className="mt-4">
-                For privacy-related requests or grievances, please email: sportpassind@gmail.com
+                For privacy-related requests or grievances, use the <Link to="/privacy-request" className="font-semibold text-primary underline">privacy request form</Link> or email: sportpassind@gmail.com
               </p>
               <p>We will acknowledge and resolve privacy grievances through this channel within the applicable legal timeline. If you are dissatisfied after using this channel, you may use the remedies available under applicable law.</p>
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from uuid import UUID
 from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response, status
@@ -46,9 +47,27 @@ from app.schemas.registrations import (
 )
 from app.services.email_service import send_registration_confirmation
 from db import get_db
-from models import Event, User
+from models import Event, User, Registration
 
 router = APIRouter()
+
+
+@router.post("/registrations/{registration_id}/resume")
+def resume_registration(registration_id: UUID, user=Depends(require_roles("participant", "user")),
+                        _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+    from app.services.registration_service import _confirmation_token, hash_opaque_token
+    registration = db.scalar(select(Registration).where(
+        Registration.id == registration_id, Registration.user_id == user.id).with_for_update())
+    if registration is None:
+        raise HTTPException(404, "Registration not found")
+    token = _confirmation_token()
+    registration.confirmation_token_hash = hash_opaque_token(token)
+    record_audit(db, actor_user_id=user.id, action="checkout_resumed",
+                 resource_type="registration", resource_id=registration.id)
+    db.commit()
+    result = _batch_confirmation_response(db, load_registration_batch(db, registration))
+    result["confirmationToken"] = token
+    return result
 
 
 @router.post("/waitlist", status_code=status.HTTP_201_CREATED)
@@ -269,6 +288,57 @@ def _batch_confirmation_response(
     result["registrations"] = children
     result["quantity"] = len(registrations)
     return result
+
+
+def _ticket_pdf_response(db: Session, registrations: list[Registration], event: Event, *, actor_user_id=None) -> Response:
+    if any(child.status not in {"confirmed", "checked_in"} for child in registrations):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ticket PDFs are available only after every rider registration is confirmed",
+        )
+
+    qr_payloads: list[str] = []
+    try:
+        for child in registrations:
+            qr_payload = verified_ticket_qr_payload(child)
+            if qr_payload is None:
+                raise ValueError("The ticket credential is temporarily unavailable")
+            qr_payloads.append(qr_payload)
+        pdf = (
+            build_ticket_bundle_pdf(registrations, event, qr_payloads)
+            if len(registrations) > 1
+            else build_ticket_pdf(registrations[0], event, qr_payloads[0])
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The ticket credential is temporarily unavailable",
+        ) from exc
+
+    for child in registrations:
+        record_audit(
+            db,
+            actor_user_id=actor_user_id,
+            action="ticket_pdf_downloaded",
+            resource_type="registration",
+            resource_id=child.id,
+            metadata={"status": child.status, "registration_count": len(registrations)},
+        )
+    db.commit()
+    if len(registrations) > 1:
+        filename = "sportpass-tickets.pdf"
+    else:
+        reference = registrations[0].registration_reference or "registration"
+        safe_reference = "".join(character if character.isalnum() or character in "-_." else "-" for character in reference)
+        filename = f"sportpass-ticket-{safe_reference}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/registrations", status_code=status.HTTP_201_CREATED)
@@ -528,12 +598,6 @@ def download_confirmation_ticket(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
 
     registrations = load_registration_batch(db, registration)
-    if any(child.status not in {"confirmed", "checked_in"} for child in registrations):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Ticket PDFs are available only after every rider registration is confirmed",
-        )
-
     event = db.scalar(
         select(Event)
         .options(selectinload(Event.organization))
@@ -542,48 +606,33 @@ def download_confirmation_ticket(
     if event is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    qr_payloads: list[str] = []
-    try:
-        for child in registrations:
-            qr_payload = verified_ticket_qr_payload(child)
-            if qr_payload is None:
-                raise ValueError("The ticket credential is temporarily unavailable")
-            qr_payloads.append(qr_payload)
-        pdf = (
-            build_ticket_bundle_pdf(registrations, event, qr_payloads)
-            if len(registrations) > 1
-            else build_ticket_pdf(registrations[0], event, qr_payloads[0])
-        )
-    except (RuntimeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="The ticket credential is temporarily unavailable",
-        ) from exc
+    return _ticket_pdf_response(db, registrations, event)
 
-    for child in registrations:
-        record_audit(
-            db,
-            actor_user_id=None,
-            action="ticket_pdf_downloaded",
-            resource_type="registration",
-            resource_id=child.id,
-            metadata={"status": child.status, "registration_count": len(registrations)},
+
+@router.get("/registrations/{registration_id}/ticket.pdf")
+def download_participant_ticket(
+    registration_id: UUID,
+    user=Depends(require_roles("participant", "user")),
+    db: Session = Depends(get_db),
+) -> Response:
+    registration = db.scalar(
+        select(Registration).where(
+            Registration.id == registration_id,
+            Registration.user_id == user.id,
         )
-    db.commit()
-    if len(registrations) > 1:
-        filename = "sportpass-tickets.pdf"
-    else:
-        reference = registrations[0].registration_reference or "registration"
-        safe_reference = "".join(character if character.isalnum() or character in "-_." else "-" for character in reference)
-        filename = f"sportpass-ticket-{safe_reference}.pdf"
-    return Response(
-        content=pdf,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
     )
+    if registration is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
+
+    registrations = load_registration_batch(db, registration)
+    event = db.scalar(
+        select(Event)
+        .options(selectinload(Event.organization))
+        .where(Event.id == registration.event_id)
+    )
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    return _ticket_pdf_response(db, registrations, event, actor_user_id=user.id)
 
 
 @router.get("/registrations/me")

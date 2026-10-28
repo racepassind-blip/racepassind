@@ -14,7 +14,7 @@ const TermsOfService = () => {
           <ScrollArea className="h-[calc(100vh-200px)] pr-4">
             <div className="prose max-w-none space-y-6">
               <p className="text-sm text-muted-foreground">
-                <strong>Last Updated:</strong> 20 September 2026
+                <strong>Last Updated:</strong> 28 October 2026
               </p>
 
               <p>Welcome to <strong>SportPass India</strong>.</p>
@@ -139,8 +139,8 @@ const TermsOfService = () => {
 
               <h2 className="text-xl font-semibold mt-6">7. Payments</h2>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                <p className="font-semibold">SportPass India is a technology platform, not a payment processor or payment intermediary.</p>
-                <p className="mt-2">All payments for event registrations are made directly between participants and event organizers. SportPass India does not collect, hold, process or control registration fees paid by participants.</p>
+                <p className="font-semibold">SportPass India is a technology platform that supports direct organizer payments and third-party payment checkout.</p>
+                <p className="mt-2">Payment processing depends on the method selected for the event. Direct UPI payments are made to the organizer. Where Cashfree Managed is enabled, Cashfree processes the online payment and SportPass records the provider-confirmed payment state for the registration.</p>
               </div>
               <p className="mt-4">Payment methods depend on the event.</p>
               <p>Some events allow participants to pay the organizer directly using UPI.</p>
@@ -152,17 +152,18 @@ const TermsOfService = () => {
                 <li>The organizer is responsible for verifying whether payment was actually received</li>
                 <li>SportPass India does not receive, hold or process the participant's registration funds</li>
               </ul>
+              <p>For Cashfree Managed events, the participant completes checkout with Cashfree. Cashfree's terms and privacy notice also apply to that payment. SportPass does not ask for a participant's UPI PIN, banking password or one-time password.</p>
               <p className="font-medium mt-2">SportPass India will never ask for your UPI PIN, banking password or OTP. Never share these with anyone.</p>
               <p>Participants should always verify the payment recipient and amount before authorizing any payment.</p>
 
               <h2 className="text-xl font-semibold mt-6">8. Payment Disputes</h2>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                <p className="font-semibold">SportPass India is not responsible for payment disputes between participants and organizers.</p>
-                <p className="mt-2">Because registration payments go directly from participants to organizers, SportPass India is not a party to those transactions and has no control over whether payment is sent, received or verified correctly.</p>
+                <p className="font-semibold">Payment disputes depend on the payment method and the event organizer's policy.</p>
+                <p className="mt-2">For Direct UPI payments, the participant and organizer must resolve payment disputes directly because SportPass India does not receive those funds. For Cashfree Managed payments, payment status and refund processing follow the Cashfree provider record and the organizer's approved event policy.</p>
               </div>
               <p className="mt-4">Where an organizer manually verifies payments, a submitted payment reference does not by itself confirm that registration has been completed.</p>
               <p>The registration may remain pending until the organizer verifies receipt of payment. The organizer is solely responsible for confirming whether payment was actually received.</p>
-              <p>If there is a dispute about a payment made directly to an organizer, the participant and organizer must resolve it directly with each other. SportPass India may provide available platform records as a reference but cannot intervene in, mediate or resolve financial disputes between participants and organizers.</p>
+              <p>If there is a dispute about a payment made directly to an organizer, the participant and organizer must resolve it directly with each other. For Cashfree Managed payments, SportPass India may provide the recorded checkout and provider references and coordinate the applicable support or refund workflow, but provider and organizer policies remain controlling.</p>
 
               <h2 className="text-xl font-semibold mt-6">9. Registration Fees and Platform Fees</h2>
               <p>An event may include:</p>
@@ -179,8 +180,8 @@ const TermsOfService = () => {
 
               <h2 className="text-xl font-semibold mt-6">10. Cancellations and Refunds</h2>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-                <p className="font-semibold">SportPass India does not issue refunds for event registrations.</p>
-                <p className="mt-2">All refund and cancellation decisions rest entirely with the event organizer. Participants must contact the organizer directly regarding any refund request.</p>
+                <p className="font-semibold">Refund eligibility is determined by the event organizer's published policy.</p>
+                <p className="mt-2">Participants must contact the organizer for a refund request. For an approved Cashfree Managed refund, SportPass may submit and track the refund through Cashfree; the refund is not treated as complete until the provider confirms success.</p>
               </div>
               <p className="mt-4">Event cancellation and refund policies are set and managed by the relevant <strong>event organizer</strong>, not SportPass India.</p>
               <p>Participants should review the refund and cancellation policy displayed for the event before completing registration.</p>
@@ -192,7 +193,7 @@ const TermsOfService = () => {
                 <li>Transfers to another participant may or may not be allowed</li>
                 <li>Deferral to another event may or may not be allowed</li>
               </ul>
-              <p>Where payment was made directly to an organizer, any refund must be issued by that organizer. SportPass India has no access to those funds and cannot process or guarantee any refund.</p>
+              <p>Where payment was made directly to an organizer, any refund must be issued by that organizer. SportPass India has no access to those funds and cannot process or guarantee that refund. Cashfree Managed refunds remain subject to the provider's processing and status confirmation.</p>
 
               <h2 className="text-xl font-semibold mt-6">11. Event Cancellation, Postponement or Changes</h2>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
