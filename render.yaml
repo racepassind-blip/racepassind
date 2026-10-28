@@ -8,6 +8,23 @@
 # Secrets marked `sync: false` are NOT stored in git. Render will prompt you
 # to enter them in the dashboard the first time you apply this blueprint.
 services:
+  - type: cron
+    name: sportpass-gmail-oauth-reminder
+    runtime: docker
+    schedule: "0 3 * * *"
+    dockerfilePath: backend/Dockerfile
+    dockerContext: backend
+    startCommand: python scripts/send_gmail_oauth_reminder.py
+    envVars:
+      - key: GMAIL_OAUTH_CLIENT_ID
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_OAUTH_REFRESH_TOKEN
+        sync: false
+      - key: GMAIL_OAUTH_REFRESHED_AT
+        sync: false
+
   # ---------------------------------------------------------------------------
   # Backend API (Docker)
   # ---------------------------------------------------------------------------
