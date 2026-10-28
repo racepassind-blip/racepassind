@@ -77,7 +77,14 @@ export function ParticipantRegistrationCard({
     try {
       const saved = await apiRequest<{ confirmationToken: string; [key: string]: unknown }>(`/registrations/${registration.id}/resume`, { method: "POST" });
       sessionStorage.setItem(`sportpass_cashfree_checkout_${registration.event.id}`, JSON.stringify(saved));
-      navigate(`/checkout/${registration.event.id}?cashfree_return=1`);
+      // `resume` rotates the bearer token. Keep the newly issued token in the
+      // address bar too, so Cashfree's return URL and a page refresh continue
+      // to use the same credential instead of the previous private link.
+      const query = new URLSearchParams({
+        confirmation_token: saved.confirmationToken,
+        cashfree_return: "1",
+      });
+      navigate(`/checkout/${encodeURIComponent(registration.event.id)}?${query.toString()}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not reopen your booking");
     } finally { setResuming(false); }
@@ -143,8 +150,8 @@ export function ParticipantRegistrationCard({
 
   return (
     <Card className="overflow-hidden rounded-2xl shadow-sm">
-      <CardHeader className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <CardHeader className="space-y-3 p-5 sm:p-6">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:justify-between sm:gap-3">
           <div className="min-w-0">
             <CardTitle className="break-words text-xl leading-snug">
               <Link to={`/event/${encodeURIComponent(registration.event.id)}`} className="transition-colors hover:text-primary hover:underline">
@@ -158,7 +165,7 @@ export function ParticipantRegistrationCard({
               {registration.event.location}
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end">
             <RegistrationStatusBadge status={["refunded", "partially_refunded"].includes(registration.paymentStatus) ? registration.paymentStatus : registration.status} />
             <Button asChild size="sm" variant="outline" className="gap-1.5">
               <Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event</Link>

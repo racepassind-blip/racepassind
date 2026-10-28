@@ -1,7 +1,7 @@
 import { MAX_TICKETS_PER_TRANSACTION } from "@/lib/registration-limits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, Download, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, Download, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Layout } from "@/components/Layout";
@@ -559,7 +559,36 @@ const Checkout = () => {
       <Button className="mt-5" onClick={() => navigate("/dashboard/registrations")}>View my registrations</Button>
     </div></main></Layout>
   );
-  if (offerError) return <Layout><div role="alert" className="mx-auto max-w-xl p-8">{offerError}</div></Layout>;
+  if (offerError) return (
+    <Layout>
+      <main className="mx-auto max-w-2xl px-4 py-12 sm:py-20">
+        <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-amber-950 shadow-sm sm:p-8">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 h-6 w-6 shrink-0 text-amber-700" aria-hidden="true" />
+            <div>
+              <h1 className="text-xl font-semibold">
+                {paymentLinkToken ? "This private booking link is no longer active" : "We could not open this booking"}
+              </h1>
+              <p className="mt-3 leading-6">
+                {paymentLinkToken
+                  ? "The link may have been replaced after checkout was resumed. If you already paid, do not pay again—check your registrations for the confirmed ticket."
+                  : offerError}
+              </p>
+              {paymentLinkToken && <p className="mt-3 text-sm leading-5 text-amber-900/80">Private links are rotated for security when a booking is resumed.</p>}
+              <div className="mt-6 flex flex-wrap gap-3">
+                {user && isParticipant ? (
+                  <Button onClick={() => navigate("/dashboard/registrations")}>View my registrations</Button>
+                ) : (
+                  <Button onClick={() => navigate("/login", { state: { from: location.pathname + location.search } })}>Sign in to continue</Button>
+                )}
+                <Button variant="outline" onClick={() => navigate("/")}>Back to events</Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </Layout>
+  );
   if (isLoading || offerLoading || paymentLinkLoading) return <Layout><div className="py-20 text-center text-muted-foreground">Loading payment link…</div></Layout>;
   if (isError || !event || (selectedTiers.length === 0 && !registration)) return <Layout><div className="py-20 text-center text-muted-foreground">Event or ticket selection not found.</div></Layout>;
   if (event.registrationStatus === "closed" && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Registration is closed</h1><p className="mt-3 text-muted-foreground">The organizer is not accepting new responses for {event.title}.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
@@ -1201,31 +1230,42 @@ const Checkout = () => {
             })()}
 
             {currentStep === 2 && registration && registration.paymentCollectionMethod === "CASHFREE_MANAGED" && (
-              <section className="space-y-5 rounded-2xl border bg-card p-6 shadow-sm">
-                <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Secure checkout</p><h2 className="mt-1 text-2xl font-bold">Pay securely with Cashfree</h2><p className="mt-2 text-sm text-muted-foreground">One payment covers {registration.registrations.length} {registration.registrations.length === 1 ? "entry" : "entries"}: <span className="font-semibold text-foreground">{formatPaise(registration.participantTotalPaise ?? registration.amountPaise)}</span></p></div>
-                {gatewayStatus === "successful" && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
-                {gatewayStatus === "paid_needs_review" && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950"><p className="font-semibold">Payment received — verification required</p><p className="mt-1 text-sm text-amber-800">Do not pay again. SportPass is reviewing the payment and will update this registration.</p></div>}
-                {gatewayStatus === "refund_pending" && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4">This booking could not be confirmed. SportPass has initiated a full refund; we will email you when Cashfree confirms it.</p>}
-                {gatewayStatus === "refund_needs_review" && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4">The refund has not completed. SportPass is reviewing the provider response. Contact support with your booking reference if needed.</p>}
-                {gatewayStatus === "refunded" && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">Cashfree has confirmed a full refund for this unconfirmed booking. Your bank may take additional time to show the credit.</p>}
-                {gatewayStatus === "pending" && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950"><p className="font-semibold">Payment is processing</p><p className="mt-1 text-sm text-amber-800">The bank has not provided a final result yet. Do not retry payment. Check the status again shortly.</p></div>}
-                {gatewayStatus === "failed" && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-950"><p className="font-semibold">Payment was not confirmed</p><p className="mt-1 text-sm text-red-800">Cashfree did not confirm this attempt. If your bank shows a debit, check payment status and contact support with the transaction reference before trying again. No ticket is issued until payment is verified.</p></div>}
-                {gatewayStatus === "user_dropped" && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950"><p className="font-semibold">Payment was not completed</p><p className="mt-1 text-sm text-blue-800">The Cashfree payment window was closed or authentication was not completed. Your registration is still reserved and you can try again.</p></div>}
-                {gatewayStatus === "expired" && <p role="status" className="rounded-xl border p-4">This payment session has expired. Contact SportPass support with your registration reference before starting another registration.</p>}
-                {gatewayStatus === "verification_pending" && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4">We could not confirm the payment status. Do not pay again yet. Use Check payment status to verify the result.</p>}
-                {!gatewayStatus || ["awaiting", "not_attempted"].includes(gatewayStatus) ? <p className="text-sm text-muted-foreground">Your registration remains pending until Cashfree confirms payment.</p> : null}
-                <div className="flex flex-wrap gap-3">
-                  {registration.confirmationToken && <Button variant="outline" onClick={async () => {
-                    try {
-                      const link = new URL(`/checkout/${eventId}`, window.location.origin);
-                      link.searchParams.set("confirmation_token", registration.confirmationToken);
-                      await navigator.clipboard.writeText(link.toString());
-                      toast.success("Private booking link copied. Save it to return to this booking; do not share it publicly.");
-                    } catch { toast.error("Could not copy the booking link. Please keep this page open."); }
-                  }}>Save private booking link</Button>}
-                  {["", "awaiting", "not_attempted", "failed", "user_dropped"].includes(gatewayStatus || "") && <Button onClick={() => void payWithCashfree()} disabled={loading}>{loading ? "Checking…" : gatewayStatus === "failed" || gatewayStatus === "user_dropped" ? "Try payment again" : "Pay online"}</Button>}
-                  {["pending", "failed", "user_dropped", "verification_pending", "paid_needs_review", "refund_pending", "refund_needs_review"].includes(gatewayStatus || "") && <Button variant="outline" onClick={() => void refreshCashfreeStatus()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Check payment status</Button>}
-                  {gatewayStatus === "successful" && <Button onClick={() => void openVerifiedConfirmation()} disabled={loading}>View registration <ArrowRight className="ml-2 h-4 w-4" /></Button>}
+              <section className="overflow-hidden rounded-2xl border bg-card shadow-md">
+                <div className="border-b bg-gradient-to-r from-orange-50 via-white to-white px-5 py-5 sm:px-6">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-orange-100 text-orange-700"><Shield className="h-5 w-5" /></span>
+                      <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Secure checkout</p><h2 className="mt-1 text-2xl font-bold tracking-tight">Pay securely with Cashfree</h2><p className="mt-2 text-sm text-muted-foreground">{registration.registrations.length} {registration.registrations.length === 1 ? "entry" : "entries"} · <span className="font-semibold text-foreground">{formatPaise(registration.participantTotalPaise ?? registration.amountPaise)}</span></p></div>
+                    </div>
+                    <span className="hidden shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 sm:inline-flex sm:items-center sm:gap-1.5"><Shield className="h-3.5 w-3.5" /> Secure payment</span>
+                  </div>
+                </div>
+                <div className="space-y-5 p-5 sm:p-6">
+                  {gatewayStatus === "successful" && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm leading-6 text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
+                  {gatewayStatus === "paid_needs_review" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment received — verification required</p><p className="mt-1 text-sm leading-6 text-amber-800">Do not pay again. SportPass is reviewing the payment and will update this registration.</p></div>}
+                  {gatewayStatus === "refund_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">This booking could not be confirmed. SportPass has initiated a full refund; we will email you when Cashfree confirms it.</p>}
+                  {gatewayStatus === "refund_needs_review" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">The refund has not completed. SportPass is reviewing the provider response. Contact support with your booking reference if needed.</p>}
+                  {gatewayStatus === "refunded" && <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 leading-6">Cashfree has confirmed a full refund for this unconfirmed booking. Your bank may take additional time to show the credit.</p>}
+                  {gatewayStatus === "pending" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment is processing</p><p className="mt-1 text-sm leading-6 text-amber-800">The bank has not provided a final result yet. Do not retry payment. Check the status again shortly.</p></div>}
+                  {gatewayStatus === "failed" && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-950"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-700"><AlertCircle className="h-5 w-5" /></span><div><p className="text-lg font-bold">Payment wasn’t confirmed</p><p className="mt-1 text-sm leading-6 text-red-800">Cashfree did not confirm this attempt. Your registration is still saved, and no ticket is issued until payment is verified.</p></div></div><div className="mt-5 grid gap-3 border-t border-red-200/80 pt-4 text-sm sm:grid-cols-3"><div><p className="font-semibold text-red-950">1. Check your bank</p><p className="mt-1 text-red-800/80">If you see a debit, don’t pay again yet.</p></div><div><p className="font-semibold text-red-950">2. Check status</p><p className="mt-1 text-red-800/80">Confirm whether Cashfree received the payment.</p></div><div><p className="font-semibold text-red-950">3. Retry safely</p><p className="mt-1 text-red-800/80">Retry only if no debit is showing.</p></div></div></div>}
+                  {gatewayStatus === "user_dropped" && <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><p className="font-semibold">Payment was not completed</p><p className="mt-1 text-sm leading-6 text-blue-800">The Cashfree payment window was closed or authentication was not completed. Your registration is still reserved and you can try again.</p></div>}
+                  {gatewayStatus === "expired" && <p role="status" className="rounded-2xl border p-5 leading-6">This payment session has expired. Contact SportPass support with your registration reference before starting another registration.</p>}
+                  {gatewayStatus === "verification_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">We could not confirm the payment status. Do not pay again yet. Use Check payment status to verify the result.</p>}
+                  {!gatewayStatus || ["awaiting", "not_attempted"].includes(gatewayStatus) ? <p className="rounded-xl bg-muted/50 p-4 text-sm leading-6 text-muted-foreground">Your registration remains pending until Cashfree confirms payment. Keep this page open while you complete the payment.</p> : null}
+                  <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:flex-wrap sm:items-center">
+                    {["", "awaiting", "not_attempted", "failed", "user_dropped"].includes(gatewayStatus || "") && <Button className="sm:order-1" onClick={() => void payWithCashfree()} disabled={loading}>{loading ? "Checking…" : gatewayStatus === "failed" || gatewayStatus === "user_dropped" ? "Try payment again" : "Pay online"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+                    {["pending", "failed", "user_dropped", "verification_pending", "paid_needs_review", "refund_pending", "refund_needs_review"].includes(gatewayStatus || "") && <Button className="sm:order-2" variant="outline" onClick={() => void refreshCashfreeStatus()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Check payment status</Button>}
+                    {gatewayStatus === "successful" && <Button onClick={() => void openVerifiedConfirmation()} disabled={loading}>View registration <ArrowRight className="ml-2 h-4 w-4" /></Button>}
+                    {registration.confirmationToken && <Button className="sm:order-3" variant="ghost" onClick={async () => {
+                      try {
+                        const link = new URL(`/checkout/${eventId}`, window.location.origin);
+                        link.searchParams.set("confirmation_token", registration.confirmationToken);
+                        await navigator.clipboard.writeText(link.toString());
+                        toast.success("Private booking link copied. Save it to return to this booking; do not share it publicly.");
+                      } catch { toast.error("Could not copy the booking link. Please keep this page open."); }
+                    }}><Copy className="mr-2 h-4 w-4" /> Save private booking link</Button>}
+                  </div>
+                  <p className="flex items-center gap-2 text-xs text-muted-foreground"><Shield className="h-3.5 w-3.5 text-primary" /> Never share your private booking link publicly.</p>
                 </div>
               </section>
             )}

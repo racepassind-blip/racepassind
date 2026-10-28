@@ -24,9 +24,10 @@ const DashboardUpcoming = () => {
 
   return (
     <DashboardLayout>
-      <div className="max-w-6xl space-y-6 p-6 lg:p-10">
+      <div className="max-w-7xl space-y-5 p-4 sm:space-y-6 sm:p-6 lg:p-10">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Upcoming Events</h1>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Your race calendar</p>
+          <h1 className="mt-1.5 text-2xl font-extrabold tracking-tight sm:text-3xl">Upcoming Events</h1>
           <p className="mt-1 text-sm text-muted-foreground">Events you are registered to attend.</p>
         </div>
         {isLoading && <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">Loading your registrations…</CardContent></Card>}

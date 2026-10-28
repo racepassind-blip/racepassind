@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { ParticipantRegistrationCard } from "@/components/ParticipantRegistrationCard";
@@ -15,6 +15,7 @@ const ParticipantRegistrations = () => {
   const [registrationReference, setRegistrationReference] = useState("");
   const [claimCode, setClaimCode] = useState("");
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
+  const [claimFormOpen, setClaimFormOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 12;
   const pageCount = Math.max(1, Math.ceil(registrations.length / pageSize));
@@ -42,18 +43,31 @@ const ParticipantRegistrations = () => {
 
   return (
     <DashboardLayout>
-      <div className="max-w-6xl space-y-8 p-6 lg:p-10">
+      <div className="max-w-7xl space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-10">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">My Registrations</h1>
-          <p className="mt-1 text-sm text-muted-foreground">View registrations linked to your account or securely claim a guest registration.</p>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Your race day</p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">My Registrations</h1>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Keep your tickets, payment details, and check-in QR codes together.</p>
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg"><ClipboardList className="h-5 w-5 text-primary" />Claim a guest registration</CardTitle>
-            <CardDescription>Enter the registration reference and private claim code from your confirmation. Never share the claim code publicly.</CardDescription>
+        <Card className="overflow-hidden rounded-2xl border-primary/10 shadow-sm">
+          <CardHeader className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <CardTitle className="flex items-center gap-2 text-base sm:text-lg"><ClipboardList className="h-5 w-5 shrink-0 text-primary" />Claim a guest registration</CardTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-mr-2 -mt-2 shrink-0 gap-1 sm:hidden"
+                aria-expanded={claimFormOpen}
+                onClick={() => setClaimFormOpen((open) => !open)}
+              >
+                {claimFormOpen ? "Hide" : "Open"}<ChevronDown className={`h-4 w-4 transition-transform ${claimFormOpen ? "rotate-180" : ""}`} />
+              </Button>
+            </div>
+            <CardDescription className="max-w-3xl text-xs leading-5 sm:text-sm">Enter the registration reference and private claim code from your confirmation. Never share the claim code publicly.</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className={`${claimFormOpen ? "block" : "hidden"} p-4 pt-0 sm:block sm:p-6 sm:pt-0`}>
             <form onSubmit={handleClaim} className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
               <div className="space-y-2">
                 <Label htmlFor="registration-reference">Registration reference</Label>
