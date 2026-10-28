@@ -150,10 +150,10 @@ export function ParticipantRegistrationCard({
 
   return (
     <Card className="overflow-hidden rounded-2xl shadow-sm">
-      <CardHeader className="space-y-3 p-5 sm:p-6">
+      <CardHeader className="space-y-3 p-4 sm:p-6">
         <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:justify-between sm:gap-3">
           <div className="min-w-0">
-            <CardTitle className="break-words text-lg leading-snug sm:text-xl">
+            <CardTitle className="break-words text-base leading-snug sm:text-xl">
               <Link to={`/event/${encodeURIComponent(registration.event.id)}`} className="transition-colors hover:text-primary hover:underline">
                 {registration.event.name}
               </Link>
@@ -181,7 +181,7 @@ export function ParticipantRegistrationCard({
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4 p-5 sm:space-y-5 sm:p-6">
+      <CardContent className="space-y-4 p-4 sm:space-y-5 sm:p-6">
         {registration.paymentStatus === "refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Fully refunded. This ticket is no longer valid for check-in.</p>}
         {registration.paymentStatus === "partially_refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Part of your payment has been refunded. Your registration remains active.</p>}
         <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted/30 p-3.5 text-sm [&_p]:break-words sm:gap-4 sm:p-4">
@@ -234,7 +234,7 @@ export function ParticipantRegistrationCard({
             <img
               src={registration.ticket.qrDataUrl}
               alt={`Ticket QR for ${registration.event.name}`}
-              className="mx-auto h-auto w-40 max-w-full rounded-lg bg-white p-2 sm:w-52"
+              className="mx-auto h-auto w-36 max-w-full rounded-lg bg-white p-2 sm:w-52"
             />
             <p className="mt-3 text-xs text-muted-foreground">
               This QR contains only an opaque ticket credential. Keep it private and show it at check-in.

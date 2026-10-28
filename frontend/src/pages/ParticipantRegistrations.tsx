@@ -46,7 +46,7 @@ const ParticipantRegistrations = () => {
       <div className="mx-auto max-w-7xl space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-10">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Your race day</p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">My Registrations</h1>
+          <h1 className="mt-1 text-xl font-extrabold tracking-tight sm:text-3xl">My Registrations</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Keep your tickets, payment details, and check-in QR codes together.</p>
         </div>
 

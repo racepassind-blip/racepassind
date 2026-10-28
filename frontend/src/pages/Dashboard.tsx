@@ -36,13 +36,12 @@ const Dashboard = () => {
       <div className="mx-auto max-w-7xl space-y-5 p-4 sm:space-y-6 sm:p-6 lg:p-10">
         <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end sm:gap-5">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary sm:text-sm">Participant dashboard</p>
-            <h1 className="mt-1.5 text-[1.85rem] font-black leading-[1.08] tracking-tight sm:mt-2 sm:text-4xl">Welcome back, {firstName}.</h1>
+            <h1 className="text-[1.7rem] font-black leading-[1.08] tracking-tight sm:text-4xl">Welcome back, {firstName}.</h1>
             <p className="mt-2 max-w-2xl text-sm leading-5 text-muted-foreground sm:leading-6">Your tickets and race-day details, ready when you need them.</p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
-            <Button asChild variant="outline" className="h-11 gap-1.5 px-3 text-sm sm:h-10 sm:gap-2 sm:px-4"><Link to="/dashboard/registrations"><ClipboardList className="h-4 w-4" /> Manage registrations</Link></Button>
-            <Button asChild className="h-11 gap-1.5 px-3 text-sm sm:h-10 sm:gap-2 sm:px-4"><Link to="/events"><Sparkles className="h-4 w-4" /> Browse events</Link></Button>
+            <Button asChild variant="outline" className="h-10 gap-1.5 px-2.5 text-[13px] sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"><Link to="/dashboard/registrations"><ClipboardList className="h-4 w-4" /> Manage registrations</Link></Button>
+            <Button asChild className="h-10 gap-1.5 px-2.5 text-[13px] sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"><Link to="/events"><Sparkles className="h-4 w-4" /> Browse events</Link></Button>
           </div>
         </header>
 
@@ -50,12 +49,12 @@ const Dashboard = () => {
 
         {nextRegistration && <section className="overflow-hidden rounded-2xl border border-primary/20 bg-card shadow-sm" aria-label="Next registered event">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 bg-primary/5 px-4 py-2.5 sm:px-6 sm:py-3"><span className="text-xs font-semibold text-primary">{daysToNextEvent === 0 ? "Today’s event" : <><span className="sm:hidden">Next event</span><span className="hidden sm:inline">Coming up next</span></>}</span><RegistrationStatusBadge status={nextRegistration.status} /></div>
-          <div className="flex flex-col gap-3.5 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-6">
+          <div className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-6">
             <div className="flex min-w-0 items-start gap-4">
               <div className="hidden h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl bg-primary/10 text-primary sm:flex"><span className="text-xl font-black leading-none">{daysToNextEvent}</span><span className="mt-1 text-[10px] font-bold uppercase tracking-wide">{daysToNextEvent === 1 ? "day" : "days"}</span></div>
-              <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-[0.16em] text-primary sm:text-xs">Next on your calendar</p><h2 className="mt-1 truncate text-xl font-black tracking-tight">{nextRegistration.event.name}</h2><p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"><span>{formatRegistrationDate(nextRegistration.event.date)}</span><span aria-hidden="true">·</span><MapPin className="h-3.5 w-3.5" />{nextRegistration.event.location}</p><p className="mt-1.5 text-xs font-medium text-muted-foreground">{daysToNextEvent === 0 ? "Happening today" : `${daysToNextEvent} ${daysToNextEvent === 1 ? "day" : "days"} to go`} · {nextRegistration.ticket ? "QR ticket ready" : "Registration details available"}</p></div>
+              <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-primary sm:text-xs">Next on your calendar</p><h2 className="mt-1 truncate text-lg font-black tracking-tight sm:text-xl">{nextRegistration.event.name}</h2><p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground sm:text-sm"><span>{formatRegistrationDate(nextRegistration.event.date)}</span><span aria-hidden="true">·</span><MapPin className="h-3.5 w-3.5" />{nextRegistration.event.location}</p><p className="mt-1.5 text-[11px] font-medium text-muted-foreground sm:text-xs">{daysToNextEvent === 0 ? "Happening today" : `${daysToNextEvent} ${daysToNextEvent === 1 ? "day" : "days"} to go`} · {nextRegistration.ticket ? "QR ticket ready" : "Registration details available"}</p></div>
             </div>
-            <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex"><Button asChild className="h-11 gap-1.5 px-3 text-sm sm:h-10 sm:gap-2 sm:px-4"><a href={`#registration-${nextRegistration.id}`}><QrCode className="h-4 w-4" />{nextRegistration.ticket ? "View QR ticket" : "View registration"}</a></Button><Button asChild variant="outline" className="h-11 px-3 text-sm sm:h-10 sm:px-4"><Link to={`/event/${encodeURIComponent(nextRegistration.event.id)}`}>Event details</Link></Button></div>
+            <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex"><Button asChild className="h-10 gap-1.5 px-2.5 text-[13px] sm:h-10 sm:gap-2 sm:px-4 sm:text-sm"><a href={`#registration-${nextRegistration.id}`}><QrCode className="h-4 w-4" />{nextRegistration.ticket ? "View QR ticket" : "View registration"}</a></Button><Button asChild variant="outline" className="h-10 px-2.5 text-[13px] sm:h-10 sm:px-4 sm:text-sm"><Link to={`/event/${encodeURIComponent(nextRegistration.event.id)}`}>Event details</Link></Button></div>
           </div>
         </section>}
 
