@@ -215,7 +215,11 @@ def cashfree_status(payload: CheckoutToken, _: None = Depends(require_csrf), db:
         return {"status": payment.status}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, detail=str(exc)) from exc
+        # A provider timeout is not evidence of a failed payment. Keep the
+        # checkout in an unknown state and let the recovery worker/webhook
+        # reconcile it later. Returning a participant-safe state also lets
+        # the browser offer a retry without inviting a second charge.
+        return {"status": "verification_pending", "retryable": True}
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc

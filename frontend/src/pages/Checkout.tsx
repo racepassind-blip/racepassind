@@ -13,7 +13,7 @@ import { useEvent } from "@/hooks/useEvents";
 import { useAuth } from "@/contexts/AuthContext";
 import type { AddonDefinition, ParticipantFieldConfig } from "@/data/mockEvents";
 import { getSportConfig, meetingPointLabel } from "@/data/sportConfig";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { scrollToTop } from "@/lib/scroll";
 import { computeSportPassFeePaise, formatPaise } from "@/lib/platform-fee";
 import { launchCashfree } from "@/lib/cashfree";
@@ -194,6 +194,9 @@ const Checkout = () => {
       if (cancelled) return;
       if (result.event?.id && result.event.id !== eventId) throw new Error("This payment link belongs to another event.");
       setRegistration(result);
+      if (result.paymentCollectionMethod === "CASHFREE_MANAGED" && eventId) {
+        sessionStorage.setItem(`sportpass_cashfree_checkout_${eventId}`, JSON.stringify(result));
+      }
       setCurrentStep(2);
     }).catch((error) => {
       if (!cancelled) setOfferError(error instanceof Error ? error.message : "This payment link is no longer valid.");
@@ -207,16 +210,16 @@ const Checkout = () => {
     if (!eventId || !new URLSearchParams(location.search).has("cashfree_return")) return;
     try {
       const saved = sessionStorage.getItem(`sportpass_cashfree_checkout_${eventId}`);
-      if (!saved) { setMissingPaymentSession(true); return; }
-      const registration = JSON.parse(saved) as BatchRegistrationResponse;
-      if (!registration.confirmationToken) { setMissingPaymentSession(true); return; }
-      setRegistration(registration);
+      const savedRegistration = saved ? JSON.parse(saved) as BatchRegistrationResponse : null;
+      const confirmationToken = paymentLinkToken || savedRegistration?.confirmationToken;
+      if (!confirmationToken) { setMissingPaymentSession(true); return; }
+      if (savedRegistration) setRegistration(savedRegistration);
       setCurrentStep(2);
       void apiRequest<{ status: string }>("/registrations/cashfree/status", {
-        method: "POST", body: JSON.stringify({ confirmation_token: registration.confirmationToken }),
+        method: "POST", body: JSON.stringify({ confirmation_token: confirmationToken }),
       }).then(({ status }) => setGatewayStatus(status)).catch(() => setGatewayStatus("verification_pending"));
     } catch { setMissingPaymentSession(true); }
-  }, [eventId, location.search]);
+  }, [eventId, location.search, paymentLinkToken]);
 
   useEffect(() => {
     if (!registration?.confirmationToken || !["pending", "verification_pending", "awaiting"].includes(gatewayStatus || "")) return;
@@ -693,7 +696,14 @@ const Checkout = () => {
         });
         setGatewayStatus(status.status);
       }
-    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not open online payment"); }
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 500) {
+        setGatewayStatus("verification_pending");
+        toast.error("Cashfree is temporarily unavailable. Do not pay again; we will keep checking your payment.");
+      } else {
+        toast.error(error instanceof Error ? error.message : "Could not open online payment");
+      }
+    }
     finally { setLoading(false); }
   };
 
@@ -706,7 +716,13 @@ const Checkout = () => {
       });
       setGatewayStatus(result.status);
       if (result.status === "successful") toast.success("Payment verified successfully.");
-    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not check payment status"); }
+    } catch (error) {
+      // A status lookup timeout is an unknown payment result, never a failed
+      // payment. Keep the user on the safe path and let webhook/recovery
+      // reconciliation finish the order without inviting a second charge.
+      setGatewayStatus("verification_pending");
+      toast.error("We could not reach the payment provider. Do not pay again yet; please check again shortly.");
+    }
     finally { setLoading(false); }
   };
 
