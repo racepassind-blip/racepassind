@@ -8,7 +8,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.services.audit_service import safe_audit_metadata
-from app.services.rate_limit_service import RateLimitExceeded, enforce_ai_rewrite_limit, enforce_login_limit, enforce_password_reset_request_limit
+from app.services.rate_limit_service import (
+    RateLimitExceeded,
+    enforce_ai_rewrite_limit,
+    enforce_login_limit,
+    enforce_password_reset_request_limit,
+    enforce_public_read_limit,
+)
 from db import Base, get_db
 from main import app
 
@@ -106,6 +112,26 @@ class SecurityHardeningTests(unittest.TestCase):
             with self.assertRaises(RateLimitExceeded) as context:
                 enforce_ai_rewrite_limit(db, organization_id="organization-1")
             self.assertEqual(context.exception.retry_after_seconds, 600)
+
+    def test_public_read_rate_limit_is_shared_and_has_short_window(self) -> None:
+        engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            for _ in range(120):
+                enforce_public_read_limit(db, client_ip="198.51.100.12")
+                db.commit()
+            with self.assertRaises(RateLimitExceeded) as context:
+                enforce_public_read_limit(db, client_ip="198.51.100.12")
+            self.assertEqual(context.exception.retry_after_seconds, 60)
+
+    def test_oversized_organizer_upload_is_rejected_before_parsing(self) -> None:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/organizer-signup",
+                content=b"x" * (2_000_000 + 256_001),
+                headers={"Content-Type": "multipart/form-data; boundary=unused"},
+            )
+            self.assertEqual(response.status_code, 413)
 
     def test_audit_metadata_redacts_sensitive_values(self) -> None:
         safe = safe_audit_metadata(

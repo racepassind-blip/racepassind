@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_csrf, require_roles
 from app.services.push_service import disable_subscription, push_configuration, upsert_subscription
 from db import get_db
-from models import Event, PushSubscription, Registration, User
+from models import Event, OrganizationMember, PushSubscription, Registration, User
 
 router = APIRouter()
 
@@ -41,7 +41,14 @@ def push_subscription_status(
     event = db.get(Event, event_id)
     if event is None or event.archived_at is not None:
         raise HTTPException(status_code=404, detail="Event not found")
-    eligible = user.role in {"admin", "organizer"} or db.scalar(
+    organizer_member = user.role == "organizer" and db.scalar(
+        select(OrganizationMember.id).where(
+            OrganizationMember.organization_id == event.organization_id,
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.member_role == "organizer",
+        )
+    ) is not None
+    eligible = user.role == "admin" or organizer_member or db.scalar(
         select(Registration.id).where(
             Registration.event_id == event_id,
             Registration.user_id == user.id,
@@ -77,7 +84,14 @@ def register_push_subscription(
             Registration.status.in_(("confirmed", "checked_in")),
         )
     )
-    if registered is None and user.role not in {"admin", "organizer"}:
+    organizer_member = user.role == "organizer" and db.scalar(
+        select(OrganizationMember.id).where(
+            OrganizationMember.organization_id == event.organization_id,
+            OrganizationMember.user_id == user.id,
+            OrganizationMember.member_role == "organizer",
+        )
+    ) is not None
+    if registered is None and user.role != "admin" and not organizer_member:
         raise HTTPException(status_code=403, detail="A confirmed event registration is required")
     subscription = upsert_subscription(
         db,

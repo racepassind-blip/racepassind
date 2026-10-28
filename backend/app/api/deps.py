@@ -23,8 +23,17 @@ CSRF_COOKIE = "racepass_csrf"
 def get_client_ip(request: Request) -> str:
     """Return the validated visitor IP when traffic comes through Cloudflare."""
     settings = get_settings()
-    candidate = request.headers.get("CF-Connecting-IP") if settings.is_production else None
-    candidate = candidate or (request.client.host if request.client else "unknown")
+    socket_ip = request.client.host if request.client else "unknown"
+    candidate = None
+    if settings.is_production and settings.trusted_proxy_cidrs:
+        try:
+            socket_address = ipaddress.ip_address(socket_ip)
+            trusted = any(socket_address in ipaddress.ip_network(network) for network in settings.trusted_proxy_cidrs)
+        except ValueError:
+            trusted = False
+        if trusted:
+            candidate = request.headers.get("CF-Connecting-IP")
+    candidate = candidate or socket_ip
     try:
         return str(ipaddress.ip_address(candidate.strip()))
     except ValueError:

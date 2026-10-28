@@ -48,6 +48,24 @@ def _origins(value: str | None) -> tuple[str, ...]:
     return parsed
 
 
+def _trusted_proxy_cidrs(value: str | None) -> tuple[str, ...]:
+    """Return normalized proxy networks; invalid entries fail startup."""
+    if not value:
+        return ()
+    import ipaddress
+
+    networks: list[str] = []
+    for item in value.split(","):
+        candidate = item.strip()
+        if not candidate:
+            continue
+        try:
+            networks.append(str(ipaddress.ip_network(candidate, strict=False)))
+        except ValueError as exc:
+            raise ValueError(f"TRUSTED_PROXY_CIDRS contains an invalid network: {candidate}") from exc
+    return tuple(networks)
+
+
 @dataclass(frozen=True)
 class Settings:
     environment: str = "development"
@@ -56,6 +74,7 @@ class Settings:
     allow_startup_migrations: bool = False
     frontend_origins: tuple[str, ...] = _DEFAULT_FRONTEND_ORIGINS
     frontend_origins_configured: bool = True
+    trusted_proxy_cidrs: tuple[str, ...] = ()
     session_secret: str | None = field(default=None, repr=False)
     csrf_secret: str | None = field(default=None, repr=False)
     google_client_id: str | None = field(default=None, repr=False)
@@ -94,13 +113,17 @@ class Settings:
     @classmethod
     def from_environment(cls) -> "Settings":
         raw_origins = os.getenv("FRONTEND_ORIGINS")
+        raw_environment = os.getenv("ENVIRONMENT")
+        if not raw_environment:
+            raise RuntimeError("ENVIRONMENT must be explicitly set to development, test, or production")
         return cls(
-            environment=os.getenv("ENVIRONMENT", "development").strip().lower(),
+            environment=raw_environment.strip().lower(),
             database_url=_required_database_url(),
             auto_migrate=_as_bool(os.getenv("AUTO_MIGRATE"), default=True),
             allow_startup_migrations=_as_bool(os.getenv("ALLOW_STARTUP_MIGRATIONS"), default=False),
             frontend_origins=_origins(raw_origins),
             frontend_origins_configured=bool(raw_origins and _origins(raw_origins)),
+            trusted_proxy_cidrs=_trusted_proxy_cidrs(os.getenv("TRUSTED_PROXY_CIDRS")),
             session_secret=os.getenv("SESSION_SECRET"),
             csrf_secret=os.getenv("CSRF_SECRET"),
             google_client_id=os.getenv("GOOGLE_CLIENT_ID"),
@@ -150,6 +173,8 @@ class Settings:
 
     def validate_runtime(self) -> None:
         """Fail closed for production-only configuration mistakes."""
+        if self.environment not in {"development", "test", "production"}:
+            raise RuntimeError("ENVIRONMENT must be development, test, or production")
         if self.cashfree_enabled and self.cashfree_environment not in {"sandbox", "production"}:
             raise RuntimeError("CASHFREE_ENVIRONMENT must be sandbox or production")
         if self.cashfree_enabled and not self.cashfree_ready:
@@ -204,6 +229,15 @@ class Settings:
             raise RuntimeError("Production must use PostgreSQL; SQLite is development-only")
         if self.storage_mode != "s3":
             raise RuntimeError("Production must use S3-compatible object storage")
+        if not all(origin.startswith("https://") and origin != "*" for origin in self.frontend_origins):
+            raise RuntimeError("Production FRONTEND_ORIGINS must contain only exact HTTPS origins")
+        if self.storage_endpoint and not self.storage_endpoint.startswith("https://"):
+            raise RuntimeError("Production STORAGE_ENDPOINT must use HTTPS")
+        lowered_database_url = self.database_url.lower()
+        if "sslmode=disable" in lowered_database_url or not any(
+            marker in lowered_database_url for marker in ("sslmode=require", "sslmode=verify-ca", "sslmode=verify-full")
+        ):
+            raise RuntimeError("Production DATABASE_URL must require TLS with sslmode=require or stronger")
         if self.auto_migrate and not self.allow_startup_migrations:
             raise RuntimeError("Production migrations must run as an explicit release command")
 
@@ -213,6 +247,23 @@ class Settings:
         # Production requires communication encryption key for credential security
         if not self.communication_encryption_key:
             raise RuntimeError("COMMUNICATION_ENCRYPTION_KEY must be set in production")
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(self.communication_encryption_key.encode("ascii"))
+        except (ValueError, TypeError, UnicodeEncodeError) as exc:
+            raise RuntimeError("COMMUNICATION_ENCRYPTION_KEY must be a valid Fernet key") from exc
+
+        for name, value in (
+            ("SESSION_SECRET", self.session_secret),
+            ("CSRF_SECRET", self.csrf_secret),
+            ("TICKET_SIGNING_SECRET", self.ticket_signing_secret),
+        ):
+            normalized = (value or "").strip().lower()
+            if len(normalized) < 32 or any(
+                marker in normalized
+                for marker in ("replace-with", "placeholder", "changeme", "example", "default")
+            ):
+                raise RuntimeError(f"{name} must be a long, randomly generated production secret")
 
 
 @lru_cache(maxsize=1)

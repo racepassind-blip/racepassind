@@ -4,6 +4,7 @@ import secrets
 import datetime as dt
 import hashlib
 import io
+import logging
 import re
 from typing import Literal
 
@@ -48,6 +49,7 @@ from models import AuthSession, Order, OrganizerApplication, PasswordResetToken,
 from app.services.email_service import send_email
 
 router = APIRouter()
+security_logger = logging.getLogger("sportpass.security")
 PRIVACY_POLICY_VERSION = "2026-10-28"
 
 
@@ -416,6 +418,10 @@ def login(
     if user is None:
         user = db.scalar(select(User).where(User.email == email))
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+        security_logger.warning(
+            "login_failed",
+            extra={"request_id": getattr(request.state, "request_id", None), "reason": "invalid_credentials"},
+        )
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     if user.role == "admin" and get_settings().admin_mfa_enabled and user.mfa_enabled:
@@ -436,7 +442,9 @@ def login(
 
 
 @router.post("/forgot-password")
-def forgot_password(payload: ForgotPasswordIn, request: Request, _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict[str, str]:
+def forgot_password(payload: ForgotPasswordIn, response: Response, request: Request, _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     email = normalize_email(payload.email)
     client_ip = get_client_ip(request)
     try:
@@ -445,10 +453,18 @@ def forgot_password(payload: ForgotPasswordIn, request: Request, _: None = Depen
     except RateLimitExceeded as exc:
         db.rollback()
         raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
-    user = db.scalar(select(User).where(User.normalized_email == email, User.is_active.is_(True)))
+    user = db.scalar(select(User).where(User.normalized_email == email, User.is_active.is_(True)).with_for_update())
     if user is not None:
         raw = secrets.token_urlsafe(48)
-        db.add(PasswordResetToken(user_id=user.id, token_hash=hashlib.sha256(raw.encode()).hexdigest(), expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=30)))
+        now = dt.datetime.now(dt.timezone.utc)
+        for active_token in db.scalars(
+            select(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        ).all():
+            active_token.used_at = now
+        db.add(PasswordResetToken(user_id=user.id, token_hash=hashlib.sha256(raw.encode()).hexdigest(), expires_at=now + dt.timedelta(minutes=30)))
         db.commit()
         base = str(request.base_url).rstrip("/")
         frontend = get_settings().frontend_origins[0] if get_settings().frontend_origins else base
@@ -470,6 +486,8 @@ def forgot_password(payload: ForgotPasswordIn, request: Request, _: None = Depen
 
 @router.post("/reset-password")
 def reset_password(payload: ResetPasswordIn, response: Response, request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     client_ip = get_client_ip(request)
     try:
         enforce_password_reset_attempt_limit(db, token=payload.token, client_ip=client_ip)
@@ -495,7 +513,7 @@ def reset_password(payload: ResetPasswordIn, response: Response, request: Reques
         return {"message": "Password reset successfully. Check your organizer application status.", "next": "/signup?type=organizer&status=1"}
     if token is None or token.expires_at <= now:
         raise HTTPException(status_code=400, detail="This reset link is invalid or expired")
-    user = db.get(User, token.user_id)
+    user = db.scalar(select(User).where(User.id == token.user_id).with_for_update())
     if user is None or not user.is_active:
         raise HTTPException(status_code=400, detail="This reset link is invalid or expired")
     user.password_hash = hash_password(payload.password)

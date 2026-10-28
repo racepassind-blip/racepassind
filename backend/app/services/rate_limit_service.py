@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,14 @@ class RateLimitExceeded(ValueError):
         self.retry_after_seconds = retry_after_seconds
 
 
+def prune_rate_limit_buckets(db: Session, *, older_than: dt.timedelta = dt.timedelta(days=2), batch_size: int = 5000) -> int:
+    """Remove stale limiter keys in bounded batches so attacker-chosen keys cannot grow forever."""
+    cutoff = utc_now() - older_than
+    stale_keys = select(RateLimitBucket.key_hash).where(RateLimitBucket.updated_at < cutoff).limit(batch_size)
+    result = db.execute(delete(RateLimitBucket).where(RateLimitBucket.key_hash.in_(stale_keys)))
+    return int(result.rowcount or 0)
+
+
 def _rate_limit_key(prefix: str, token: str, client_ip: str) -> str:
     value = f"{prefix}:{hash_opaque_token(token)}:{client_ip}"
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -31,6 +39,8 @@ def _enforce_limit(
     key_hash: str,
     max_attempts: int,
     message: str,
+    window: dt.timedelta = _WINDOW,
+    retry_after_seconds: int = _RETRY_AFTER_SECONDS,
 ) -> None:
     now = utc_now()
     bucket = db.scalar(select(RateLimitBucket).where(RateLimitBucket.key_hash == key_hash).with_for_update())
@@ -50,19 +60,23 @@ def _enforce_limit(
     window_started = bucket.window_started_at
     if window_started.tzinfo is None:
         window_started = window_started.replace(tzinfo=dt.timezone.utc)
-    if now - window_started >= _WINDOW:
+    if now - window_started >= window:
         bucket.window_started_at = now
         bucket.attempt_count = 1
         bucket.updated_at = now
         return
     if bucket.attempt_count >= max_attempts:
-        raise RateLimitExceeded(message)
+        raise RateLimitExceeded(message, retry_after_seconds=retry_after_seconds)
     bucket.attempt_count += 1
     bucket.updated_at = now
 
 
 def _ip_key(prefix: str, client_ip: str) -> str:
     return _rate_limit_key(f"{prefix}-ip", "all", client_ip)
+
+
+def _identity_key(prefix: str, identity: str) -> str:
+    return hashlib.sha256(f"{prefix}-identity:{hash_opaque_token(identity)}".encode("utf-8")).hexdigest()
 
 
 def _enforce_ip_limit(db: Session, *, prefix: str, client_ip: str, max_attempts: int, message: str) -> None:
@@ -88,6 +102,8 @@ def enforce_login_limit(db: Session, *, email: str, client_ip: str) -> None:
         max_attempts=10,
         message="Too many login attempts. Try again later.",
     )
+    _enforce_limit(db, key_hash=_identity_key("login", email), max_attempts=20,
+                   message="Too many login attempts for this account. Try again later.")
 
 
 def enforce_account_registration_limit(db: Session, *, email: str, client_ip: str) -> None:
@@ -120,6 +136,8 @@ def enforce_password_reset_request_limit(db: Session, *, email: str, client_ip: 
         max_attempts=3,
         message="Too many password reset requests. Try again later.",
     )
+    _enforce_limit(db, key_hash=_identity_key("password-reset-request", email), max_attempts=3,
+                   message="Too many password reset requests for this account. Try again later.")
 
 
 def enforce_password_reset_attempt_limit(db: Session, *, token: str, client_ip: str) -> None:
@@ -136,6 +154,8 @@ def enforce_password_reset_attempt_limit(db: Session, *, token: str, client_ip: 
         max_attempts=5,
         message="Too many password reset attempts. Try again later.",
     )
+    _enforce_limit(db, key_hash=_identity_key("password-reset-attempt", token), max_attempts=5,
+                   message="Too many password reset attempts for this link. Try again later.")
 
 
 def enforce_race_registration_limit(db: Session, *, event_id: str, ticket_id: str, client_ip: str) -> None:
@@ -225,6 +245,45 @@ def enforce_privacy_request_limit(db: Session, *, email: str, client_ip: str) ->
         max_attempts=5,
         message="Too many privacy requests for this contact. Try again later.",
     )
+
+
+def enforce_public_read_limit(db: Session, *, client_ip: str) -> None:
+    """Apply one shared-worker public-read budget per visitor IP."""
+    _enforce_limit(
+        db,
+        key_hash=_ip_key("public-read", client_ip),
+        max_attempts=120,
+        message="Too many requests. Please try again shortly.",
+        window=dt.timedelta(seconds=60),
+        retry_after_seconds=60,
+    )
+
+
+def enforce_product_quote_limit(db: Session, *, listing_id: str, client_ip: str) -> None:
+    """Bound unauthenticated catalogue calculations before they become abuse traffic."""
+    window = dt.timedelta(seconds=60)
+    _enforce_limit(db, key_hash=_ip_key("product-quote", client_ip), max_attempts=60,
+                   message="Too many product quote requests. Try again shortly.", window=window, retry_after_seconds=60)
+    _enforce_limit(db, key_hash=_rate_limit_key("product-quote", listing_id, client_ip), max_attempts=20,
+                   message="Too many product quote requests for this listing. Try again shortly.", window=window, retry_after_seconds=60)
+
+
+def enforce_product_order_limit(db: Session, *, listing_id: str, client_ip: str) -> None:
+    """Bound guest order creation and inventory-reservation attempts."""
+    window = dt.timedelta(seconds=60)
+    _enforce_limit(db, key_hash=_ip_key("product-order", client_ip), max_attempts=60,
+                   message="Too many product-order requests. Try again shortly.", window=window, retry_after_seconds=60)
+    _enforce_limit(db, key_hash=_rate_limit_key("product-order", listing_id, client_ip), max_attempts=60,
+                   message="Too many product orders for this listing. Try again shortly.", window=window, retry_after_seconds=60)
+
+
+def enforce_payment_poll_limit(db: Session, *, token: str, client_ip: str) -> None:
+    """Bound bearer-token payment polling and provider calls."""
+    window = dt.timedelta(seconds=60)
+    _enforce_limit(db, key_hash=_ip_key("payment-poll", client_ip), max_attempts=60,
+                   message="Too many payment-status requests. Try again shortly.", window=window, retry_after_seconds=60)
+    _enforce_limit(db, key_hash=_rate_limit_key("payment-poll", token, client_ip), max_attempts=20,
+                   message="Too many payment-status requests for this checkout. Try again shortly.", window=window, retry_after_seconds=60)
 
 
 def claim_attempt_key(registration_reference: str, claim_code: str, user_id: str, client_ip: str) -> str:

@@ -26,8 +26,9 @@ Required production values:
 ```text
 ENVIRONMENT=production
 AUTO_MIGRATE=false
-DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE
+DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require
 FRONTEND_ORIGINS=https://your-frontend-origin.example
+TRUSTED_PROXY_CIDRS=<Cloudflare proxy CIDRs, comma-separated>
 SESSION_SECRET=<random secret>
 CSRF_SECRET=<different random secret>
 TICKET_SIGNING_SECRET=<different random secret>
@@ -104,7 +105,7 @@ sh scripts/migrate.sh
 alembic current
 ```
 
-The expected current head is `0063_match_result_approval`. Keep `AUTO_MIGRATE=false` in production. Application startup must not run migrations, create demo data, or create a default admin account.
+The expected current head is the latest migration in the repository (`0096_query_support_indexes` at the time of writing). Keep `AUTO_MIGRATE=false` in production. Application startup must not run migrations, create demo data, or create a default admin account.
 
 Build the backend image from the repository root:
 
@@ -184,12 +185,18 @@ Names such as Vercel, Render, Supabase, Railway, Neon, and Cloudflare are only r
 ## 7. Operations and security
 
 - Keep HTTPS enabled for frontend, backend, database connections, and OAuth callbacks.
+- Keep the backend origin private behind the reverse proxy. Configure `TRUSTED_PROXY_CIDRS` with the proxy's published CIDRs; the application ignores `CF-Connecting-IP` from untrusted peers.
+- Treat the API as internet-facing at the edge: public event/catalog and registration routes are intentional, while account, organizer, admin, payment, export, and storage routes require authentication, role checks, tenant checks, CSRF protection where cookie-authenticated writes are used, or a signed short-lived object URL. CORS is not a firewall; restrict direct origin access with the provider firewall/Cloudflare Access/WAF and allow only the frontend origin.
+- Configure edge request-size, bot, login, password-reset, webhook, and rate-limit rules. The application limit is a second layer, not a replacement for the edge WAF.
 - Rotate session, CSRF, ticket-signing, database, OAuth, and storage secrets through the platform secret manager.
 - Keep the object-storage bucket private; the application issues short-lived signed reads.
 - Back up PostgreSQL before migrations and retain tested restore points. Back up the object-storage bucket according to its retention policy.
 - Roll back application code first only when the previous image is schema-compatible. For a migration rollback, stop writes, take a backup, review the specific Alembic downgrade, run it explicitly, and then deploy the compatible image. Never rely on application startup to downgrade or repair a database.
-- Review structured logs for request ID, route, status, and duration only. Do not add credentials, cookies, tokens, UTR values, participant payloads, or raw URLs to logs.
-- Monitor `/health`, `/ready`, migration status, database errors, storage errors, response latency, and rate-limit responses.
+- Review structured logs for request ID, route, status, duration, and security events such as `login_failed`; do not add credentials, cookies, tokens, UTR values, participant payloads, or raw URLs to logs. The production API returns generic 500 responses while retaining the exception server-side for diagnosis.
+- Alert on `/health` failures, `/ready` failures, 5xx rate, p95/p99 latency, database connection/lock errors, migration failures, storage/signature failures, repeated `login_failed` or 429 spikes, webhook verification failures, and worker crash/restart loops. Keep logs and audit records access-controlled and define retention before launch.
+- Check rate-limit bucket growth and prune expired buckets during routine maintenance; the `updated_at` index supports that cleanup without scanning the full table.
+- Run `npm audit --omit=dev` and `pip-audit -r backend/requirements.lock` during releases; block releases on unresolved high or critical findings.
+- Test cross-organization access, payment/webhook replay, refund bounds, reset-token reuse, upload limits, and export privacy in staging before each public release.
 - Use a managed background-job mechanism later for exports, emails, and verification work; do not make the container filesystem a queue.
 
 ## 8. Launch checks

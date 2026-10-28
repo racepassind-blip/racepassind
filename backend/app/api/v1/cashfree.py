@@ -12,16 +12,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, or_
+from sqlalchemy.exc import IntegrityError
 from typing import Literal
 
-from app.api.deps import require_csrf, require_roles
+from app.api.deps import get_client_ip, require_csrf, require_roles
 from app.config import get_settings
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
 from app.services.cashfree_registration_service import payment_for_token, reconcile_order, start_checkout
 from app.services.cashfree_refunds import reconcile_cashfree_refund
 from db import get_db
-from models import CashfreePaymentResolution, CheckoutPayment, Event, Organization, OrderItem, ProductListing, ProductOrder, Registration, Refund, User, REFUND_STATUS_APPROVED, PAYMENT_PROVIDER_CASHFREE
+from models import CashfreePaymentResolution, CashfreeWebhookDelivery, CheckoutPayment, CheckoutReceipt, Event, Organization, OrderItem, ProductListing, ProductOrder, Registration, Refund, User, REFUND_STATUS_APPROVED, PAYMENT_PROVIDER_CASHFREE
 from app.services.audit_service import audit_history, record_audit
+from app.services.rate_limit_service import RateLimitExceeded, enforce_payment_poll_limit
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -135,7 +137,7 @@ def resolve_payment_review(payment_id: UUID, payload: PaymentResolutionIn, user=
                                          reason=payload.reason, actor_user_id=user.id)}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, "Payment provider is temporarily unavailable") from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
@@ -149,7 +151,7 @@ def reconcile_payment_review(payment_id: UUID, user=Depends(require_roles("admin
         return {"status": reconcile_review_refund(db, payment_id=payment_id, actor_user_id=user.id)}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, "Payment provider is temporarily unavailable") from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
@@ -163,7 +165,7 @@ def process_cashfree_refund(refund_id: UUID, user=Depends(require_roles("admin")
                                                                initiate=True, actor_user_id=user.id)}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, detail=str(exc)) from exc
+        raise HTTPException(503, detail="Payment provider is temporarily unavailable") from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc
@@ -177,7 +179,7 @@ def poll_cashfree_refund(refund_id: UUID, user=Depends(require_roles("admin")),
                                                                initiate=False, actor_user_id=user.id)}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, detail=str(exc)) from exc
+        raise HTTPException(503, detail="Payment provider is temporarily unavailable") from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc
@@ -194,8 +196,10 @@ class CheckoutToken(BaseModel):
 
 
 @router.post("/registrations/cashfree/session")
-def cashfree_session(payload: CheckoutToken, _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+def cashfree_session(payload: CheckoutToken, request: Request, _: None = Depends(require_csrf), db: Session = Depends(get_db)):
     try:
+        enforce_payment_poll_limit(db, token=payload.confirmation_token, client_ip=get_client_ip(request))
+        db.commit()
         payment, registration = payment_for_token(db, payload.confirmation_token)
         origin = get_settings().frontend_origins[0]
         return_query = urlencode({"confirmation_token": payload.confirmation_token, "cashfree_return": "1"})
@@ -204,15 +208,20 @@ def cashfree_session(payload: CheckoutToken, _: None = Depends(require_csrf), db
         return result
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, detail=str(exc)) from exc
+        raise HTTPException(503, detail="Payment provider is temporarily unavailable") from exc
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, detail=str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc
 
 
 @router.post("/registrations/cashfree/status")
-def cashfree_status(payload: CheckoutToken, _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+def cashfree_status(payload: CheckoutToken, request: Request, _: None = Depends(require_csrf), db: Session = Depends(get_db)):
     try:
+        enforce_payment_poll_limit(db, token=payload.confirmation_token, client_ip=get_client_ip(request))
+        db.commit()
         payment, _ = payment_for_token(db, payload.confirmation_token)
         resolution = db.scalar(select(CashfreePaymentResolution).where(CashfreePaymentResolution.checkout_payment_id == payment.id))
         if resolution and resolution.action == "REFUND":
@@ -233,6 +242,9 @@ def cashfree_status(payload: CheckoutToken, _: None = Depends(require_csrf), db:
         # reconcile it later. Returning a participant-safe state also lets
         # the browser offer a retry without inviting a second charge.
         return {"status": "verification_pending", "retryable": True}
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, detail=str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc
@@ -245,7 +257,7 @@ async def cashfree_webhook(request: Request, db: Session = Depends(get_db)):
         CashfreeGateway().verify_webhook(raw, request.headers.get("x-webhook-timestamp"),
                                          request.headers.get("x-webhook-signature"))
     except ProviderUnavailable as exc:
-        raise HTTPException(401, detail=str(exc)) from exc
+        raise HTTPException(401, detail="Webhook verification failed") from exc
     try:
         body = json.loads(raw)
         if not isinstance(body, dict):
@@ -262,13 +274,45 @@ async def cashfree_webhook(request: Request, db: Session = Depends(get_db)):
             CheckoutPayment.provider_environment == gateway.environment))
         if checkout is None:
             raise ValueError("Unknown provider order")
+        delivery_digest = hashlib.sha256(raw).hexdigest()
+        existing_delivery = db.get(CashfreeWebhookDelivery, delivery_digest)
+        if existing_delivery is not None:
+            receipt = db.scalar(select(CheckoutReceipt).where(
+                CheckoutReceipt.provider == "cashfree",
+                CheckoutReceipt.account == gateway.account,
+                CheckoutReceipt.environment == gateway.environment,
+                CheckoutReceipt.payment_id == payment_id,
+            ))
+            if event_type != "PAYMENT_SUCCESS_WEBHOOK" or receipt is not None:
+                return {"accepted": True, "duplicate": True, "disposition": receipt.disposition if receipt else None}
+        try:
+            db.add(CashfreeWebhookDelivery(
+                digest=delivery_digest,
+                event_type=event_type,
+                provider_order_id=order_id,
+                provider_payment_id=payment_id,
+            ))
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            existing_delivery = db.get(CashfreeWebhookDelivery, delivery_digest)
+            if existing_delivery is not None:
+                receipt = db.scalar(select(CheckoutReceipt).where(
+                    CheckoutReceipt.provider == "cashfree",
+                    CheckoutReceipt.account == gateway.account,
+                    CheckoutReceipt.environment == gateway.environment,
+                    CheckoutReceipt.payment_id == payment_id,
+                ))
+                if event_type != "PAYMENT_SUCCESS_WEBHOOK" or receipt is not None:
+                    return {"accepted": True, "duplicate": True, "disposition": receipt.disposition if receipt else None}
+            raise
         # Persist the authenticated delivery before contacting the provider.
         # Keep identifiers only: raw payloads can contain banking/contact data.
         record_audit(db, actor_user_id=None, action="cashfree_webhook_received",
             resource_type="checkout_payment", resource_id=checkout.id,
             metadata={"eventType": event_type, "providerPaymentId": payment_id,
                       "providerStatus": body["data"]["payment"].get("payment_status"),
-                      "deliveryDigest": hashlib.sha256(raw).hexdigest()})
+                      "deliveryDigest": delivery_digest})
         db.commit()
         if event_type != "PAYMENT_SUCCESS_WEBHOOK":
             return {"accepted": True}
@@ -283,7 +327,7 @@ async def cashfree_webhook(request: Request, db: Session = Depends(get_db)):
         return {"accepted": True, "disposition": disposition}
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, detail=str(exc)) from exc
+        raise HTTPException(503, detail="Payment provider is temporarily unavailable") from exc
     except (KeyError, TypeError, ValueError) as exc:
         db.rollback()
         raise HTTPException(422, detail="Invalid Cashfree payment event") from exc

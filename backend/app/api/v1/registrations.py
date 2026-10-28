@@ -442,7 +442,7 @@ def create_batch_registration(
         ) from exc
     except Exception as exc:
         db.rollback()
-        request_id = request.headers.get("X-Request-ID")
+        request_id = getattr(request.state, "request_id", None)
         logger.exception(
             "Batch registration failed event_id=%s request_id=%s error_type=%s",
             payload.event_id,
@@ -473,7 +473,7 @@ def create_batch_registration(
         logger.exception(
             "Batch registration committed but confirmation response failed event_id=%s request_id=%s error_type=%s",
             payload.event_id,
-            request.headers.get("X-Request-ID"),
+            getattr(request.state, "request_id", None),
             type(exc).__name__,
         )
         raise HTTPException(

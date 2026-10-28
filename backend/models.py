@@ -217,6 +217,7 @@ class FoundingProgram(Base):
 
 class FoundingProgramOrganization(Base):
     __tablename__ = "founding_program_organizations"
+    __table_args__ = (Index("ix_founding_program_organizations_organization_id", "organization_id"),)
 
     program_id: Mapped[int] = mapped_column(Integer, ForeignKey("founding_programs.id"), primary_key=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -229,6 +230,7 @@ class FoundingProgramOrganization(Base):
 
 class Event(Base):
     __tablename__ = "events"
+    __table_args__ = (Index("ix_events_public_status_archived_start", "status", "archived_at", "start_date"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("organizations.id"), nullable=False, index=True)
@@ -1140,6 +1142,7 @@ class RaceResult(Base):
 
 class OrganizationMember(Base):
     __tablename__ = "organization_members"
+    __table_args__ = (Index("ix_organization_members_user_id", "user_id"),)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("organizations.id"), primary_key=True
@@ -1261,6 +1264,7 @@ class PasswordResetToken(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_resource_created", "resource_type", "resource_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
@@ -1318,7 +1322,7 @@ class RateLimitBucket(Base):
     key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     window_started_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class AiInferenceGuard(Base):
@@ -1622,6 +1626,7 @@ __all__ = [
 
 class ProductListing(Base):
     __tablename__ = "product_listings"
+    __table_args__ = (Index("ix_product_listings_public_status_created", "status", "created_at"),)
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("organizations.id"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -1702,6 +1707,17 @@ class CheckoutReceipt(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CashfreeWebhookDelivery(Base):
+    """Deduplicate authenticated provider deliveries before reconciliation."""
+    __tablename__ = "cashfree_webhook_deliveries"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    provider_order_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    provider_payment_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    received_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class CashfreePaymentResolution(Base):
     """One immutable admin decision per paid, unfulfilled checkout."""
     __tablename__ = "cashfree_payment_resolutions"
@@ -1727,6 +1743,10 @@ class CashfreePaymentResolution(Base):
 class ManagedRegistrationCollection(Base):
     """Frozen allocation of a verified production receipt to one registration."""
     __tablename__ = "managed_registration_collections"
+    __table_args__ = (
+        CheckConstraint("registration_amount_paise >= 0 AND platform_fee_paise >= 0 AND total_paid_paise >= 0 AND organizer_payable_paise = total_paid_paise - platform_fee_paise AND organizer_payable_paise >= 0", name="ck_managed_collection_amounts"),
+        Index("ix_managed_registration_collections_receipt_id", "receipt_id"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     registration_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("registrations.id"), nullable=False, unique=True)
     receipt_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("checkout_receipts.id"), nullable=False)
@@ -1738,7 +1758,6 @@ class ManagedRegistrationCollection(Base):
     organizer_payable_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     participant_count: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    __table_args__ = (CheckConstraint("registration_amount_paise >= 0 AND platform_fee_paise >= 0 AND total_paid_paise >= 0 AND organizer_payable_paise = total_paid_paise - platform_fee_paise AND organizer_payable_paise >= 0", name="ck_managed_collection_amounts"),)
 
 
 class MerchandiseSettlement(Base):

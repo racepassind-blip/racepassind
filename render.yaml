@@ -17,7 +17,7 @@ services:
     plan: starter
     dockerfilePath: backend/Dockerfile
     dockerContext: backend
-    healthCheckPath: /health
+    healthCheckPath: /ready
     autoDeploy: true
     preDeployCommand: alembic upgrade head
     envVars:
@@ -29,6 +29,16 @@ services:
       # Cashfree stays off until staging reconciliation and production approval.
       - key: CASHFREE_ENABLED
         value: "false"
+      # Keep these unset until the Cashfree sandbox/live account is approved.
+      # The application fails closed if CASHFREE_ENABLED is enabled without them.
+      - key: CASHFREE_ENVIRONMENT
+        sync: false
+      - key: CASHFREE_CLIENT_ID
+        sync: false
+      - key: CASHFREE_CLIENT_SECRET
+        sync: false
+      - key: CASHFREE_WEBHOOK_URL
+        sync: false
       # Session authentication is protected by secure cookies; admins enroll MFA.
       - key: ADMIN_MFA_ENABLED
         value: "true"
@@ -38,6 +48,10 @@ services:
         sync: false
       # --- Frontend origin for CORS. Set to the deployed frontend URL. ---
       - key: FRONTEND_ORIGINS
+        sync: false
+      # Comma-separated Cloudflare proxy CIDRs. Leave empty if the origin is
+      # not behind a trusted proxy; never trust client-supplied CF headers.
+      - key: TRUSTED_PROXY_CIDRS
         sync: false
       # --- App secrets (generate long random values) ---
       - key: SESSION_SECRET

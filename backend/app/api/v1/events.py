@@ -97,7 +97,7 @@ def rewrite_event_description(
         rewritten = rewrite_description(load_config(), source_description)
         return {"description": rewritten, "used_original": rewritten == source_description}
     except DiagnosticError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI service is temporarily unavailable") from exc
     finally:
         if lease_id is not None:
             try:
@@ -1221,7 +1221,7 @@ def upload_event_banner(
     except ImageValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except StorageError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Image storage is temporarily unavailable") from exc
     return {
         "eventId": str(event.id),
         "bannerUrl": uploaded.url,

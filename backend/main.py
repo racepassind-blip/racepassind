@@ -5,7 +5,7 @@ import ipaddress
 import secrets
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -14,8 +14,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api.deps import CSRF_COOKIE
+from app.api.deps import CSRF_COOKIE, get_client_ip
 from app.api.v1.admin import router as admin_router
 from app.api.v1.allocations import router as allocations_router
 from app.api.v1.auth import router as auth_router
@@ -36,14 +37,75 @@ from app.api.v1.push_notifications import router as push_notifications_router
 from app.api.v1.privacy import router as privacy_router
 from app.config import get_settings
 from app.infrastructure.storage.factory import get_storage_service
-from db import engine, get_db
+from app.services.rate_limit_service import RateLimitExceeded, enforce_public_read_limit, prune_rate_limit_buckets
+from db import SessionLocal, engine, get_db
 from models import Event, EventCategory
 from schemas import EventOut
 
 settings = get_settings()
 logger = logging.getLogger("sportpass.api")
 
-app = FastAPI(title="Sport Pass API", version="0.1.0")
+
+class RequestBodyLimitMiddleware:
+    """Bound a selected request body before multipart parsing starts."""
+
+    def __init__(self, app: ASGIApp, *, exact_paths: tuple[str, ...], suffixes: tuple[str, ...], max_bytes: int) -> None:
+        self.app = app
+        self.exact_paths = exact_paths
+        self.suffixes = suffixes
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        limited_path = path in self.exact_paths or any(path.endswith(suffix) for suffix in self.suffixes)
+        if scope.get("type") != "http" or scope.get("method") != "POST" or not limited_path:
+            await self.app(scope, receive, send)
+            return
+
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        content_length = headers.get(b"content-length")
+        if content_length:
+            try:
+                if int(content_length) > self.max_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                await self._reject(send, status_code=400, detail="Invalid Content-Length")
+                return
+
+        messages = deque[Message]()
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            messages.append(message)
+            total += len(message.get("body", b""))
+            if total > self.max_bytes:
+                await self._reject(send)
+                return
+            if not message.get("more_body", False):
+                break
+
+        async def replay_receive() -> Message:
+            if messages:
+                return messages.popleft()
+            return {"type": "http.disconnect"}
+
+        await self.app(scope, replay_receive, send)
+
+    async def _reject(self, send: Send, *, status_code: int = 413, detail: str = "Request body is too large") -> None:
+        body = (f'{{"detail":"{detail}"}}').encode("utf-8")
+        await send({"type": "http.response.start", "status": status_code, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+app = FastAPI(
+    title="Sport Pass API",
+    version="0.1.0",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
+)
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(admin_router, prefix="/api/v1/admin", tags=["admin"])
 app.include_router(public_events_router, prefix="/api/v1", tags=["public-events"])
@@ -70,49 +132,53 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID", "Idempotency-Key", "X-Order-Token"],
 )
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    exact_paths=("/api/v1/auth/organizer-signup",),
+    suffixes=(
+        "/paid-verification/documents",
+        "/logo",
+        "/payment-settings/qr",
+        "/banner",
+        "/images",
+    ),
+    max_bytes=settings.storage_max_upload_bytes + 256_000,
+)
 
-# Lightweight application-level guard for public reads. This is intentionally
-# conservative; Cloudflare should still enforce the distributed WAF limit at
-# the edge. On the production custom domain Cloudflare supplies its validated
-# connecting-IP header; the direct socket address is used elsewhere.
-_PUBLIC_READ_LIMIT = 120
-_PUBLIC_READ_WINDOW_SECONDS = 60.0
-_public_read_hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-_public_read_last_sweep = 0.0
+# Cloudflare should still enforce a broader distributed WAF limit at the edge.
+# This application-level limit uses the shared database bucket table so it
+# remains effective across multiple workers and instances.
 
 
 def _public_client_ip(request: Request) -> str:
-    candidate = request.headers.get("CF-Connecting-IP") if settings.is_production else None
-    candidate = candidate or (request.client.host if request.client else "unknown")
-    try:
-        return str(ipaddress.ip_address(candidate.strip()))
-    except ValueError:
-        return "unknown"
+    return get_client_ip(request)
 
 
 @app.middleware("http")
 async def public_read_rate_limit(request: Request, call_next):
-    global _public_read_last_sweep
     is_public_read = request.method == "GET" and (
         request.url.path.startswith("/api/v1/") or request.url.path in {"/events"} or request.url.path.startswith("/events/")
     ) and not request.url.path.startswith("/api/v1/admin/")
     if is_public_read:
         client_ip = _public_client_ip(request)
-        key = (client_ip, request.url.path)
-        now = time.monotonic()
-        if now - _public_read_last_sweep >= _PUBLIC_READ_WINDOW_SECONDS:
-            stale_keys = [stored_key for stored_key, stored_hits in _public_read_hits.items() if not stored_hits or now - stored_hits[-1] >= _PUBLIC_READ_WINDOW_SECONDS]
-            for stale_key in stale_keys:
-                _public_read_hits.pop(stale_key, None)
-            _public_read_last_sweep = now
-        hits = _public_read_hits[key]
-        while hits and now - hits[0] >= _PUBLIC_READ_WINDOW_SECONDS:
-            hits.popleft()
-        if len(hits) >= _PUBLIC_READ_LIMIT:
-            response = JSONResponse(status_code=429, content={"detail": "Too many requests. Please try again shortly."})
-            response.headers["Retry-After"] = str(int(_PUBLIC_READ_WINDOW_SECONDS))
+        # Use the test application's database override when one is installed;
+        # production uses the normal shared SessionLocal pool.
+        db_override = app.dependency_overrides.get(get_db)
+        override_generator = db_override() if db_override else None
+        db = next(override_generator) if override_generator else SessionLocal()
+        try:
+            enforce_public_read_limit(db, client_ip=client_ip)
+            db.commit()
+        except RateLimitExceeded as exc:
+            db.rollback()
+            response = JSONResponse(status_code=429, content={"detail": str(exc)})
+            response.headers["Retry-After"] = str(exc.retry_after_seconds)
             return response
-        hits.append(now)
+        finally:
+            if override_generator is not None:
+                override_generator.close()
+            else:
+                db.close()
     return await call_next(request)
 
 
@@ -249,6 +315,12 @@ def on_startup() -> None:
         Base.metadata.create_all(bind=engine)
 
     from db import SessionLocal
+    try:
+        with SessionLocal() as db:
+            prune_rate_limit_buckets(db)
+            db.commit()
+    except SQLAlchemyError:
+        logger.warning("rate_limit_bucket_prune_failed", exc_info=True)
     from app.services.cashfree_recovery import start_recovery_worker
     from app.services.announcement_service import start_announcement_worker
     app.state.cashfree_recovery = start_recovery_worker(SessionLocal, engine)

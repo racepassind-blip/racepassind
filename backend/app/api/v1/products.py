@@ -6,14 +6,14 @@ from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import CheckoutPayment, Organization, OrganizationMember, OrganizationPaymentDestination, ProductListing, ProductImage, ProductOrder, User
-from app.api.deps import get_authorized_organization, require_csrf, require_roles
+from app.api.deps import get_authorized_organization, get_client_ip, require_csrf, require_roles
 from app.config import get_settings
 from app.infrastructure.storage.factory import get_storage_service
 from app.listings.products import ProductCatalog, ProductCart, price_product_order
@@ -28,6 +28,7 @@ from app.services.product_order_email import send_product_order_cancellation
 from app.services.credit_service import debit_credits, CreditValidationError
 from app.services.checkout_payments import fingerprint, sync_product_payment, ProviderUnavailable
 from app.services.audit_service import record_audit
+from app.services.rate_limit_service import RateLimitExceeded, enforce_payment_poll_limit, enforce_product_order_limit, enforce_product_quote_limit
 
 router = APIRouter()
 
@@ -409,7 +410,13 @@ def public_listing(listing_id: UUID, db: Session = Depends(get_db), storage=Depe
 
 
 @router.post("/products/{listing_id}/quote", dependencies=[Depends(require_csrf)])
-def quote(listing_id: UUID, payload: ProductCart, db: Session = Depends(get_db)):
+def quote(listing_id: UUID, payload: ProductCart, request: Request, db: Session = Depends(get_db)):
+    try:
+        enforce_product_quote_limit(db, listing_id=str(listing_id), client_ip=get_client_ip(request))
+        db.commit()
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     item = listing(db, listing_id)
     if item.status != "published":
         raise HTTPException(422, "Sales are closed")
@@ -427,7 +434,13 @@ def serialize_order(order):
 
 
 @router.post("/products/{listing_id}/orders", dependencies=[Depends(require_csrf)])
-def place_order(listing_id: UUID, payload: OrderInput, db: Session = Depends(get_db)):
+def place_order(listing_id: UUID, payload: OrderInput, request: Request, db: Session = Depends(get_db)):
+    try:
+        enforce_product_order_limit(db, listing_id=str(listing_id), client_ip=get_client_ip(request))
+        db.commit()
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     item = listing(db, listing_id)
     request_fingerprint = fingerprint(payload.model_dump(mode="json", exclude={"request_key", "access_token"}))
     existing = db.scalar(select(ProductOrder).where(ProductOrder.request_key == str(payload.request_key)))
@@ -530,14 +543,26 @@ def authorized_order(db, order_id, token):
 
 
 @router.get("/product-orders/{order_id}")
-def get_order(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+def get_order(order_id: UUID, request: Request, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    try:
+        enforce_payment_poll_limit(db, token=x_order_token or "missing", client_ip=get_client_ip(request))
+        db.commit()
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     _, order = authorized_order(db, order_id, x_order_token)
     db.commit()
     return serialize_order(order)
 
 
 @router.post("/product-orders/{order_id}/cashfree/session", dependencies=[Depends(require_csrf)])
-def cashfree_product_session(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+def cashfree_product_session(order_id: UUID, request: Request, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    try:
+        enforce_payment_poll_limit(db, token=x_order_token or "missing", client_ip=get_client_ip(request))
+        db.commit()
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     item, order = authorized_order(db, order_id, x_order_token)
     if order.snapshot.get("payment_method") != "CASHFREE_PLATFORM":
         raise HTTPException(422, "This merchandise order uses Direct UPI")
@@ -546,14 +571,20 @@ def cashfree_product_session(order_id: UUID, x_order_token: str | None = Header(
         return start_product_checkout(db, order=order, item=item)
     except ProviderUnavailable as exc:
         db.rollback()
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, "Payment provider is temporarily unavailable") from exc
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/product-orders/{order_id}/cashfree/status", dependencies=[Depends(require_csrf)])
-def cashfree_product_status(order_id: UUID, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+def cashfree_product_status(order_id: UUID, request: Request, x_order_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    try:
+        enforce_payment_poll_limit(db, token=x_order_token or "missing", client_ip=get_client_ip(request))
+        db.commit()
+    except RateLimitExceeded as exc:
+        db.rollback()
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     item, order = authorized_order(db, order_id, x_order_token)
     if order.snapshot.get("payment_method") != "CASHFREE_PLATFORM":
         raise HTTPException(422, "This merchandise order uses Direct UPI")
@@ -566,7 +597,7 @@ def cashfree_product_status(order_id: UUID, x_order_token: str | None = Header(d
             reconcile_product_order(db, provider_order_id=payment.provider_order_id)
         except ProviderUnavailable as exc:
             db.rollback()
-            raise HTTPException(503, str(exc)) from exc
+            raise HTTPException(503, "Payment provider is temporarily unavailable") from exc
     db.refresh(order)
     return serialize_order(order)
 

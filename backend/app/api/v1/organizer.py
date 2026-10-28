@@ -1122,7 +1122,7 @@ def upload_organization_logo(
     except ImageValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except StorageError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Image storage is temporarily unavailable") from exc
     return {
         "organizationId": str(organization.id),
         # Return the freshly generated URL, matching event banner uploads.
