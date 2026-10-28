@@ -27,6 +27,7 @@ def _registration(db: Session, *, user_id=None, status="pending", created_at=Non
         computed_total={"total": 120},
         registration_reference="SP-PRIVACY-001",
         confirmation_token_hash=hash_opaque_token("confirmation-token-123456"),
+        confirmation_token_expires_at=(created_at or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=7),
         claim_code_hash=hash_opaque_token("claim-code-123456"),
         ticket_token_hash=hash_opaque_token("ticket-token-123456"),
         created_at=created_at or dt.datetime.now(dt.timezone.utc),

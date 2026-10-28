@@ -126,6 +126,13 @@ def _confirmation_token() -> str:
     return secrets.token_urlsafe(40)
 
 
+CONFIRMATION_TOKEN_TTL = dt.timedelta(days=7)
+
+
+def confirmation_token_expires_at(now: dt.datetime | None = None) -> dt.datetime:
+    return (now or utc_now()) + CONFIRMATION_TOKEN_TTL
+
+
 def _participant_payload(participant: Participant) -> dict:
     return {
         "name": participant.name,
@@ -266,6 +273,7 @@ def serialize_registration(registration: Registration, *, confirmation_token: st
         "reservedUntil": registration.reserved_until,
         "ticketToken": None,
         "confirmationToken": confirmation_token,
+        "confirmationTokenExpiresAt": registration.confirmation_token_expires_at,
         "claimCode": claim_code,
     }
 
@@ -422,6 +430,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         computed_total=computed_total,
         registration_reference=_human_reference(),
         confirmation_token_hash=hash_opaque_token(confirmation_token),
+        confirmation_token_expires_at=confirmation_token_expires_at(now),
         claim_code_hash=hash_opaque_token(claim_code) if claim_code else None,
         claim_code_expires_at=now + dt.timedelta(days=7) if claim_code else None,
         reserved_until=reservation_until,
@@ -478,7 +487,11 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
 
 def update_payment_reference(db: Session, confirmation_token: str, utr_reference: str | None) -> Registration:
     registration = db.scalar(
-        registration_query().where(Registration.confirmation_token_hash == hash_opaque_token(confirmation_token)).with_for_update()
+        registration_query().where(
+            Registration.confirmation_token_hash == hash_opaque_token(confirmation_token),
+            Registration.confirmation_token_expires_at.is_not(None),
+            Registration.confirmation_token_expires_at > utc_now(),
+        ).with_for_update()
     )
     if registration is None:
         raise ValueError("Registration not found")
@@ -1357,6 +1370,7 @@ def decide_registration_payment(
             payment.paid_at = now
             if not child.confirmation_token_hash:
                 child.confirmation_token_hash = hash_opaque_token(_confirmation_token())
+                child.confirmation_token_expires_at = confirmation_token_expires_at(now)
             child.ticket_token_hash = hash_opaque_token(ticket_token_for_registration(child))
         else:
             child.status = "rejected"
@@ -1401,7 +1415,11 @@ def decide_registration_payment(
 def load_confirmation_registration(db: Session, confirmation_token: str) -> Registration | None:
     registration = db.scalar(
         registration_query()
-        .where(Registration.confirmation_token_hash == hash_opaque_token(confirmation_token))
+        .where(
+            Registration.confirmation_token_hash == hash_opaque_token(confirmation_token),
+            Registration.confirmation_token_expires_at.is_not(None),
+            Registration.confirmation_token_expires_at > utc_now(),
+        )
         .with_for_update()
     )
     if registration is None:
@@ -1823,6 +1841,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
             computed_total=item["computed_total"],
             registration_reference=_human_reference(),
             confirmation_token_hash=hash_opaque_token(confirmation_token),
+            confirmation_token_expires_at=confirmation_token_expires_at(now),
             claim_code_hash=hash_opaque_token(claim_code) if claim_code else None,
             claim_code_expires_at=now + dt.timedelta(days=7) if claim_code else None,
             utm_source=payload.attribution.utm_source if payload.attribution else None,
@@ -1992,6 +2011,7 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
         computed_total=computed_total,
         registration_reference=_human_reference(),
         confirmation_token_hash=hash_opaque_token(confirmation_token),
+        confirmation_token_expires_at=confirmation_token_expires_at(now),
         claim_code_hash=hash_opaque_token(claim_code),
         claim_code_expires_at=now + dt.timedelta(days=7),
     )

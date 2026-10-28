@@ -55,13 +55,14 @@ router = APIRouter()
 @router.post("/registrations/{registration_id}/resume")
 def resume_registration(registration_id: UUID, user=Depends(require_roles("participant", "user")),
                         _: None = Depends(require_csrf), db: Session = Depends(get_db)):
-    from app.services.registration_service import _confirmation_token, hash_opaque_token
+    from app.services.registration_service import _confirmation_token, confirmation_token_expires_at, hash_opaque_token
     registration = db.scalar(select(Registration).where(
         Registration.id == registration_id, Registration.user_id == user.id).with_for_update())
     if registration is None:
         raise HTTPException(404, "Registration not found")
     token = _confirmation_token()
     registration.confirmation_token_hash = hash_opaque_token(token)
+    registration.confirmation_token_expires_at = confirmation_token_expires_at()
     record_audit(db, actor_user_id=user.id, action="checkout_resumed",
                  resource_type="registration", resource_id=registration.id)
     db.commit()
@@ -194,6 +195,7 @@ def _confirmation_response(
     confirmation_token: str | None = None,
     claim_code: str | None = None,
     amount_paise: int | None = None,
+    private_link: bool = False,
 ) -> dict:
     event = db.scalar(
         select(Event)
@@ -201,6 +203,18 @@ def _confirmation_response(
         .where(Event.id == registration.event_id)
     )
     result = serialize_registration(registration, confirmation_token=confirmation_token, claim_code=claim_code)
+    if private_link:
+        # Show only the name needed to verify that a bearer checkout link is for
+        # the intended registration. Never disclose contact details or answers.
+        result["participant"] = {"name": registration.participant.name} if registration.participant else None
+        result["participants"] = [
+            {"index": member.participant_index, "participant": {"name": member.participant.name}}
+            for member in registration.participant_memberships
+            if member.participant is not None
+        ]
+        result["responses"] = {}
+        result["selections"] = {}
+        result["computedTotal"] = {}
     result["event"] = {
         "id": str(event.id),
         "name": event.name,
@@ -263,6 +277,7 @@ def _batch_confirmation_response(
     *,
     confirmation_tokens: list[str] | None = None,
     claim_codes: list[str | None] | None = None,
+    private_link: bool = False,
 ) -> dict:
     tokens = confirmation_tokens or []
     claims = claim_codes or []
@@ -273,6 +288,7 @@ def _batch_confirmation_response(
             registration,
             confirmation_token=tokens[index] if index < len(tokens) and tokens[index] else None,
             claim_code=claims[index] if index < len(claims) and claims[index] else None,
+            private_link=private_link,
         )
         for index, registration in enumerate(registrations)
     ]
@@ -284,6 +300,7 @@ def _batch_confirmation_response(
         confirmation_token=tokens[primary_index] if primary_index < len(tokens) else None,
         claim_code=claims[primary_index] if primary_index < len(claims) else None,
         amount_paise=total_amount_paise,
+        private_link=private_link,
     )
     result["registrations"] = children
     result["quantity"] = len(registrations)
@@ -511,7 +528,7 @@ def submit_payment_reference(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    return _batch_confirmation_response(db, load_registration_batch(db, registration))
+    return _batch_confirmation_response(db, load_registration_batch(db, registration), private_link=True)
 
 
 @router.post("/registrations/confirmation")
@@ -558,7 +575,7 @@ def get_confirmation(
         metadata={"status": registration.status},
     )
     db.commit()
-    return _batch_confirmation_response(db, load_registration_batch(db, registration))
+    return _batch_confirmation_response(db, load_registration_batch(db, registration), private_link=True)
 
 
 @router.post("/registrations/confirmation/ticket.pdf")

@@ -124,6 +124,7 @@ def redact_registration_personal_data(
         registration.computed_total = {}
         registration.qr_code = None
         registration.confirmation_token_hash = None
+        registration.confirmation_token_expires_at = None
         registration.claim_code_hash = None
         registration.claim_code_expires_at = None
         registration.claim_code_claimed_at = None
@@ -219,6 +220,8 @@ def find_verified_guest_registration(
         .where(
             Registration.registration_reference == registration_reference.strip(),
             Registration.confirmation_token_hash == hash_opaque_token(confirmation_token.strip()),
+            Registration.confirmation_token_expires_at.is_not(None),
+            Registration.confirmation_token_expires_at > utc_now(),
         )
     )
     if registration is None or registration.user_id is not None:

@@ -73,7 +73,11 @@ def _cashfree_phone(value: str | None) -> str:
 
 
 def payment_for_token(db: Session, token: str) -> tuple[CheckoutPayment, Registration]:
-    registration = db.scalar(select(Registration).where(Registration.confirmation_token_hash == hash_opaque_token(token)))
+    registration = db.scalar(select(Registration).where(
+        Registration.confirmation_token_hash == hash_opaque_token(token),
+        Registration.confirmation_token_expires_at.is_not(None),
+        Registration.confirmation_token_expires_at > utc_now(),
+    ))
     if registration is None:
         raise ValueError("Registration not found")
     payment = db.scalar(select(CheckoutPayment).join(OrderItem, OrderItem.order_id == CheckoutPayment.event_order_id)

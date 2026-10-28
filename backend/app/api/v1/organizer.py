@@ -47,6 +47,7 @@ from app.services.registration_service import (
     promote_waitlist_entry,
     cancel_organizer_registration,
     _confirmation_token,
+    confirmation_token_expires_at,
     hash_opaque_token,
 )
 from app.services.waitlist_service import resend_offer
@@ -100,6 +101,7 @@ def send_registration_payment_link(event_id: UUID, registration_id: UUID, payloa
     primary = payable_batch[0] if payable_batch else registration
     token = _confirmation_token()
     primary.confirmation_token_hash = hash_opaque_token(token)
+    primary.confirmation_token_expires_at = confirmation_token_expires_at()
     db.commit()
     origin = get_settings().frontend_origins[0].rstrip("/")
     payment_url = f"{origin}/checkout/{event.id}?confirmation_token={token}"

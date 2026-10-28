@@ -812,6 +812,7 @@ class Registration(Base):
     computed_total: Mapped[dict] = mapped_column(JSON_CONFIG, nullable=False, default=dict, server_default=text("'{}'"))
     registration_reference: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
     confirmation_token_hash: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
+    confirmation_token_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     claim_code_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     claim_code_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     claim_code_claimed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

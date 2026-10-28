@@ -35,6 +35,7 @@ type RegistrationMode = "account" | "guest";
 type RegistrationResponse = {
   registrationReference: string;
   confirmationToken: string;
+  confirmationTokenExpiresAt?: string | null;
   claimCode?: string | null;
   amountPaise: number;
   baseAmountPaise?: number;
@@ -44,7 +45,7 @@ type RegistrationResponse = {
   quantity?: number;
   status: string;
   paymentStatus: string;
-  participant?: { name: string; email?: string | null; phone?: string | null };
+  participant?: { name: string; email?: string | null; phone?: string | null } | null;
   ticket?: { name?: string | null; category?: string | null } | null;
   event: { name: string; date: string; location: string };
   paymentSettings: {
@@ -784,6 +785,7 @@ const Checkout = () => {
     ?? participantTotalPreviewPaise;
   const totalRupees = chargedPaise / 100;
   const savedEntries = registration?.registrations?.length ? registration.registrations : registration ? [registration] : [];
+  const registrationName = registration?.participant?.name ?? registration?.registrations?.[0]?.participant?.name;
   const entryCount = registration ? savedEntries.length : totalTickets;
   const paymentRequired = (registration ? chargedPaise : totalPaise) > 0;
   const progressLabels = paymentRequired ? ["Tickets", "Details", "Payment"] : ["Tickets", "Details"];
@@ -1241,6 +1243,7 @@ const Checkout = () => {
                   </div>
                 </div>
                 <div className="space-y-5 p-5 sm:p-6">
+                  {registrationName && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"><p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Registration for</p><p className="mt-1 text-base font-bold">{registrationName}</p><p className="mt-1 text-xs text-orange-800">Check this name before you pay.</p></div>}
                   {gatewayStatus === "successful" && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm leading-6 text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
                   {gatewayStatus === "paid_needs_review" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment received — verification required</p><p className="mt-1 text-sm leading-6 text-amber-800">Do not pay again. SportPass is reviewing the payment and will update this registration.</p></div>}
                   {gatewayStatus === "refund_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">This booking could not be confirmed. SportPass has initiated a full refund; we will email you when Cashfree confirms it.</p>}
@@ -1269,7 +1272,7 @@ const Checkout = () => {
                 </div>
               </section>
             )}
-            {currentStep === 2 && registration && registration.paymentCollectionMethod !== "CASHFREE_MANAGED" && <section className="space-y-4 sm:space-y-5"><p className="text-sm text-muted-foreground">One payment covers all entries. Confirmation follows organizer verification.</p><details className="rounded-xl border bg-card p-3">
+            {currentStep === 2 && registration && registration.paymentCollectionMethod !== "CASHFREE_MANAGED" && <section className="space-y-4 sm:space-y-5">{registrationName && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"><p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Registration for</p><p className="mt-1 text-base font-bold">{registrationName}</p><p className="mt-1 text-xs text-orange-800">Check this name before you pay.</p></div>}<p className="text-sm text-muted-foreground">One payment covers all entries. Confirmation follows organizer verification.</p><details className="rounded-xl border bg-card p-3">
                 <summary className="cursor-pointer text-sm font-semibold">Amount & references · {formatPaise(chargedPaise)}</summary>
                 <div className="mt-3 space-y-2 text-sm">
                   <p className="break-words text-xs text-muted-foreground">{registration.registrations.map((child) => child.registrationReference).join(" · ")}</p>

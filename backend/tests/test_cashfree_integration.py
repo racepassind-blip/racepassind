@@ -73,7 +73,8 @@ class CashfreeIntegrationTests(unittest.TestCase):
         registration = Registration(event_id=event.id, participant_id=participant.id, ticket_id=ticket.id,
             status="awaiting_payment", payment_status="pending", quantity=1, participant_count=1,
             total_amount_paise=10000, platform_fee_paise=1000, participant_total_paise=10000,
-            platform_fee_bearer="ORGANIZER", confirmation_token_hash=hash_opaque_token("test-confirmation-token"))
+            platform_fee_bearer="ORGANIZER", confirmation_token_hash=hash_opaque_token("test-confirmation-token"),
+            confirmation_token_expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7))
         order = Order(total_amount=100, total_amount_paise=10000, currency="INR", status="pending")
         self.db.add_all([registration, order]); self.db.flush()
         self.db.add(OrderItem(order_id=order.id, registration_id=registration.id, price=100))
@@ -237,7 +238,8 @@ class CashfreeIntegrationTests(unittest.TestCase):
             ticket_id=self.ticket.id, status="awaiting_payment", payment_status="pending",
             quantity=1, participant_count=1, total_amount_paise=10000, platform_fee_paise=1000,
             participant_total_paise=10000, platform_fee_bearer="ORGANIZER",
-            confirmation_token_hash=hash_opaque_token("second-confirmation-token"))
+            confirmation_token_hash=hash_opaque_token("second-confirmation-token"),
+            confirmation_token_expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7))
         self.db.add(second)
         self.db.flush()
         self.db.add(OrderItem(order_id=self.order.id, registration_id=second.id, price=100))
