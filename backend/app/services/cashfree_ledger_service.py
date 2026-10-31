@@ -35,6 +35,7 @@ def ledger_query(*, event_id=None, date_from=None, date_to=None, status="all", s
         ((completed_refund > 0) & (completed_refund >= amount), "refunded"),
         (completed_refund > 0, "partially_refunded"),
         (CheckoutPayment.status == "paid_needs_review", "needs_review"),
+        ((CheckoutPayment.status == "awaiting") & CheckoutPayment.recovery_stopped_at.is_not(None), "needs_review"),
         ((CheckoutPayment.status == "successful") & ~verified, "needs_review"),
         else_=CheckoutPayment.status).label("ledger_status")
     query = select(Registration.id.label("registration_id"), Registration.registration_reference,

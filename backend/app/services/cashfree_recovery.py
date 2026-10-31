@@ -4,12 +4,14 @@ Run inside the API process; a PostgreSQL advisory lock elects one sweep across
 replicas. Never initiates refunds or retries ambiguous email delivery attempts.
 """
 import logging
+from datetime import timedelta, timezone
 from threading import Event as StopEvent, Thread
 from uuid import UUID
 
 from sqlalchemy import select, text, and_, or_
 
 from app.config import get_settings
+from app.services.auth_service import utc_now
 from app.services.cashfree_gateway import CashfreeGateway
 from app.services.cashfree_registration_service import reconcile_order, reconcile_product_order, expire_cashfree_order, queue_paid_needs_review_notifications
 from app.services.cashfree_refunds import reconcile_cashfree_refund
@@ -18,6 +20,48 @@ from models import CashfreePaymentResolution, CheckoutPayment, EmailLog, Refund,
 
 logger = logging.getLogger(__name__)
 LOCK_ID = 734019822
+RETRY_MINUTES = (1, 2, 5, 15, 30)
+
+
+def _safe_reason(exc):
+    # Only fixed messages authored by our gateway; never log raw provider data.
+    message = str(exc)
+    allowed = {
+        "Cashfree order response did not match this checkout",
+        "Cashfree payment evidence does not match this checkout",
+        "Cashfree account configuration changed for this checkout",
+        "Cashfree order binding is invalid",
+        "Invalid Cashfree payment response", "Invalid Cashfree order response",
+        "Invalid Cashfree response", "Cashfree is temporarily unavailable",
+        "No verified successful Cashfree payment found",
+    }
+    if message in allowed:
+        return message
+    if message in {f"Cashfree request failed ({status})" for status in range(400, 600)}:
+        return message
+    return "recovery_error"
+
+
+def _schedule_payment(db, identifier, reason):
+    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.id == identifier).with_for_update())
+    if payment is None or payment.status != "awaiting" or payment.recovery_stopped_at:
+        return
+    now = utc_now()
+    started = payment.recovery_started_at or now
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    payment.recovery_started_at = started
+    payment.recovery_attempts += 1
+    payment.recovery_reason = reason
+    deadline = started + timedelta(hours=24)
+    if now >= deadline:
+        payment.recovery_stopped_at = now
+        payment.recovery_next_at = None
+        logger.warning("cashfree_recovery_needs_review id=%s reason=%s", identifier, reason)
+    else:
+        delay = RETRY_MINUTES[min(payment.recovery_attempts - 1, len(RETRY_MINUTES) - 1)]
+        payment.recovery_next_at = min(now + timedelta(minutes=delay), deadline)
+    db.commit()
 
 
 def recover_once(session_factory, stop=None):
@@ -27,6 +71,8 @@ def recover_once(session_factory, stop=None):
         payments = list(db.scalars(select(CheckoutPayment.id).where(
             CheckoutPayment.mode == "CASHFREE_PLATFORM",
             CheckoutPayment.status == "awaiting",
+            CheckoutPayment.recovery_stopped_at.is_(None),
+            or_(CheckoutPayment.recovery_next_at.is_(None), CheckoutPayment.recovery_next_at <= utc_now()),
             or_(and_(CheckoutPayment.provider_account == gateway.account,
                      CheckoutPayment.provider_environment == gateway.environment),
                 and_(CheckoutPayment.provider_account.is_(None),
@@ -108,8 +154,19 @@ def recover_once(session_factory, stop=None):
             try:
                 if kind == "payment":
                     payment = db.get(CheckoutPayment, identifier)
+                    if payment is None or payment.status != "awaiting" or payment.recovery_stopped_at:
+                        continue
+                    started = payment.recovery_started_at
+                    if started and utc_now() >= started.replace(tzinfo=timezone.utc) + timedelta(hours=24):
+                        _schedule_payment(db, identifier, payment.recovery_reason or "unresolved")
+                        continue
+                    # Persist before the provider call so process restarts cannot reset the window.
+                    if started is None:
+                        payment.recovery_started_at = utc_now()
+                        db.commit()
                     if not payment.provider_order_id or gateway.recover_session(payment, missing_ok=True) is None:
                         expire_cashfree_order(db, payment.id)
+                        _schedule_payment(db, identifier, "order_not_available")
                         continue
                     state = gateway.payment_state(payment)
                     if state == "successful":
@@ -117,6 +174,7 @@ def recover_once(session_factory, stop=None):
                         reconcile(db, provider_order_id=payment.provider_order_id)
                     elif state == "expired":
                         expire_cashfree_order(db, payment.id)
+                    _schedule_payment(db, identifier, "unresolved")
                 elif kind == "payment_review":
                     queue_paid_needs_review_notifications(db, db.get(CheckoutPayment, identifier))
                     db.commit()
@@ -151,9 +209,11 @@ def recover_once(session_factory, stop=None):
                         db.commit()
             except Exception as exc:
                 db.rollback()
+                if kind == "payment":
+                    _schedule_payment(db, identifier, _safe_reason(exc))
                 # No customer data, gateway response or credentials in logs.
-                logger.warning("cashfree_recovery_item_failed kind=%s id=%s error=%s",
-                               kind, identifier, type(exc).__name__)
+                logger.warning("cashfree_recovery_item_failed kind=%s id=%s error=%s reason=%s",
+                               kind, identifier, type(exc).__name__, _safe_reason(exc))
 
 
 def start_recovery_worker(session_factory, engine):

@@ -23,8 +23,8 @@ it("preserves the event when redirecting legacy finance and refunds links", () =
 it("groups credits and payments under Transactions", () => {
   render(<MemoryRouter initialEntries={["/organizer/credits"]}><OrganizerWorkspaceTabs /></MemoryRouter>);
   expect(screen.getByRole("link", { name: "Transactions" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("link", { name: "SportPass Credits" })).toHaveAttribute("href", "/organizer/credits");
-  expect(screen.getByRole("link", { name: "Payments & Settlements" })).toHaveAttribute("href", "/organizer/payments");
+  expect(screen.getByRole("link", { name: "SportPass Credits" })).toHaveAttribute("href", "/organizer/credits?scope=events");
+  expect(screen.getByRole("link", { name: "Payments & Settlements" })).toHaveAttribute("href", "/organizer/payments?scope=events");
   expect(screen.queryByRole("link", { name: "Refunds" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Event finance" })).not.toBeInTheDocument();
 });
