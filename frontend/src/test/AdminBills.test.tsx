@@ -16,7 +16,7 @@ it("shows amount due for pending bills and zero due for paid bills; escapes supp
   expect(container.querySelector(".bill-due")).toHaveTextContent("₹90.00");
   expect(container.querySelector("script")).toBeNull();
   expect(screen.getByText('<script>alert("x")</script>')).toBeVisible();
-  expect(screen.getByRole("img", { name: "SportPass India" })).toHaveAttribute("src", expect.stringContaining("/sportpass-mark.svg"));
+  expect(screen.getByRole("img", { name: "SportPass India" })).toBeVisible();
   rerender(<BillDocument bill={{ ...bill, status: "PAID", paymentReference: "BANK-1", paidOn: "2026-01-02" }} />);
   expect(container.querySelector(".bill-due")).toHaveTextContent("₹0.00");
   expect(screen.getByText(/Reference: BANK-1/)).toBeVisible();

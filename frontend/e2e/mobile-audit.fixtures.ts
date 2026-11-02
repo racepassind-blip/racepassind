@@ -4,7 +4,7 @@ export const title = "Mysuru Community Sports Festival and Championship 2026";
 const date = "2026-12-24";
 const category = { id: "category", name: "Open championship category", distance: "10 km", description: "Community entry", entryType: "singles", participantsPerEntry: 1,
   tickets: [{ id: "ticket", name: "Standard entry with event kit", description: "Event entry", pricePaise: 50000, currency: "INR", quantityTotal: 100, quantitySold: 20, quantityReserved: 2, available: 78 }] };
-export const organization = { id: "org", name: "Mysuru Community Sports Association", city: "Mysuru", state: "Karnataka", organizationType: "sports_club", description: "Community sports", website: "", logoUrl: null, status: "active", allowDirectUpi: true, allowCashfree: false };
+export const organization = { id: "org", name: "Mysuru Community Sports Association", city: "Mysuru", state: "Karnataka", organizationType: "sports_club", description: "Community sports", website: "", logoUrl: null, status: "active", allowDirectUpi: true, allowCashfree: false, paidVerificationStatus: "VERIFIED" };
 const payment = { method: "UPI", upiId: "sports@example", payeeName: organization.name, instructions: "Pay the exact amount.", qrImageUrl: null };
 const fields = [{ id: "full_name", label: "Full name", type: "text", required: true, predefined: true, order: 1 }, { id: "email", label: "Email", type: "email", required: true, predefined: true, order: 2 }];
 export const event = { id: "audit", organizationId: "org", name: title, sport: "running", description: "Join our community for a day of sport and friendly competition.", eventDate: date, eventEndDate: null, location: { name: "Chamundi Hills community sports grounds", city: "Mysuru", state: "Karnataka", address: "Main entrance, community sports grounds", country: "India" }, bannerUrl: "/placeholder.svg", status: "published", registrationStatus: "open", isArchived: false, participants: 20, totalParticipants: 20, lockedParticipants: 0, maxParticipants: 100, rules: ["Please arrive before the start."], schedule: [{ time: "07:00", label: "Start" }], categories: [category], fieldConfig: { fields }, addonConfig: { addons: [] }, paymentSettings: payment, paymentCollectionMethod: "DIRECT_UPI", platformFeeBearer: "ORGANIZER", sportConfig: { tournament_format: "knockout" } };
@@ -16,6 +16,7 @@ export const listing = { id: "store", organization_id: "org", name: "Community e
 const pageData = { items: [], total: 0, page: 1, pageSize: 50, hasMore: false, nextCursor: null };
 const organizerRow = { ...organization, organizationId: "org", organizationName: organization.name, responsiblePerson: "Alex Participant", email: "alex.participant@example.com", phone: "9876543210", createdAt: "2026-10-01", eventsTotal: 1, eventsPublished: 1, totalParticipants: 20, approvedRevenuePaise: 1000000, paidVerificationStatus: "UNDER_REVIEW", feeType: "fixed", feeValuePaise: 2000, feePercentageBasisPoints: 400, currency: "INR", collectionStatus: "not_collected", platformPricing: { mode: "DEFAULT", percentageBasisPoints: 400, minimumFeePaise: 2000, maximumFeePaise: 6000, fixedFeePaise: 2000 } };
 const adminEvent = { ...event, organization, participantCount: 20, featuresUnlocked: true };
+const announcement = { id: "announcement", eventId: event.id, title: "Route update", body: "Use the north gate for check-in.", status: "PUBLISHED", scheduledFor: null, publishedAt: "2026-10-14T04:00:00Z", updatedAt: "2026-10-14T04:00:00Z", isPinned: true };
 
 export async function installAuditData(page: Page, role: "guest" | "participant" | "organizer" | "admin", sport = "running") {
   const missing: string[] = [];
@@ -32,17 +33,21 @@ export async function installAuditData(page: Page, role: "guest" | "participant"
     else if (path === "/events") body = [publicEvent];
     else if (path === "/events/audit") body = { ...publicEvent, category: sport };
     else if (path === "/events/audit/number-list") body = { event: { ...publicEvent, sport }, numberLabel: "Bib", categories: [category], entries: [{ allocationNumber: 101, displayName: "Alex Participant", categoryName: category.name }] };
+    else if (path === "/events/audit/announcements") body = { event: { id: event.id, title: event.name, date: event.eventDate, category: event.sport }, items: [announcement], announcements: [announcement], page: 1, pageSize: 20, total: 1 };
     else if (path === "/events/audit/race-results") body = { eventId: "audit", eventName: title, sport, resultSetStatus: "published", categories: [{ categoryId: "category", categoryName: category.name, distance: "10 km", participantCount: 1, entries: [{ rank: 1, participantName: "Alex Participant", bibNumber: 101, resultStatus: "Finished", finishTimeHhmmss: "00:45:00", paceDisplay: "4:30 /km" }] }] };
     else if (path === "/products" || path === "/organizer/product-listings") body = [listing];
     else if (path === "/products/store") body = listing;
     else if (path === "/products/store/quote") body = { subtotal_paise: 50000, platform_fee_paise: 0, total_paise: 50000, fee_bearer: "ORGANIZER" };
     else if (path.endsWith("/product-fee-preview")) body = { amountPaise: 50000, platformFeePaise: 2000, customerPaysPaise: 50000, organizerNetPaise: 48000, feeBearer: "ORGANIZER" };
     else if (path === "/registrations/me") body = [{ ...registration, ticket: null }];
+    else if (path === "/auth/deletion-preview") body = { registrationCount: 1, pendingPaymentCount: 0, ticketAccessWillBeRevoked: true, paymentAndAuditRecordsMayBeRetained: true, warning: "Payment records may be retained where required." };
+    else if (path === "/participant/announcements") body = { items: [{ event: { id: event.id, title: event.name, date: event.eventDate, location: event.location.name, organizer: organization.name }, announcement }] };
     else if (path === "/registrations/confirmation") body = { ...registration, ticket: null, paymentSettings: payment };
     else if (path === "/cashfree/availability") body = { enabled: false };
     else if (path === "/organizer/organizations") body = [organization];
     else if (path === "/organizer/organizations/org") body = organization;
     else if (path === "/organizer/organizations/org/paid-verification") body = { status: "NOT_SUBMITTED", organizationId: "org", documents: [] };
+    else if (path === "/organizer/organizations/org/paid-verification/documents") body = [];
     else if (path === "/organizer/events" || path === "/organizer/event-options") body = [currentEvent];
     else if (path === "/organizer/events/audit") body = currentEvent;
     else if (path === "/organizer/events/audit/payment-settings") body = { paymentDestinationStatus: "VERIFIED" };
@@ -59,11 +64,13 @@ export async function installAuditData(page: Page, role: "guest" | "participant"
     else if (path === "/organizer/credits") body = { accounts: [{ organizationId: "org", balancePaise: 586284 }], paymentSettings: { configured: true, ...payment } };
     else if (path === "/organizer/credits/transactions") body = { ...pageData, eventOptions: [event] };
     else if (path === "/organizer/credits/topups") body = { ...pageData, pending: 0 };
+    else if (path === "/organizer/payments/overview") body = { events: [{ id: event.id, name: event.name, paymentMode: "DIRECT_UPI" }], summary: { organizerPayablePaise: 0, settledAmountPaise: 0, outstandingAmountPaise: 0, pendingSettlementPaise: 0 }, payouts: [], environment: "production", settlementEligible: false };
     else if (path === "/organizer/refunds" || path === "/admin/refunds") body = { refunds: [], hasMore: false, nextCursor: null };
     else if (path === "/admin/refunds/filter-options") body = { organizers: [], events: [] };
     else if (path.includes("/registrations/") && path.endsWith("/refund")) body = { refund: null };
     else if (path === "/admin/communication") body = { channel: "email", enabled: false, sender_name: "SportPass", gmail_address: "", gmail_api_configured: false };
     else if (path === "/admin/dashboard") body = { generatedAt: "2026-10-14", period: { label: "October" }, metrics: { pendingOrganizerApplications: 0, incompleteOnboardingOrganizations: 0, activeRaces: 1, racesPublishedThisMonth: 1, registrationsThisMonth: 20, participantSalesThisMonthPaise: 1000000 }, pendingApplications: [], incompleteOrganizations: [], monthlyTrend: [], emailUsage: { used: 0, warningLimit: 500, hardLimit: 1000, status: "normal", sent: 0, pending: 0, failed: 0 }, topEventsByEmail: [], marketingAttribution: { periodDays: 30, sources: [], campaigns: [], discoverySources: [], daily: [], region: { india: 0, outsideIndia: 0, unknown: 0 } } };
+    else if (path === "/admin/paid-verifications") body = [];
     else if (path === "/admin/organizers") body = [organizerRow];
     else if (path === "/admin/organizers/overview") body = { ...pageData, items: [organizerRow], total: 1, summary: { organizers: 1, pendingVerification: 1, participants: 20, approvedRevenuePaise: 1000000 } };
     else if (path === "/admin/organizations/org/events") body = { ...pageData, items: [adminEvent], total: 1, organization, summary: { events: 1, participants: 20, openEvents: 1, archivedEvents: 0 } };
@@ -73,6 +80,7 @@ export async function installAuditData(page: Page, role: "guest" | "participant"
     else if (path === "/admin/credits/topups") body = { ...pageData, items: [{ id: "topup", organizationName: organization.name, amountPaise: 500000, utrReference: "123456789012", requestedAt: "2026-10-14" }], total: 1, summary: { total: 1, pending: 1, approvedCreditsPaise: 0 } };
     else if (path === "/admin/credits/ledger") body = { ...pageData, items: [{ id: "transaction", organizationName: organization.name, type: "TOPUP", amountPaise: 500000, balanceAfterPaise: 586284, eventName: title, registrationReference: registration.registrationReference, description: "Credits added", createdAt: "2026-10-14" }], total: 1, truncated: false, organizerOptions: [organization], eventOptions: [event] };
     else if (path === "/admin/credits/payment-settings") body = payment;
+    else if (path === "/admin/transactions/options") body = { organizers: [organization], events: [{ id: event.id, name: event.name, organization_id: organization.id }] };
     else if (path === "/auth/admin/mfa/setup") body = { secret: "TESTSECRET", otpauthUri: "otpauth://totp/test", qrDataUrl: "/placeholder.svg" };
     else { missing.push(`${route.request().method()} ${path}`); await route.fulfill({ status: 501, json: { detail: "Missing audit fixture" } }); return; }
     await route.fulfill({ json: body });

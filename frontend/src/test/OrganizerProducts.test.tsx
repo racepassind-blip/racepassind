@@ -52,7 +52,7 @@ it.each(["ORGANIZER", "PARTICIPANT"])("shows clear one-item net pricing for %s",
 });
 it("previews the saved chart on reopen and attaches a replacement upload immediately", async () => {
   const listing = { id: "store", organization_id: "org", name: "Race store", description: "", status: "published", fee_bearer: "ORGANIZER", upi_id: "race@upi", payee_name: "Race", has_orders: true, images: { chart: "/chart.png" }, catalog: { max_units_per_order: 5, pickup_instructions: "Village", products: [{ id: "jersey", name: "Jersey", description: "", image_ids: [], size_chart_image_id: "chart", variants: [{ id: "m", label: "M", stock: 2, price_paise: 10000 }] }] } };
-  vi.mocked(apiRequest).mockImplementation(async (path) => (path === "/organizer/organizations" ? [{ id: "org", name: "Race" }] : path === "/organizer/product-listings" ? [listing] : []) as never);
+  vi.mocked(apiRequest).mockImplementation(async (path) => (path === "/organizer/organizations" ? [{ id: "org", name: "Race", allowDirectUpi: true, allowCashfree: false }] : path === "/organizer/product-listings" ? [listing] : []) as never);
   vi.mocked(uploadFile).mockResolvedValue({ id: "new-chart", url: "/new-chart.png" });
   const view = render(<OrganizerProducts />);
   fireEvent.click(await screen.findByRole("tab", { name: "Products" }));
