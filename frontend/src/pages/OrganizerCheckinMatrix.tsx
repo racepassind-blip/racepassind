@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -101,14 +102,15 @@ const OrganizerCheckinMatrix = () => {
   return (
     <OrganizerDashboardLayout eventId={eventId}>
       <div className="mx-auto max-w-[1500px] space-y-4 px-3 py-3 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
-        <section className="rounded-xl border bg-card p-3 shadow-sm sm:rounded-2xl sm:p-6">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-center gap-2"><Button variant="ghost" size="icon" className="shrink-0" onClick={() => navigate(`/organizer/events/${eventId}`)} aria-label="Back to event dashboard"><ArrowLeft className="h-4 w-4" /></Button><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary">Event check-in</p><h1 className="truncate text-lg font-black tracking-tight sm:mt-1 sm:text-3xl">{data?.eventName ?? "Check-in progress"}</h1><p className="hidden text-sm text-muted-foreground sm:mt-1 sm:block">Monitor every registration across your event checkpoints.</p></div></div>
-            <div className="grid grid-cols-2 gap-2 pl-10 lg:flex lg:pl-0"><Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/organizer/events/${eventId}/checkpoints`)}><Settings2 className="h-4 w-4" /> Checkpoints</Button><Button variant="outline" size="sm" className="gap-1.5" onClick={() => void load()} disabled={loading || refreshing}><RefreshCw className={loading || refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />Refresh</Button><Button size="sm" className="col-span-2 gap-1.5" onClick={() => navigate(`/organizer/check-in?event_id=${encodeURIComponent(eventId ?? "")}`)}><ScanLine className="h-4 w-4" /> Open scanner</Button></div>
-          </div>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${eventId}`}
+          backLabel="Back to event dashboard"
+          eyebrow="Event check-in"
+          title={data?.eventName ?? "Check-in progress"}
+          description="Monitor every registration across your event checkpoints."
+          actions={<div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto"><Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate(`/organizer/events/${eventId}/checkpoints`)}><Settings2 className="h-4 w-4" /> Checkpoints</Button><Button variant="outline" size="sm" className="gap-1.5" onClick={() => void load()} disabled={loading || refreshing}><RefreshCw className={loading || refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />Refresh</Button><Button size="sm" className="col-span-2 gap-1.5 sm:col-span-1" onClick={() => navigate(`/organizer/check-in?event_id=${encodeURIComponent(eventId ?? "")}`)}><ScanLine className="h-4 w-4" /> Open scanner</Button></div>}
+        />
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-4 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1.5"><Activity className="h-3.5 w-3.5 text-primary" />Updates automatically every 15 seconds</span>{lastUpdatedAt && <span>Last updated {lastUpdatedAt.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit" })}</span>}{refreshing && <span className="font-medium text-primary">Updating…</span>}</div>
-        </section>
-
         {loadError && <div className="flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between"><span>{loadError}</span><Button variant="outline" size="sm" className="w-fit" onClick={() => void load()}>Try again</Button></div>}
 
         <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">

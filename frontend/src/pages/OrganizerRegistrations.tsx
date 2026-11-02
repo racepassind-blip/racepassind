@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRightLeft, Check, ChevronLeft, ChevronRight, Clock3, Copy, Download, Mail, RefreshCw, ScanLine, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, ClipboardList, Clock3, Copy, CreditCard, Download, Mail, RefreshCw, ScanLine, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
 import { OrganizerWaitlist } from "@/components/OrganizerWaitlist";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -158,7 +159,7 @@ function paymentBadge(status: string) {
 
 function registrationBadge(status: RegistrationStatus) {
   const variant = status === "confirmed" || status === "checked_in" ? "default" : status === "rejected" || status === "expired" ? "destructive" : "secondary";
-  return <Badge variant={variant}>{status === "AWAITING_SPORTPASS_CREDITS" ? "Awaiting SportPass Credits" : status.replaceAll("_", " ")}</Badge>;
+  return <Badge variant={variant} className="whitespace-nowrap">{status === "AWAITING_SPORTPASS_CREDITS" ? "Awaiting SportPass Credits" : status.replaceAll("_", " ")}</Badge>;
 }
 
 function emailBadge(status: string | null) {
@@ -817,6 +818,11 @@ const OrganizerRegistrations = () => {
     return id === null ? null : (pickupNameById.get(id) ?? id);
   };
   const displayedRegistrations = registrations;
+  const registrationsInView = displayedRegistrations.length;
+  const needsReviewCount = displayedRegistrations.filter((registration) => ["awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status)).length;
+  const confirmedCount = displayedRegistrations.filter((registration) => ["confirmed", "checked_in"].includes(registration.status)).length;
+  const checkedInCount = displayedRegistrations.filter((registration) => registration.checkInStatus === "checked_in").length;
+  const amountInViewPaise = displayedRegistrations.reduce((total, registration) => total + registration.amountPaise, 0);
   // Per-participant counts (not per registration) for each configured point.
   // Sourced from the authoritative /pickup-summary endpoint which aggregates
   // across ALL of the event's registrations, not just the loaded table page.
@@ -1028,33 +1034,51 @@ const OrganizerRegistrations = () => {
     const isReviewable = ["awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status);
     if (!isReviewable) return null;
     return <>
-      <Button variant="outline" size="sm" className="min-h-11 gap-1 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800" onClick={() => { setDecisionTarget({ id: registration.id, decision: "approve" }); setReason(""); }} disabled={actionId !== null}><Check className="h-3.5 w-3.5" /> Approve</Button>
-      <Button variant="ghost" size="sm" className="min-h-11 gap-1 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => { setDecisionTarget({ id: registration.id, decision: "reject" }); setReason(""); }} disabled={actionId !== null}><X className="h-3.5 w-3.5" /> Reject</Button>
+      <Button variant="outline" size="icon" className="h-8 w-8 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800" onClick={() => { setDecisionTarget({ id: registration.id, decision: "approve" }); setReason(""); }} disabled={actionId !== null} aria-label="Approve registration" title="Approve registration"><Check className="h-4 w-4" /></Button>
+      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => { setDecisionTarget({ id: registration.id, decision: "reject" }); setReason(""); }} disabled={actionId !== null} aria-label="Reject registration" title="Reject registration"><X className="h-4 w-4" /></Button>
     </>;
   };
 
   return (
     <OrganizerDashboardLayout eventId={filters.eventId || undefined}>
-      <div className="mx-auto max-w-[1500px] space-y-3 px-3 py-3 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
-        <section className="rounded-xl border bg-card p-3 shadow-sm sm:rounded-2xl sm:p-6">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-start gap-3">
-              <Button variant="ghost" size="icon" className="mt-0.5 shrink-0" onClick={() => navigate(eventScoped ? `/organizer/events/${filters.eventId}` : "/organizer")} aria-label={eventScoped ? "Back to event dashboard" : "Back to organizer dashboard"}><ArrowLeft className="h-4 w-4" /></Button>
-              <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary sm:text-xs">Registration workspace</p><h1 className="mt-1 truncate text-xl font-black tracking-tight sm:text-3xl">{eventScoped ? selectedEvent?.name ?? "Event registrations" : "All registrations"}</h1><p className="mt-1 hidden text-sm text-muted-foreground sm:block">Review payments, confirm participants, and keep each registration’s audit details in one place.</p></div>
-            </div>
-            <div className="flex flex-wrap gap-2 sm:pl-12 lg:pl-0">
-              {eventScoped && <Button variant="outline" onClick={() => navigate(`/organizer/events/${filters.eventId}/check-in`)} className="h-11 gap-2"><ScanLine className="h-4 w-4" /> Check-in matrix</Button>}
-              {eventScoped && <Button onClick={() => navigate(`/organizer/events/${filters.eventId}/participants/new`)} className="h-11 gap-2"><UserPlus className="h-4 w-4" /> Add participant</Button>}
-            </div>
-          </div>
-        </section>
+      <div className="mx-auto max-w-[1500px] space-y-4 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
+        <WorkspacePageHeader
+          eyebrow="Registration workspace"
+          title={eventScoped ? selectedEvent?.name ?? "Event registrations" : "All registrations"}
+          description="Review payments, confirm participants, and keep each registration’s audit details in one place."
+          className="border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-card"
+          backTo={eventScoped ? `/organizer/events/${filters.eventId}` : "/organizer"}
+          backLabel={eventScoped ? "Back to event dashboard" : "Back to organizer dashboard"}
+          actions={eventScoped ? <>
+            <Button variant="outline" onClick={() => navigate(`/organizer/events/${filters.eventId}/check-in`)} className="h-10 min-w-0 gap-1.5 px-2 text-xs sm:h-11 sm:gap-2 sm:px-4 sm:text-sm"><ScanLine className="h-4 w-4 shrink-0" /> Check-in matrix</Button>
+            <Button onClick={() => navigate(`/organizer/events/${filters.eventId}/participants/new`)} className="h-10 min-w-0 gap-1.5 px-2 text-xs sm:h-11 sm:gap-2 sm:px-4 sm:text-sm"><UserPlus className="h-4 w-4 shrink-0" /> Add participant</Button>
+          </> : undefined}
+        />
 
         {eventScoped && eventWaitlistEnabled && <OrganizerWaitlist eventId={filters.eventId} />}
 
         {eventsError && <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{eventsError}</div>}
-        <div className="space-y-3 rounded-xl border bg-card p-3 shadow-sm sm:space-y-4 sm:rounded-2xl sm:p-5">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: "Registrations in view", value: registrationsInView.toLocaleString(), detail: loading ? "Loading records…" : "Current page", icon: ClipboardList },
+            { label: "Needs review", value: needsReviewCount.toLocaleString(), detail: "Payments or verification", icon: Clock3 },
+            { label: "Confirmed", value: confirmedCount.toLocaleString(), detail: "Ready for event day", icon: Check },
+            { label: "Value in view", value: formatINR(amountInViewPaise), detail: `${checkedInCount} checked in`, icon: CreditCard },
+          ].map(({ label, value, detail, icon: Icon }) => (
+            <div key={label} className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm sm:p-5">
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-muted-foreground">{label}</p>
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-4 w-4" /></span>
+              </div>
+              <p className="mt-4 text-2xl font-black tracking-tight tabular-nums">{value}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-3 rounded-2xl border bg-card p-3 shadow-sm sm:space-y-4 sm:p-5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative w-full lg:max-w-xl"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search registrations" value={filters.search} onChange={(event) => updateFilter("search", event.target.value)} placeholder="Search name, email, phone or reference" className="h-11 pl-9" /></div>
+            <div className="relative w-full lg:max-w-xl"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search registrations" value={filters.search} onChange={(event) => updateFilter("search", event.target.value)} placeholder="Search name, email, phone or reference" className="h-11 rounded-xl border-border/70 bg-background pl-9" /></div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant={moreFiltersOpen ? "secondary" : "outline"} className="gap-2" onClick={() => setMoreFiltersOpen((open) => !open)}><SlidersHorizontal className="h-4 w-4" /> More filters{detailedFilterCount > 0 ? ` (${detailedFilterCount})` : ""}</Button>
               <Button type="button" variant="outline" size="icon" onClick={() => setRefreshNonce((value) => value + 1)} disabled={loading} aria-label="Refresh registrations" title="Refresh registrations"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button>
@@ -1064,7 +1088,7 @@ const OrganizerRegistrations = () => {
 
           {!eventScoped && <div className="max-w-md space-y-1"><label className="text-xs font-medium text-muted-foreground">Event</label><Select value={filters.eventId || "all"} onValueChange={handleEventChange} disabled={eventsLoading}><SelectTrigger className="h-11"><SelectValue placeholder="All events" /></SelectTrigger><SelectContent><SelectItem value="all">All events</SelectItem>{events.map((event) => <SelectItem key={event.id} value={event.id}>{event.name}</SelectItem>)}</SelectContent></Select></div>}
 
-          <div className="flex gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1 scrollbar-thin" role="tablist" aria-label="Registration status">
+          <div className="flex gap-1 overflow-x-auto rounded-xl bg-muted/40 p-1 scrollbar-thin" role="tablist" aria-label="Registration status">
             {[
               { value: "pending", label: "Needs review" },
               { value: "all", label: "All" },
@@ -1072,10 +1096,10 @@ const OrganizerRegistrations = () => {
               { value: "pending_verification", label: "UTR submitted" },
               { value: "confirmed", label: "Confirmed" },
               { value: "checked_in", label: "Checked in" },
-            ].map((status) => <button key={status.value} type="button" role="tab" aria-selected={filters.status === status.value} onClick={() => updateFilter("status", status.value)} className={`whitespace-nowrap rounded-md px-3 py-2 text-sm font-semibold transition-colors ${filters.status === status.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{status.label}</button>)}
+            ].map((status) => <button key={status.value} type="button" role="tab" aria-selected={filters.status === status.value} onClick={() => updateFilter("status", status.value)} className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${filters.status === status.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{status.label}</button>)}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2" aria-label="Quick registration filters">
+          <div className={`${moreFiltersOpen ? "flex" : "hidden"} flex-wrap items-center gap-2 sm:flex`} aria-label="Quick registration filters">
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment</span>
             {[
               { value: "all", label: "All" },
@@ -1172,7 +1196,7 @@ const OrganizerRegistrations = () => {
         )}
 
         {pickupEnabled && pickupPoints.length > 0 && (
-          <section className="rounded-xl border bg-card p-3 shadow-sm sm:rounded-2xl sm:p-5">
+          <section className="rounded-lg border bg-card p-3 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -1204,30 +1228,25 @@ const OrganizerRegistrations = () => {
           </section>
         )}
 
-        <section className="overflow-hidden rounded-xl border bg-card shadow-sm sm:rounded-2xl">
-          <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <section className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+          <div className="flex flex-col gap-3 border-b bg-gradient-to-b from-muted/30 to-card p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div><div className="flex items-center gap-2"><h2 className="font-bold">Registrations</h2>{!loading && <Badge variant="secondary">{displayedRegistrations.length} shown</Badge>}</div><p className="mt-1 hidden text-xs text-muted-foreground sm:block">Click a registration to view contact information, form answers, email status, refund details, and transfer history.</p></div>
             <Button variant="outline" onClick={() => void exportCsv()} disabled={!filters.eventId || exporting} className="w-full gap-2 sm:w-fit"><Download className="h-4 w-4" />{exporting ? "Exporting…" : exportIsFiltered ? "Export filtered CSV" : "Export event CSV"}</Button>
           </div>
           {loading ? <div className="p-12 text-center text-sm text-muted-foreground"><RefreshCw className="mx-auto mb-3 h-5 w-5 animate-spin" />Loading registrations…</div> : error ? <div className="p-12 text-center"><p className="text-sm text-destructive">{error}</p><Button variant="outline" className="mt-4" onClick={() => setRefreshNonce((value) => value + 1)}>Try again</Button></div> : registrations.length === 0 ? <div className="p-12 text-center"><Search className="mx-auto h-8 w-8 text-muted-foreground" /><p className="mt-4 font-semibold">No registrations found</p><p className="mt-1 text-sm text-muted-foreground">No records match the current search and filters.</p>{activeFilterCount > 0 && <Button variant="ghost" className="mt-3" onClick={clearAllFilters}>Clear filters</Button>}</div> : <>
             <div className="divide-y md:hidden">
-              {displayedRegistrations.map((registration) => <article key={registration.id} className="min-w-0 space-y-3 p-4">
+              {displayedRegistrations.map((registration) => <article key={registration.id} className="min-w-0 space-y-1.5 p-3">
                 <button type="button" onClick={() => setDetailRegistration(registration)} className="block w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <span className="block break-words font-semibold text-primary">{registration.participant.name}</span>
-                  <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">{registration.registrationReference}</span>
-                  <span className="mt-2 block break-words text-sm">{registration.ticket.category ?? registration.ticket.name}</span>
-                  {!eventScoped && <span className="mt-1 block break-words text-xs text-muted-foreground">{registration.event.name}</span>}
-                  <span className="mt-1 block text-xs text-muted-foreground">Registered {formatDateTime(registration.createdAt)}{(registration.participantCount ?? registration.participants?.length ?? 1) > 1 ? ` · ${registration.participantCount ?? registration.participants?.length} participants` : ""}</span>
+                  <span className="flex items-start justify-between gap-3"><span className="min-w-0 break-words font-semibold text-primary">{registration.participant.name}</span><span className="shrink-0 text-sm font-semibold">{registration.amountPaise === 0 ? "Free" : formatINR(registration.amountPaise)}</span></span>
+                  <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground"><span className="break-all font-mono">{registration.registrationReference}</span><span>·</span><span>{registration.ticket.category ?? registration.ticket.name}</span>{(registration.participantCount ?? registration.participants?.length ?? 1) > 1 && <><span>·</span><span>{registration.participantCount ?? registration.participants?.length} participants</span></>}</span>
+                  {!eventScoped && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{registration.event.name}</span>}
                 </button>
-                <div className="flex flex-wrap gap-2">{registrationBadge(registration.status)}{registration.isManualEntry && <Badge variant="outline">Manual</Badge>}</div>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-3"><div><p className="text-xs text-muted-foreground">Payment</p><p className="mt-1 font-semibold">{formatINR(registration.amountPaise)}</p></div>{paymentBadge(registration.paymentStatus)}</div>
-                {registration.utrReference && <p className="break-all text-xs text-muted-foreground">UTR / reference: <span className="font-mono text-foreground">{registration.utrReference}</span></p>}
-                {pickupEnabled && primaryPickupName(registration) && <p className="break-words text-xs text-muted-foreground">{meetingLabel}: {primaryPickupName(registration)}</p>}
-                <div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" className="min-h-11" onClick={() => setDetailRegistration(registration)}>View details</Button>{reviewActions(registration)}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 flex-wrap items-center gap-1.5">{registrationBadge(registration.status)}{registration.paymentStatus !== "not_required" && paymentBadge(registration.paymentStatus)}{registration.isManualEntry && <Badge variant="outline">Manual</Badge>}</div><div className="flex flex-wrap items-center justify-end gap-1">{reviewActions(registration)}<Button aria-label="View details" variant="ghost" size="sm" className="min-h-9 px-1.5 text-primary" onClick={() => setDetailRegistration(registration)}>Details<ChevronRight className="ml-0.5 h-4 w-4" /></Button></div></div>
+                {(registration.utrReference || (pickupEnabled && primaryPickupName(registration))) && <div className="flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">{registration.utrReference && <span className="break-all">UTR: <span className="font-mono text-foreground">{registration.utrReference}</span></span>}{pickupEnabled && primaryPickupName(registration) && <span className="break-words">{meetingLabel}: {primaryPickupName(registration)}</span>}</div>}
               </article>)}
             </div>
             <div className="hidden overflow-x-auto md:block"><Table>
-            <TableHeader><TableRow><TableHead className="min-w-60">Participant</TableHead>{!eventScoped && <TableHead>Event</TableHead>}<TableHead>Category / tier</TableHead>{pickupEnabled && <TableHead>{meetingLabel}</TableHead>}<TableHead>Amount</TableHead><TableHead>Payment</TableHead><TableHead>Registration</TableHead><TableHead>UTR/reference</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead className="min-w-60">Participant</TableHead>{!eventScoped && <TableHead>Event</TableHead>}<TableHead>Category / tier</TableHead>{pickupEnabled && <TableHead>{meetingLabel}</TableHead>}<TableHead>Amount</TableHead><TableHead>Payment</TableHead><TableHead className="min-w-[178px]">Registration</TableHead><TableHead>UTR/reference</TableHead><TableHead className="w-[104px] text-right">Action</TableHead></TableRow></TableHeader>
             <TableBody>{displayedRegistrations.map((registration) => {
               const isReviewable = registration.status === "awaiting_payment" || registration.status === "pending_verification" || registration.status === "AWAITING_SPORTPASS_CREDITS";
               return <TableRow
@@ -1245,10 +1264,10 @@ const OrganizerRegistrations = () => {
                 {pickupEnabled && <TableCell>{primaryPickupName(registration) ? <span className="text-sm">{primaryPickupName(registration)}</span> : <span className="text-xs text-muted-foreground">—</span>}</TableCell>}
                 <TableCell className="font-semibold"><p>{formatINR(registration.amountPaise)}</p>{registration.receivedAmountPaise !== null && <p className="text-xs font-normal text-accent">Received {formatINR(registration.receivedAmountPaise)}</p>}</TableCell>
                 <TableCell>{paymentBadge(registration.paymentStatus)}</TableCell>
-                <TableCell><div className="space-y-1">{registrationBadge(registration.status)}<p className="text-xs text-muted-foreground">{formatDateTime(registration.createdAt)}</p></div></TableCell>
+                <TableCell className="min-w-[178px]"><div className="space-y-1">{registrationBadge(registration.status)}<p className="whitespace-nowrap text-xs text-muted-foreground">{formatDateTime(registration.createdAt)}</p></div></TableCell>
                 <TableCell>{registration.utrReference ? <span className="font-mono text-sm font-medium">{registration.utrReference}</span> : <span className="text-xs text-muted-foreground">{registration.paymentStatus === "not_required" ? "Not required" : "Not submitted"}</span>}</TableCell>
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-1">{isReviewable ? reviewActions(registration) : <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="h-3 w-3" />No action</span>}</div>
+                <TableCell className="w-[104px] text-right">
+                  <div className="flex justify-end gap-1">{isReviewable ? reviewActions(registration) : <span className="text-xs text-muted-foreground">—</span>}</div>
                 </TableCell>
               </TableRow>;
             })}</TableBody>

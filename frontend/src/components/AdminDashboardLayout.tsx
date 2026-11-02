@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { useAuth } from "@/contexts/AuthContext";
 import { MobileNavDrawer } from "@/components/MobileNavDrawer";
 import { cn } from "@/lib/utils";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 type AdminDashboardLayoutProps = { children: ReactNode };
 type NavItem = { label: string; to: string; icon: ComponentType<{ className?: string }> };
@@ -49,14 +50,14 @@ function isActivePath(pathname: string, to: string) {
 function AdminSidebarContent() {
   const location = useLocation();
   return (
-    <div className="flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
-      <Link to="/admin" className="mb-7 flex items-center rounded-xl px-3 py-2 transition-colors hover:bg-white/10">
-        <span><span className="block text-sm font-black tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-0.5 block text-xs text-slate-400">Admin workspace</span></span>
+    <div className="workspace-sidebar flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
+      <Link to="/admin" className="mb-7 flex items-center rounded-md px-3 py-2 transition-colors hover:bg-muted">
+        <span><span className="block text-sm font-black tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-0.5 block text-xs text-muted-foreground">Admin workspace</span></span>
       </Link>
       <nav className="space-y-6">
         {navGroups.map((group) => (
           <div key={group.label}>
-            <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">{group.label}</p>
+            <p className="mb-2 px-3 text-xs font-semibold text-muted-foreground">{group.label}</p>
             <div className="space-y-1">
               {group.items.map((item) => {
                 const active = isActivePath(location.pathname, item.to);
@@ -65,8 +66,8 @@ function AdminSidebarContent() {
                     key={item.to}
                     to={item.to}
                     className={cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                      active ? "bg-primary text-primary-foreground shadow-sm" : "text-slate-300 hover:bg-white/10 hover:text-white",
+                      "flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors",
+                      active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
                     <item.icon className="h-4 w-4" />
@@ -79,7 +80,7 @@ function AdminSidebarContent() {
           </div>
         ))}
       </nav>
-      <div className="mt-auto hidden border-t border-white/10 px-3 pt-5 text-xs leading-5 text-slate-500 lg:block">
+      <div className="mt-auto hidden border-t border-border px-3 pt-5 text-xs leading-5 text-muted-foreground lg:block">
         Review growth, unblock organizers, and keep every race moving.
       </div>
     </div>
@@ -102,11 +103,11 @@ export function AdminDashboardLayout({ children }: AdminDashboardLayoutProps) {
   return (
     <div className="min-h-screen bg-muted/30">
       <div className="flex min-h-screen flex-col lg:flex-row">
-        <aside className="hidden shrink-0 bg-slate-950 text-slate-100 lg:block lg:w-72">
+        <aside className="hidden shrink-0 border-r border-transparent bg-[#17253e] text-foreground lg:block lg:w-64">
           <AdminSidebarContent />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card/95 px-4 backdrop-blur sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <MobileNavDrawer title="Admin menu"><AdminSidebarContent /></MobileNavDrawer>
               <div className="min-w-0"><p className="truncate text-xs font-bold uppercase tracking-[0.12em] text-primary">Admin control center</p><p className="mt-0.5 hidden truncate text-sm text-muted-foreground sm:block">Operate the marketplace and support organizers</p></div>
@@ -123,9 +124,10 @@ export function AdminDashboardLayout({ children }: AdminDashboardLayoutProps) {
                   <DropdownMenuItem onClick={() => void handleLogout()} className="text-destructive"><LogOut className="mr-2 h-4 w-4" />Log out</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <div className="border-l border-border pl-1"><ThemeToggle /></div>
             </div>
           </header>
-          <main className="min-w-0 flex-1">{children}</main>
+          <main className="ui-reveal min-w-0 flex-1" data-reveal>{children}</main>
         </div>
       </div>
     </div>

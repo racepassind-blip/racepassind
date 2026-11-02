@@ -44,6 +44,8 @@ export interface OrganizerEventCategory {
   name: string;
   distance: string | null;
   description: string | null;
+  ageMin?: number | null;
+  ageMax?: number | null;
   entryType: "singles" | "doubles" | "team";
   participantsPerEntry: number;
   teamSizeMin?: number | null;
@@ -227,6 +229,7 @@ export interface OrganizerEvent {
   registrationOpen: string | null;
   registrationClose: string | null;
   registrationStatus: "open" | "closed";
+  allowUnder18?: boolean;
   archivedAt: string | null;
   isArchived: boolean;
   participants: number;

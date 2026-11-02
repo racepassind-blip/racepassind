@@ -3,6 +3,7 @@ import { ArrowRight, GitBranch, RefreshCw } from "lucide-react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -118,15 +119,14 @@ const OrganizerEventTournamentBracket = () => {
   return (
     <OrganizerDashboardLayout eventId={event.id}>
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <Button variant="ghost" className="mb-3 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(`/organizer/events/${event.id}`)}>Back to event</Button>
-            <div className="flex flex-wrap items-center gap-2"><p className="text-sm font-semibold text-primary">Tournament bracket</p><Badge variant="outline" className="capitalize">{event.sport.replaceAll("_", " ")}</Badge></div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Bracket map</h1>
-            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">Follow entries across rounds, see recorded winners, and check the court and scheduled time for every match.</p>
-          </div>
-          <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/matches`)}>Schedule matches</Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh</Button></div>
-        </div>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${event.id}`}
+          backLabel="Back to event"
+          eyebrow={<><span>Tournament bracket</span><Badge variant="outline" className="normal-case tracking-normal">{event.sport.replaceAll("_", " ")}</Badge></>}
+          title="Bracket map"
+          description="Follow entries across rounds, see recorded winners, and check the court and scheduled time for every match."
+          actions={<><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/matches`)}>Schedule matches</Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh</Button></>}
+        />
 
         <Card className="border-primary/20 bg-primary/5"><CardContent className="flex gap-3 p-4"><GitBranch className="mt-0.5 h-5 w-5 shrink-0 text-primary" /><div className="text-sm"><p className="font-semibold">Automatic winner advancement</p><p className="mt-1 text-muted-foreground">Complete both matches in a bracket pair and SportPass creates the next-round match automatically. Set its court and time before play begins.</p></div></CardContent></Card>
 

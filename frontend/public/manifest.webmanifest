@@ -7,6 +7,11 @@
   "background_color": "#ffffff",
   "theme_color": "#ff6b00",
   "icons": [
-    { "src": "/sportpass-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "/sp-favicon.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any"
+    }
   ]
 }

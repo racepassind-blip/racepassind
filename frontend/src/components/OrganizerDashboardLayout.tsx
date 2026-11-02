@@ -1,7 +1,8 @@
 import type { ComponentType, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Bell, CalendarDays, ClipboardList, CreditCard, ExternalLink, Gauge, GitBranch, LayoutDashboard, LogOut, Lock, Medal, MessageSquare, Package, ReceiptText, ScanLine, Settings2, Timer, Trophy } from "lucide-react";
+import { BarChart3, Bell, CalendarDays, ClipboardList, CreditCard, ExternalLink, Gauge, GitBranch, LayoutDashboard, LogOut, Lock, Medal, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ReceiptText, ScanLine, Settings2, Timer, Trophy } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { useOrganizerEventDashboard } from "@/hooks/useEvents";
 import { getSportConfig, eventSupportsTournament, isFreeEvent } from "@/data/sportConfig";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/api";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 type OrganizerDashboardLayoutProps = {
   children: ReactNode;
@@ -29,6 +31,13 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("sportpass-organizer-sidebar-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
   const { data: eventDashboard } = useOrganizerEventDashboard(eventId);
   const { data: creditAccounts = [] } = useQuery({
     queryKey: ["organizer-credit-accounts"],
@@ -95,11 +104,24 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     navigate("/");
   };
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
-              <Link to={isAdmin ? "/admin" : "/organizer"} className="mb-6 flex items-center rounded-xl px-3 py-2 transition-colors hover:bg-white/10">
-                <span><span className="block text-sm font-black tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-0.5 block text-xs text-slate-400">{isAdmin ? "Admin event operations" : "Organizer console"}</span></span>
-              </Link>
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("sportpass-organizer-sidebar-collapsed", String(sidebarCollapsed));
+    } catch {
+      // Ignore storage failures; the sidebar still works for the current session.
+    }
+  }, [sidebarCollapsed]);
+
+  const sidebarContent = (collapsed = false) => (
+    <div className={cn("workspace-sidebar flex h-full flex-col lg:sticky lg:top-0 lg:h-screen", collapsed ? "p-3" : "p-4")}>
+              <div className={cn("mb-6 flex items-center", collapsed ? "justify-center" : "justify-between gap-2")}>
+                {!collapsed && <Link to={isAdmin ? "/admin" : "/organizer"} className="min-w-0 rounded-md px-3 py-2 transition-colors hover:bg-muted">
+                  <span><span className="brand-lockup block text-lg font-black leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">{isAdmin ? "Admin event operations" : "Organizer console"}</span></span>
+                </Link>}
+                <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setSidebarCollapsed((current) => !current)} aria-label={collapsed ? "Expand organizer navigation" : "Collapse organizer navigation"} title={collapsed ? "Expand navigation" : "Collapse navigation"}>
+                  {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                </Button>
+              </div>
               <nav className="space-y-1">
                 {availableItems.map((item) => {
                   const basePath = item.to?.split("?")[0];
@@ -109,12 +131,14 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
                       key={item.label}
                       to={item.to ?? "#"}
                       className={cn(
-                        "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                        active ? "bg-primary text-primary-foreground shadow-sm" : "text-slate-300 hover:bg-white/10 hover:text-white",
+                        "flex items-center gap-3 rounded-md py-2.5 text-sm font-medium transition-colors",
+                        collapsed ? "justify-center px-2" : "px-3",
+                        active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
+                      title={collapsed ? item.label : undefined}
                     >
                       <item.icon className="h-4 w-4" />
-                      <span>{item.label}</span>
+                      {!collapsed && <span>{item.label}</span>}
                     </Link>
                   );
                 })}
@@ -128,32 +152,33 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
                       key={item.label}
                       to={item.to ?? "#"}
                       className={cn(
-                        "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-not-allowed",
+                        "flex items-center gap-3 rounded-lg py-2.5 text-sm font-medium transition-colors cursor-not-allowed",
+                        collapsed ? "justify-center px-2" : "px-3",
                         active ? "bg-muted/40 text-muted-foreground" : "text-muted-foreground",
                       )}
                       title="Locked: upgrade to a paid event for full access"
                     >
                       <Lock className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                      <span className="ml-auto text-[10px] text-muted-foreground/60">Locked</span>
+                      {!collapsed && <><span>{item.label}</span><span className="ml-auto text-[10px] text-muted-foreground/60">Locked</span></>}
                     </Component>
                   );
                 })}
               </nav>
-              <div className="mt-6 border-t border-white/10 pt-5">
-                <p className="px-3 pb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">More tools</p>
+              <div className="mt-6 border-t border-border pt-5">
+                {!collapsed && <p className="px-3 pb-2 text-xs font-semibold text-muted-foreground">More tools</p>}
                 <div className="space-y-1">
                   {comingSoonItems.map((item) => (
-                    <div key={item.label} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-500" title="Coming soon">
+                    <div key={item.label} className={cn("flex items-center gap-3 rounded-md py-2.5 text-sm font-medium text-muted-foreground", collapsed ? "justify-center px-2" : "px-3")} title="Coming soon">
                       <item.icon className="h-4 w-4" />
-                      <span>{item.label}</span>
-                      <span className="ml-auto text-[10px]">Soon</span>
+                      {!collapsed && <><span>{item.label}</span><span className="ml-auto text-[10px]">Soon</span></>}
                     </div>
                   ))}
                 </div>
               </div>
-              <div className="mt-auto hidden border-t border-white/10 px-3 pt-5 text-xs leading-5 text-slate-500 lg:block">
+              <div className={cn("mt-auto hidden border-t border-border pt-5 text-xs leading-5 text-muted-foreground lg:block", collapsed ? "px-1 text-center" : "px-3")}>
+                {!collapsed && <>
                 Keep your event operations, registrations, and race-day work in one place.
+                </>}
               </div>
     </div>
   );
@@ -162,18 +187,19 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     <div className="min-h-screen bg-muted/30">
       <div className="flex min-h-screen flex-col lg:flex-row">
         {showNavigation && (
-          <aside className="hidden shrink-0 bg-slate-950 text-slate-100 lg:block lg:w-72">
-            {sidebarContent}
+          <aside className={cn("hidden shrink-0 border-r border-transparent bg-[#111a2d] text-foreground lg:block", sidebarCollapsed ? "lg:w-[4.5rem]" : "lg:w-64")}>
+            {sidebarContent(sidebarCollapsed)}
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card/95 px-4 backdrop-blur sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              {showNavigation && <MobileNavDrawer title="Organizer menu">{sidebarContent}</MobileNavDrawer>}
+              {showNavigation && <MobileNavDrawer title="Organizer menu">{sidebarContent(false)}</MobileNavDrawer>}
               <div className="min-w-0"><p className="truncate text-xs font-bold uppercase tracking-[0.12em] text-primary">{isAdmin ? "Admin event operations" : eventId ? "Event management" : "Organizer workspace"}</p><p className="mt-0.5 hidden truncate text-sm text-muted-foreground sm:block">{isAdmin ? "Manage events without leaving your admin account" : "Plan, publish, and run your events"}</p></div>
             </div>
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <Button asChild variant="ghost" size="sm" className="hidden gap-2 text-muted-foreground sm:flex"><Link to="/"><ExternalLink className="h-4 w-4" /> Public site</Link></Button>
+              <div className="border-l border-border pl-1"><ThemeToggle /></div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="ghost" aria-label="Open account menu" className="h-11 min-w-11 gap-2 px-1.5 sm:px-2"><Avatar className="h-8 w-8"><AvatarFallback className="bg-primary text-xs text-primary-foreground">{initials}</AvatarFallback></Avatar><span className="hidden max-w-36 text-left sm:block"><span className="hidden truncate text-sm font-medium md:block">{user?.name ?? "Organizer"}</span><span className="block truncate text-xs font-semibold text-primary">{creditLabel}</span></span></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">

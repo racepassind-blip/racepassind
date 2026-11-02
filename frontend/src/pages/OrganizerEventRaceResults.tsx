@@ -10,6 +10,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Cloc
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { EventFeatureDisabled } from "@/components/EventFeatureDisabled";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -351,11 +352,15 @@ export default function OrganizerEventRaceResults() {
   return (
     <OrganizerDashboardLayout eventId={eventId}>
       <div className="mx-auto max-w-[1500px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${eventId}`}
+          backLabel="Back to event dashboard"
+          eyebrow="Race results"
+          title={savedResults?.eventName ?? "Results workspace"}
+          description="Enter finish times, calculate rankings, and publish results category by category."
+          actions={<Button variant="outline" className="w-fit gap-2" onClick={() => window.open(`/event/${eventId}/results`, "_blank", "noopener,noreferrer")}><ExternalLink className="h-4 w-4" /> View public results</Button>}
+        />
         <section className="rounded-2xl border bg-card p-5 shadow-sm sm:p-6">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-start gap-3"><Button variant="ghost" size="icon" className="mt-0.5 shrink-0" onClick={() => navigate(`/organizer/events/${eventId}`)} aria-label="Back to event dashboard"><ArrowLeft className="h-4 w-4" /></Button><div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Race results</p><h1 className="mt-1 truncate text-2xl font-black tracking-tight sm:text-3xl">{savedResults?.eventName ?? "Results workspace"}</h1><p className="mt-1 text-sm text-muted-foreground">Enter finish times, calculate rankings, and publish results category by category.</p></div></div>
-            <Button variant="outline" className="w-fit gap-2 lg:ml-4" onClick={() => window.open(`/event/${eventId}/results`, "_blank", "noopener,noreferrer")}><ExternalLink className="h-4 w-4" /> View public results</Button>
-          </div>
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-4 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1.5 capitalize"><Flag className="h-3.5 w-3.5 text-primary" />{sport || "Race event"}</span><span>{categories.length} categor{categories.length === 1 ? "y" : "ies"}</span><span>{publishedCategoryCount} published</span></div>
         </section>
 

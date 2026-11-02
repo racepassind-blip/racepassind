@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -139,10 +140,13 @@ const OrganizerEventCheckpoints = () => {
   return (
     <OrganizerDashboardLayout eventId={eventId}>
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate(`/organizer/events/${eventId}/check-in`)} aria-label="Back to check-in"><ArrowLeft className="h-4 w-4" /></Button>
-          <div><h1 className="text-2xl font-extrabold tracking-tight">Checkpoints</h1><p className="text-sm text-muted-foreground">Configure the physical stations for {eventName || "this event"}. The same participant QR works at every station.</p></div>
-        </div>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${eventId}/check-in`}
+          backLabel="Back to check-in"
+          eyebrow="Event check-in"
+          title="Checkpoints"
+          description={`Configure the physical stations for ${eventName || "this event"}. The same participant QR works at every station.`}
+        />
 
         <Card>
           <CardHeader><CardTitle>Add a checkpoint</CardTitle><CardDescription>Use a descriptive station name and arrange checkpoints in the order participants encounter them.</CardDescription></CardHeader>

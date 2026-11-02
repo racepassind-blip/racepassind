@@ -1,7 +1,7 @@
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { AlertCircle, ArrowLeft, Banknote, BarChart3, CalendarDays, ClipboardList, Copy, Download, Edit3, ExternalLink, Hash, MapPin, MoreHorizontal, Package, Power, RefreshCw, RotateCcw, ScanLine, Timer, Trash2, UserPlus, Users } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -19,6 +19,17 @@ import { useOrganizerEventDashboard, useOrganizerEventOptions } from "@/hooks/us
 import { apiRequest } from "@/lib/api";
 import { eventSupportsTournament, getSportConfig } from "@/data/sportConfig";
 import { buildResultsUrl } from "@/lib/eventCommunication";
+
+function MobileSection({ title, children }: { title: string; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  return <section>
+    <button type="button" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)} className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-left text-sm font-semibold sm:hidden">
+      {title}<span aria-hidden="true">{expanded ? "−" : "+"}</span>
+    </button>
+    <div id={id} className={`${expanded ? "block" : "hidden"} mt-2 sm:mt-0 sm:block`}>{children}</div>
+  </section>;
+}
 
 function formatINR(amountPaise: number) {
   return `₹${(amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -151,6 +162,7 @@ const OrganizerEventDashboard = () => {
   const checkInRecordsRate = registrations.confirmed > 0 ? Math.round((registrations.checkedIn / registrations.confirmed) * 100) : 0;
   const salesPercent = inventory.total > 0 ? Math.round((inventory.sold / inventory.total) * 100) : 0;
   const pendingReviewCount = registrations.pendingVerification;
+  const awaitingPaymentCount = registrations.awaitingPayment;
   const isPastEvent = new Date(`${event.eventEndDate || event.eventDate}T23:59:59`).getTime() < Date.now();
 
   return (
@@ -170,12 +182,12 @@ const OrganizerEventDashboard = () => {
           </div>
         </div>
 
-        <section className="overflow-hidden rounded-xl border bg-card shadow-sm sm:rounded-2xl">
+        <section className="overflow-hidden rounded-xl border border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-card shadow-sm sm:rounded-2xl">
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px]">
             <div className="p-4 sm:p-7 lg:p-8">
               <div className="flex flex-wrap items-center gap-2"><Badge variant={event.status === "published" ? "default" : "secondary"} className="capitalize">{event.status}</Badge><Badge variant={event.registrationStatus === "open" ? "outline" : "secondary"}>{event.registrationStatus === "open" ? "Registration open" : "Registration closed"}</Badge><Badge variant="outline">{isPastEvent ? "Completed" : "Upcoming"}</Badge>{event.eventDate === new Date().toISOString().slice(0, 10) && <Badge variant="outline">Today</Badge>}</div>
               <h1 className="mt-3 break-words text-2xl font-black tracking-tight sm:mt-4 sm:text-4xl">{event.name}</h1>
-              <p className="mt-2 line-clamp-3 max-w-3xl text-sm leading-6 text-muted-foreground sm:mt-3">{event.description || "Track registrations, ticket inventory, and event-day readiness for this event."}</p>
+              <p className="mt-2 hidden max-w-3xl text-sm leading-6 text-muted-foreground sm:mt-3 sm:block">{event.description || "Track registrations, ticket inventory, and event-day readiness for this event."}</p>
               <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground sm:mt-5 sm:gap-x-6 sm:gap-y-3">
                 <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-primary" />{eventDate}</span>
                 <span className="inline-flex items-center gap-2"><MapPin className="h-4 w-4 text-primary" />{location}</span>
@@ -184,12 +196,13 @@ const OrganizerEventDashboard = () => {
               <div className="mt-5 grid grid-cols-2 gap-2 sm:mt-7 sm:flex sm:flex-wrap">
                 <Button className="col-span-2 h-10 justify-center gap-2 sm:h-11 sm:w-auto" onClick={() => navigate(`/organizer/registrations?event_id=${event.id}&status=all`)}><ClipboardList className="h-4 w-4" /> Manage registrations</Button>
                 <Button variant="outline" className="h-10 justify-center gap-2 sm:h-11 sm:w-auto" onClick={() => navigate(`/organizer/events/${event.id}/check-in`)}><ScanLine className="h-4 w-4" /> Check-in</Button>
-                <Button variant="outline" className="h-10 justify-center gap-2 sm:h-11 sm:w-auto" onClick={() => navigate(`/organizer/payments?event_id=${event.id}`)}><Banknote className="h-4 w-4" /> <span className="truncate">Payments</span><span className="hidden sm:inline"> & Settlements</span></Button>
-                <Button variant="outline" className="h-10 justify-center gap-2 sm:h-11 sm:w-auto" onClick={() => navigate(`/organizer/payments?event_id=${event.id}&tab=refunds`)}><RotateCcw className="h-4 w-4" /> Refunds</Button>
-                {!event.isArchived && <Button variant="outline" className="h-10 justify-center gap-2 sm:h-11 sm:w-auto" onClick={() => navigate(`/organizer/events/${event.id}/edit`)}><Edit3 className="h-4 w-4" /> Edit event</Button>}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild><Button variant="outline" className="h-11 w-full justify-center gap-2 sm:w-auto"><MoreHorizontal className="h-4 w-4" /> More actions</Button></DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="w-60">
+                    <DropdownMenuItem onClick={() => navigate(`/organizer/payments?event_id=${event.id}`)}><Banknote className="mr-2 h-4 w-4" />Payments & settlements</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => navigate(`/organizer/payments?event_id=${event.id}&tab=refunds`)}><RotateCcw className="mr-2 h-4 w-4" />Refunds</DropdownMenuItem>
+                    {!event.isArchived && <DropdownMenuItem onClick={() => navigate(`/organizer/events/${event.id}/edit`)}><Edit3 className="mr-2 h-4 w-4" />Edit event</DropdownMenuItem>}
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => void updateRegistrationStatus()}><Power className="mr-2 h-4 w-4" />{event.registrationStatus === "open" ? "Close registration" : "Open registration"}</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => navigate(`/organizer/events/${event.id}/check-in`)}><ScanLine className="mr-2 h-4 w-4" />Check-in matrix</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => navigate(`/organizer/events/${event.id}/checkpoints`)}><ClipboardList className="mr-2 h-4 w-4" />Manage checkpoints</DropdownMenuItem>
@@ -200,7 +213,7 @@ const OrganizerEventDashboard = () => {
                 </DropdownMenu>
               </div>
             </div>
-            <div className="relative min-h-32 overflow-hidden border-t bg-muted sm:min-h-52 xl:min-h-full xl:border-l xl:border-t-0">
+            <div className="relative hidden overflow-hidden border-t bg-muted sm:block sm:min-h-52 xl:min-h-full xl:border-l xl:border-t-0">
               <img src={event.bannerUrl ?? "/placeholder.svg"} alt="" className="absolute inset-0 h-full w-full object-cover" onError={(image) => { image.currentTarget.onerror = null; image.currentTarget.src = "/placeholder.svg"; }} />
               <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/5 to-transparent" />
               <div className="absolute inset-x-5 bottom-5 flex items-end justify-between gap-4 text-white"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/70">Confirmed participants</p><p className="mt-1 text-3xl font-black">{overview.confirmedParticipants.toLocaleString()}</p></div><Badge className="border-white/20 bg-black/45 text-white hover:bg-black/45">{salesPercent}% filled</Badge></div>
@@ -215,19 +228,27 @@ const OrganizerEventDashboard = () => {
           </section>
         )}
 
-        <section className="grid gap-3 rounded-xl border bg-card p-3 shadow-sm sm:grid-cols-3 sm:rounded-2xl sm:p-5">
+        {awaitingPaymentCount > 0 && (
+          <section className="flex flex-col gap-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950 sm:flex-row sm:items-center sm:justify-between dark:border-blue-900/50 dark:bg-blue-950/20 dark:text-blue-100">
+            <div className="flex items-start gap-3"><Banknote className="mt-0.5 h-5 w-5 shrink-0" /><div><p className="font-semibold">{awaitingPaymentCount} {awaitingPaymentCount === 1 ? "registration is" : "registrations are"} awaiting payment</p><p className="mt-1 text-sm text-blue-900/75 dark:text-blue-100/75">Follow up with participants before releasing these reserved places.</p></div></div>
+            <Button variant="outline" className="w-fit shrink-0 border-blue-300 bg-white text-blue-950 hover:bg-blue-100 dark:border-blue-800 dark:bg-transparent dark:text-blue-100" onClick={() => navigate(`/organizer/registrations?event_id=${event.id}&status=awaiting_payment`)}>View unpaid</Button>
+          </section>
+        )}
+
+        <section className="hidden gap-3 rounded-xl border bg-card p-3 shadow-sm sm:grid sm:grid-cols-3 sm:rounded-2xl sm:p-5">
           <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Next priority</p><p className="mt-1 font-semibold">{pendingReviewCount > 0 ? "Review payment references" : registrations.confirmed === 0 ? "Get your first registrations" : isPastEvent ? "Publish final results" : "Prepare event day"}</p></div>
           <div className="flex items-center gap-3"><div className="min-w-0 flex-1"><div className="flex justify-between text-xs"><span className="text-muted-foreground">Registration capacity</span><span className="font-semibold">{salesPercent}%</span></div><Progress className="mt-2" value={salesPercent} /></div></div>
           <div className="flex items-center justify-between gap-3 sm:justify-end"><span className="text-sm text-muted-foreground">{registrations.checkedIn} of {registrations.confirmed} checked in</span><Button size="sm" variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/check-in`)}>Open check-in</Button></div>
         </section>
 
         <div className="grid grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
-          <Card><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Registrations</p><ClipboardList className="h-4 w-4 shrink-0 text-primary sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.totalRegistrationRecords.toLocaleString()}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{overview.signupsToday.toLocaleString()} added today</p></CardContent></Card>
-          <Card><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Confirmed</p><Users className="h-4 w-4 shrink-0 text-blue-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.confirmedParticipants.toLocaleString()}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{registrations.confirmed.toLocaleString()} records</p></CardContent></Card>
-          <Card><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Payments</p><BarChart3 className="h-4 w-4 shrink-0 text-emerald-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.approvedAmountPaise === 0 ? "₹0" : formatINR(overview.approvedAmountPaise)}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{overview.paymentSuccessRate}% success</p></CardContent></Card>
-          <Card><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Check-in</p><ScanLine className="h-4 w-4 shrink-0 text-violet-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.checkInRate}%</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{registrations.checkedIn} of {registrations.confirmed} scanned</p></CardContent></Card>
+          <Card className="transition-shadow hover:shadow-md"><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Registrations</p><ClipboardList className="h-4 w-4 shrink-0 text-primary sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.totalRegistrationRecords.toLocaleString()}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{overview.signupsToday.toLocaleString()} added today</p></CardContent></Card>
+          <Card className="transition-shadow hover:shadow-md"><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Confirmed</p><Users className="h-4 w-4 shrink-0 text-blue-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.confirmedParticipants.toLocaleString()}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{registrations.confirmed.toLocaleString()} records</p></CardContent></Card>
+          <Card className="transition-shadow hover:shadow-md"><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Payments</p><BarChart3 className="h-4 w-4 shrink-0 text-emerald-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.approvedAmountPaise === 0 ? "₹0" : formatINR(overview.approvedAmountPaise)}</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{overview.paymentSuccessRate}% success</p></CardContent></Card>
+          <Card className="transition-shadow hover:shadow-md"><CardContent className="p-3 sm:p-5"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium leading-4 text-muted-foreground sm:text-sm">Check-in</p><ScanLine className="h-4 w-4 shrink-0 text-violet-600 sm:h-5 sm:w-5" /></div><p className="mt-2 text-2xl font-black sm:mt-3 sm:text-3xl">{overview.checkInRate}%</p><p className="mt-1 text-[11px] leading-4 text-muted-foreground sm:text-xs">{registrations.checkedIn} of {registrations.confirmed} scanned</p></CardContent></Card>
         </div>
 
+        <MobileSection title="Categories & ticket inventory">
         <div className="grid gap-6 xl:grid-cols-[1.2fr_1fr]">
           <Card>
             <CardHeader className="flex-row items-start justify-between space-y-0"><div><CardTitle>Registrations by category</CardTitle><CardDescription>Confirmed participant quantity against each category capacity.</CardDescription></div><Users className="h-5 w-5 text-muted-foreground" /></CardHeader>
@@ -246,12 +267,15 @@ const OrganizerEventDashboard = () => {
           </Card>
         </div>
 
+        </MobileSection>
+        <MobileSection title="Sign-up trend · last 30 days">
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0"><div><CardTitle>Sign-up trend</CardTitle><CardDescription>Participant quantity created over the last 30 days. Inactive days remain visible.</CardDescription></div><Badge variant="outline">30 days</Badge></CardHeader>
           <CardContent><ChartContainer config={chartConfig} className="h-[280px] w-full"><AreaChart data={signupTrend} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}><defs><linearGradient id="signup-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="var(--color-quantity)" stopOpacity={0.28} /><stop offset="95%" stopColor="var(--color-quantity)" stopOpacity={0.02} /></linearGradient></defs><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} minTickGap={24} tickFormatter={formatTrendDate} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} width={32} /><ChartTooltip cursor={false} content={<ChartTooltipContent labelFormatter={(value) => formatTrendDate(String(value))} />} /><Area type="monotone" dataKey="quantity" stroke="var(--color-quantity)" strokeWidth={2} fill="url(#signup-fill)" activeDot={{ r: 5 }} /></AreaChart></ChartContainer></CardContent>
         </Card>
 
-        <div className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
+        </MobileSection>
+        <div className="grid gap-4 sm:gap-6 xl:grid-cols-[1.35fr_0.65fr]">
           <Card>
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
               <div className="min-w-0"><CardTitle>Recent registrations</CardTitle><CardDescription>Select a participant to find their registration.</CardDescription></div>
@@ -259,7 +283,7 @@ const OrganizerEventDashboard = () => {
             </CardHeader>
             <CardContent>
               <div className="divide-y md:hidden">
-                {recentRegistrations.map((registration) => <Link key={registration.id} to={`/organizer/registrations?event_id=${event.id}&status=all&registration_reference=${encodeURIComponent(registration.registrationReference)}`} className="block space-y-2 rounded-lg py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {recentRegistrations.slice(0, 3).map((registration) => <Link key={registration.id} to={`/organizer/registrations?event_id=${event.id}&status=all&registration_reference=${encodeURIComponent(registration.registrationReference)}`} className="block space-y-1 rounded-lg py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <p className="break-words font-semibold text-primary">{registration.participant.name}</p>
                   <p className="break-all font-mono text-xs text-muted-foreground">{registration.registrationReference}</p>
                   <p className="break-words text-sm text-muted-foreground">{registration.ticket.category || registration.ticket.name} · {formatDateTime(registration.createdAt)}</p>
@@ -277,6 +301,7 @@ const OrganizerEventDashboard = () => {
             </CardContent>
           </Card>
 
+          <MobileSection title="Event tools & settings">
           <Card>
             <CardHeader><CardTitle>Event tools</CardTitle><CardDescription>Turn on only the participant information this event will use.</CardDescription></CardHeader>
             <CardContent className="grid gap-3">
@@ -291,15 +316,17 @@ const OrganizerEventDashboard = () => {
               <div className="mt-2 rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground"><p className="font-semibold text-foreground">Event-day readiness</p><p className="mt-1">{overview.confirmedParticipants.toLocaleString()} confirmed participants, {overview.checkInRate}% checked in by participant quantity.</p></div>
             </CardContent>
           </Card>
+          </MobileSection>
         </div>
 
+        <MobileSection title="Add-ons & fulfilment">
         <Card id="add-ons" className="scroll-mt-24">
-            <CardHeader className="flex-row items-start justify-between space-y-0">
+          <CardHeader className="flex-col items-stretch justify-between gap-3 space-y-0 sm:flex-row sm:items-start">
               <div>
                 <div className="flex items-center gap-2"><Package className="h-5 w-5 text-primary" /><CardTitle>Add-ons & fulfilment</CardTitle></div>
                 <CardDescription className="mt-1">See what confirmed participants selected so you can prepare food, merchandise, and other extras.</CardDescription>
               </div>
-              <Button size="sm" variant="outline" onClick={() => void exportAddonsCsv()} disabled={exportingAddons || !byAddon?.length} className="gap-2">
+              <Button size="sm" variant="outline" onClick={() => void exportAddonsCsv()} disabled={exportingAddons || !byAddon?.length} className="w-full shrink-0 gap-2 whitespace-normal sm:w-auto">
                 <Download className="h-4 w-4" />{exportingAddons ? "Exporting…" : "Export add-on CSV"}
               </Button>
             </CardHeader>
@@ -375,6 +402,7 @@ const OrganizerEventDashboard = () => {
               </div>}
             </CardContent>
           </Card>
+        </MobileSection>
       </div>
     </OrganizerDashboardLayout>
   );

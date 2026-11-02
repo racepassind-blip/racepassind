@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Clock3, MapPin, MessageCircle, QrCode, Trophy, X } from "lucide-react";
+import { Clock3, Download, MapPin, MessageCircle, QrCode, Trophy, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,6 +23,73 @@ export function RegistrationStatusBadge({ status }: { status: string }) {
       <StatusIcon className="h-3.5 w-3.5" />
       {details.label}
     </Badge>
+  );
+}
+
+export function TicketPreviewDialog({
+  registration,
+  open,
+  onOpenChange,
+}: {
+  registration: ParticipantRegistration;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [downloadingTicket, setDownloadingTicket] = useState(false);
+  const participantNames = registration.participants?.map((member) => member.participant.name).join(" · ") || registration.participantName;
+  const canDownload = ["confirmed", "checked_in"].includes(registration.status);
+
+  const downloadTicket = async () => {
+    setDownloadingTicket(true);
+    try {
+      await downloadApiFile(`/registrations/${registration.id}/ticket.pdf`, `sportpass-ticket-${registration.registrationReference}.pdf`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not download the ticket PDF");
+    } finally {
+      setDownloadingTicket(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-xl border-primary/20 bg-background p-5 sm:max-w-lg sm:p-6">
+        <DialogHeader className="border-b border-border pb-4">
+          <div className="flex items-start justify-between gap-3 pr-6">
+            <div className="min-w-0">
+              <DialogTitle className="break-words text-xl">{registration.event.name}</DialogTitle>
+              <DialogDescription className="mt-1">{formatRegistrationDate(registration.event.date)} · {registration.event.location}</DialogDescription>
+            </div>
+            <RegistrationStatusBadge status={registration.status} />
+          </div>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl border bg-card p-4 text-sm">
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Registration reference</p><p className="mt-1 break-words font-mono font-semibold">{registration.registrationReference}</p></div>
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Participants</p><p className="mt-1 break-words font-medium">{participantNames}</p></div>
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Ticket</p><p className="mt-1 font-medium">{registration.ticketType.name}</p></div>
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Payment</p><p className="mt-1 font-medium capitalize">{registration.paymentStatus.replaceAll("_", " ")}</p></div>
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Amount</p><p className="mt-1 font-semibold text-primary">{formatRegistrationAmount(registration.amountPaise, registration.currency)}</p></div>
+            <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Check-in</p><p className="mt-1 font-medium">{registration.checkInStatus === "checked_in" ? "Checked in" : "Not checked in"}</p></div>
+          </div>
+
+          {registration.ticket && registration.paymentStatus !== "refunded" ? (
+            <div className="rounded-xl border-2 border-primary/20 bg-white p-5 text-center">
+              <p className="mb-3 flex items-center justify-center gap-2 text-sm font-semibold text-foreground"><QrCode className="h-4 w-4 text-primary" />Show this QR code at check-in</p>
+              <img src={registration.ticket.qrDataUrl} alt={`QR ticket for ${registration.event.name}`} className="mx-auto h-auto w-56 max-w-full rounded-lg" />
+              <p className="mt-3 text-xs text-muted-foreground">Keep this QR private and show it only at event check-in.</p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-accent/20 bg-accent/5 p-4 text-center text-sm text-muted-foreground">Your QR ticket will appear here once the registration is confirmed.</div>
+          )}
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button asChild variant="outline" className="h-11 flex-1"><Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event details</Link></Button>
+            {canDownload && <Button onClick={() => void downloadTicket()} disabled={downloadingTicket} className="h-11 flex-1 gap-2"><Download className="h-4 w-4" />{downloadingTicket ? "Preparing PDF…" : "Download ticket PDF"}</Button>}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -103,6 +171,7 @@ export function ParticipantRegistrationCard({
       : "Not checked in";
 
   const [showRefundForm, setShowRefundForm] = useState(false);
+  const [ticketDialogOpen, setTicketDialogOpen] = useState(false);
   const [refundReason, setRefundReason] = useState("");
   const [refundComments, setRefundComments] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -149,7 +218,8 @@ export function ParticipantRegistrationCard({
   };
 
   return (
-    <Card className="overflow-hidden rounded-2xl shadow-sm">
+    <>
+      <Card className="overflow-hidden rounded-lg">
       <CardHeader className="space-y-3 p-4 sm:p-6">
         <div className="flex flex-col items-start gap-4 sm:flex-row sm:flex-wrap sm:justify-between sm:gap-3">
           <div className="min-w-0">
@@ -167,7 +237,8 @@ export function ParticipantRegistrationCard({
           </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
             <RegistrationStatusBadge status={["refunded", "partially_refunded"].includes(registration.paymentStatus) ? registration.paymentStatus : registration.status} />
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+              {registration.ticketType?.name && <Button size="sm" className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 sm:min-w-0 sm:flex-none" onClick={() => setTicketDialogOpen(true)}><QrCode className="h-3.5 w-3.5" /> View ticket</Button>}
               <Button asChild size="sm" variant="outline" className="w-full gap-1.5 sm:w-auto">
                 <Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event</Link>
               </Button>
@@ -181,10 +252,10 @@ export function ParticipantRegistrationCard({
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4 p-4 sm:space-y-5 sm:p-6">
+      <CardContent className="space-y-3 p-4 sm:space-y-5 sm:p-6">
         {registration.paymentStatus === "refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Fully refunded. This ticket is no longer valid for check-in.</p>}
         {registration.paymentStatus === "partially_refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Part of your payment has been refunded. Your registration remains active.</p>}
-        <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted/30 p-3.5 text-sm [&_p]:break-words sm:gap-4 sm:p-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-y bg-muted/20 p-3 text-sm [&_p]:break-words sm:gap-4 sm:border sm:rounded-lg sm:p-4">
           <div>
             <p className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Registration reference</p>
             <p className="mt-1 break-words text-sm font-mono font-semibold sm:text-base">{registration.registrationReference}</p>
@@ -227,7 +298,7 @@ export function ParticipantRegistrationCard({
           </Button>
         )}
         {registration.ticket && registration.paymentStatus !== "refunded" && (
-          <div className="border-t border-dashed pt-5 text-center">
+          <div className="border-t pt-5 text-center">
             <p className="mb-3 flex items-center justify-center gap-2 text-sm font-semibold">
               <QrCode className="h-4 w-4 text-accent" />Event ticket QR
             </p>
@@ -380,7 +451,9 @@ export function ParticipantRegistrationCard({
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+      <TicketPreviewDialog registration={registration} open={ticketDialogOpen} onOpenChange={setTicketDialogOpen} />
+    </>
   );
 }

@@ -4,8 +4,6 @@ self.addEventListener("push", (event) => {
   const title = data.title || "SportPass India";
   const options = {
     body: data.body || "There is a new event update.",
-    icon: "/sportpass-mark.svg",
-    badge: "/sportpass-mark.svg",
     tag: data.tag || "sportpass-event-update",
     data: { url: data.url || "/" },
     requireInteraction: false,

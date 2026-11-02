@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import OrganizerScoringConfig from "@/components/OrganizerScoringConfig";
 import TeamScoringConfig from "@/components/TeamScoringConfig";
 import TournamentSetupGuide from "@/components/TournamentSetupGuide";
@@ -195,18 +196,14 @@ const OrganizerEventTournament = () => {
   return (
     <OrganizerDashboardLayout eventId={event.id}>
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <section className="rounded-2xl border bg-card p-5 shadow-sm sm:p-7">
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-            <div className="min-w-0">
-              <Button variant="ghost" className="mb-4 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(`/organizer/events/${event.id}`)}>Back to event</Button>
-              <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold text-primary">Tournament setup</span><Badge variant="outline" className="capitalize">{event.sport.replaceAll("_", " ")}</Badge></div>
-              <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Build your tournament</h1>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Set up the structure once, then move into matches and scoring when your event is ready to run.</p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted-foreground"><span className="flex items-center gap-2"><Trophy className="h-4 w-4 text-primary" />{event.name}</span><span className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-primary" />{eventDateLabel}</span></div>
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row lg:shrink-0"><TournamentSetupGuide eventId={event.id} initialFormat={tournamentFormat} /><Button asChild className="gap-2"><Link to={`/organizer/events/${event.id}/tournament/matches`}>Open matches <ArrowRight className="h-4 w-4" /></Link></Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh data</Button></div>
-          </div>
-        </section>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${event.id}`}
+          backLabel="Back to event"
+          eyebrow={<><span>Tournament setup</span><Badge variant="outline" className="normal-case tracking-normal">{event.sport.replaceAll("_", " ")}</Badge></>}
+          title="Build your tournament"
+          description={<>Set up the structure once, then move into matches and scoring when your event is ready to run.<span className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-normal normal-case tracking-normal text-muted-foreground"><span className="flex items-center gap-2"><Trophy className="h-4 w-4 text-primary" />{event.name}</span><span className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-primary" />{eventDateLabel}</span></span></>}
+          actions={<div className="flex flex-col gap-2 sm:flex-row lg:shrink-0"><TournamentSetupGuide eventId={event.id} initialFormat={tournamentFormat} /><Button asChild className="gap-2"><Link to={`/organizer/events/${event.id}/tournament/matches`}>Open matches <ArrowRight className="h-4 w-4" /></Link></Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh data</Button></div>}
+        />
 
         <section className="grid gap-3 sm:grid-cols-3" aria-label="Tournament setup progress">
           {setupSteps.map((step, index) => <Card key={step.label} className={step.complete ? "border-primary/25 bg-primary/[0.03]" : ""}><CardContent className="flex items-center gap-3 p-4"><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${step.complete ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{step.complete ? <CheckCircle2 className="h-5 w-5" /> : <span className="text-sm font-bold">{index + 1}</span>}</div><div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{step.label}</p><p className="mt-0.5 text-sm font-semibold">{step.value} <span className="font-normal text-muted-foreground">{step.detail}</span></p></div></CardContent></Card>)}

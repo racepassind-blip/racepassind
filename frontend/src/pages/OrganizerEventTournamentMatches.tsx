@@ -1,6 +1,7 @@
 import { useNavigate, useParams } from "react-router-dom";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import OrganizerEventMatches from "@/components/OrganizerEventMatches";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,15 +57,14 @@ const OrganizerEventTournamentMatches = () => {
   return (
     <OrganizerDashboardLayout eventId={event.id}>
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <Button variant="ghost" className="mb-3 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(`/organizer/events/${event.id}`)}>Back to event</Button>
-            <div className="flex flex-wrap items-center gap-2"><p className="text-sm font-semibold text-primary">{event.name}</p><Badge variant="outline" className="capitalize">{event.sport.replaceAll("_", " ")}</Badge></div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Matches</h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">Plan who plays, where they play, and when. Keep every court and player on schedule.</p>
-          </div>
-          <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/scoring`)}>Record scores</Button><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament`)}>Courts & rounds</Button></div>
-        </div>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${event.id}`}
+          backLabel="Back to event"
+          eyebrow={<><span>{event.name}</span><Badge variant="outline" className="normal-case tracking-normal">{event.sport.replaceAll("_", " ")}</Badge></>}
+          title="Matches"
+          description="Plan who plays, where they play, and when. Keep every court and player on schedule."
+          actions={<><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/scoring`)}>Record scores</Button><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament`)}>Courts & rounds</Button></>}
+        />
         {isLoadingCourts ? <p className="py-8 text-center text-sm text-muted-foreground">Loading courts and schedule…</p> : isCourtsError ? <div role="alert" className="rounded-xl border p-6"><p>We couldn’t load the courts for this event.</p><Button variant="outline" className="mt-3" onClick={() => void refetchCourts()}>Try again</Button></div> : <OrganizerEventMatches eventId={event.id} categories={event.categories} courts={courts} supportsTournament={supportsTournament} tournamentFormat={event.sportConfig?.tournament_format ?? "knockout"} />}
       </div>
     </OrganizerDashboardLayout>

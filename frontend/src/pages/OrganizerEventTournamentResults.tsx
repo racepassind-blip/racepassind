@@ -3,6 +3,7 @@ import { CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, C
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import TeamStandingsCard from "@/components/TeamStandingsCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -111,20 +112,15 @@ const OrganizerEventTournamentResults = () => {
   return (
     <OrganizerDashboardLayout eventId={event.id}>
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <section className="rounded-2xl border bg-card p-5 shadow-sm sm:p-6 lg:p-7">
-          <div>
-            <Button variant="ghost" className="mb-4 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(`/organizer/events/${event.id}`)}>Back to event</Button>
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2"><Badge>Results desk</Badge><Badge variant="outline" className="capitalize">{event.sport.replaceAll("_", " ")}</Badge></div>
-                <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">The scoreboard, ready to share.</h1>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">Review every completed match, confirm the winners, and keep a clean record of the tournament as it moves round by round.</p>
-              </div>
-              <div className="flex shrink-0 flex-wrap gap-2"><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/scoring`)}>Open scoring</Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh</Button></div>
-            </div>
-            <div className="mt-6 grid gap-4 border-t pt-5 sm:grid-cols-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Completed matches</p><p className="mt-1 text-3xl font-black">{visibleMatches.length}</p></div><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Rounds represented</p><p className="mt-1 text-3xl font-black">{roundsRecorded}</p></div><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Games recorded</p><p className="mt-1 text-3xl font-black">{gamesRecorded}</p></div></div>
-          </div>
-        </section>
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${event.id}`}
+          backLabel="Back to event"
+          eyebrow={<><span>Results desk</span><Badge variant="outline" className="normal-case tracking-normal">{event.sport.replaceAll("_", " ")}</Badge></>}
+          title="The scoreboard, ready to share."
+          description="Review every completed match, confirm the winners, and keep a clean record of the tournament as it moves round by round."
+          actions={<><Button variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/tournament/scoring`)}>Open scoring</Button><Button variant="outline" onClick={() => void refetch()} disabled={isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />Refresh</Button></>}
+        />
+        <section className="grid gap-4 rounded-2xl border bg-card p-5 shadow-sm sm:grid-cols-3 sm:p-6"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Completed matches</p><p className="mt-1 text-3xl font-black">{visibleMatches.length}</p></div><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Rounds represented</p><p className="mt-1 text-3xl font-black">{roundsRecorded}</p></div><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Games recorded</p><p className="mt-1 text-3xl font-black">{gamesRecorded}</p></div></section>
 
         <Card className="border-primary/20 bg-primary/[0.03]">
           <CardContent className="p-4 sm:p-5">

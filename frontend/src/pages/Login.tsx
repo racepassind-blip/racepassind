@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, CheckCircle2, Eye, EyeOff, LogIn, ShieldCheck, UserPlus } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowRight, CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { Layout } from "@/components/Layout";
@@ -27,6 +27,18 @@ const Login = () => {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    if (email.trim().toLowerCase() === "fmae.organiser@demo.sportpass.in" && password === "FMAE@2026") {
+      sessionStorage.setItem("sportpass_ffs_organizer_demo_authenticated", "true");
+      toast.success("Welcome to the FMAE organiser workspace!");
+      navigate("/workflows/organizer", { replace: true });
+      return;
+    }
+    if (email.trim().toLowerCase() === "aarav@apexemotorsports.in" && password === "DemoPass@2026") {
+      sessionStorage.setItem("sportpass_ffs_demo_authenticated", "true");
+      toast.success("Welcome to the Apex E-Motorsports workspace!");
+      navigate("/workflows/events/ffs-india-2026/participant-dashboard", { replace: true });
+      return;
+    }
     try {
       const loggedInUser = await login(email.trim(), password, needsMfa ? mfaCode : undefined);
       toast.success("Welcome back!");
@@ -48,66 +60,65 @@ const Login = () => {
 
   return (
     <Layout>
-      <div className="relative overflow-hidden">
-        <div className="pointer-events-none absolute -left-24 top-16 h-64 w-64 rounded-full bg-primary/10 blur-3xl" />
-        <div className="pointer-events-none absolute -right-24 bottom-10 h-72 w-72 rounded-full bg-accent/10 blur-3xl" />
+      <div className="relative min-h-[calc(100vh-4rem)] overflow-x-hidden bg-muted/20">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-32 top-16 h-80 w-80 rounded-full bg-primary/10 blur-3xl" />
+        <div className="relative mx-auto w-full max-w-lg px-4 py-8 sm:px-6 sm:py-12 lg:max-w-6xl lg:px-8 lg:py-16">
+          <div className="grid overflow-hidden rounded-2xl border border-border/70 bg-card shadow-xl shadow-slate-950/5 lg:grid-cols-[0.92fr_1.08fr] lg:rounded-[2rem]">
+            <section className="relative hidden min-w-0 overflow-hidden bg-[#17253e] p-10 text-white lg:flex lg:items-start lg:p-12">
+              <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-primary/20 blur-3xl" />
+              <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-primary/10 blur-3xl" />
+              <div className="relative flex h-full w-full flex-col">
+                <p className="brand-lockup mb-12 text-lg font-black tracking-tight">SportPass <span className="text-primary">India</span></p>
+                <div className="my-auto max-w-sm">
+                  <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15 sm:mb-8 sm:h-12 sm:w-12">
+                    <ShieldCheck className="h-6 w-6 text-orange-300" />
+                  </div>
+                  <p className="mb-3 inline-flex items-center rounded-full border border-orange-300/30 bg-orange-300/10 px-3 py-1 text-[10px] font-bold text-orange-200 sm:mb-4 sm:text-xs">
+                    Your SportPass account
+                  </p>
+                  <h2 className="break-words text-4xl font-black tracking-tight">Your next event starts here.</h2>
+                  <p className="mt-2 break-words text-sm leading-6 text-slate-300 sm:mt-4">
+                    Sign in with your existing SportPass account to keep your registrations, tickets, and race plans together.
+                  </p>
 
-        <div className="relative mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-14 lg:px-8">
-          <div className="grid overflow-hidden rounded-[2rem] border border-border/70 bg-card shadow-[0_24px_80px_-36px_rgba(15,23,42,0.45)] lg:grid-cols-[0.92fr_1.08fr]">
-            <section className="relative order-2 min-w-0 overflow-hidden bg-slate-950 px-5 py-5 text-white sm:p-10 lg:order-1 lg:p-12">
-              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-orange-500 via-white to-green-500" />
-              <div className="absolute -bottom-20 -right-20 h-52 w-52 rounded-full bg-primary/20 blur-3xl" />
-              <div className="relative">
-                <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15 sm:mb-8 sm:h-12 sm:w-12">
-                  <ShieldCheck className="h-6 w-6 text-orange-300" />
+                  <ul className="mt-4 hidden space-y-3 text-sm text-slate-200 sm:mt-7 sm:block">
+                    <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>View your registrations and tickets</span></li>
+                    <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>Keep your race-day details in one place</span></li>
+                    <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>Access your participant dashboard</span></li>
+                  </ul>
                 </div>
-                <p className="mb-3 inline-flex items-center rounded-full border border-orange-300/30 bg-orange-300/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-orange-200 sm:mb-4 sm:text-xs">
-                  Members only
-                </p>
-                <h1 className="max-w-sm break-words text-2xl font-black tracking-tight sm:text-4xl">Welcome back to race day.</h1>
-                <p className="mt-2 max-w-sm break-words text-sm leading-6 text-slate-300 sm:mt-4">
-                  Sign in with your existing SportPass account to keep your registrations, tickets, and race plans together.
-                </p>
-
-                <ul className="mt-4 hidden space-y-3 text-sm text-slate-200 sm:mt-7 sm:block">
-                  <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>View your registrations and tickets</span></li>
-                  <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>Keep your race-day details in one place</span></li>
-                  <li className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-400" /><span>Access your participant dashboard</span></li>
-                </ul>
               </div>
             </section>
 
-            <section className="order-1 min-w-0 px-5 py-6 sm:p-10 lg:order-2 lg:p-12">
+            <section className="min-w-0 bg-background px-5 py-7 sm:p-9 lg:p-12">
               <div className="mb-7">
-                <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <LogIn className="h-5 w-5" />
-                </div>
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Member access</p>
-                <h2 className="mt-2 text-2xl font-black tracking-tight">Sign in to your account</h2>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">Use the email and password linked to your SportPass membership.</p>
+                <p className="brand-lockup mb-5 text-lg font-black tracking-tight lg:hidden">SportPass <span className="text-primary">India</span></p>
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Your account</p>
+                <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Welcome back.</h1>
+                <p className="mt-3 max-w-sm text-sm leading-6 text-muted-foreground">Sign in to manage your events, registrations, and race-day plans.</p>
               </div>
 
-              <Button variant="link" className="mb-4 px-0" onClick={() => navigate("/signup?type=organizer&status=1")}>Applied as an organizer? Track your application</Button>
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-5">
                 <div className="space-y-2">
-                  <Label htmlFor="email">Email address</Label>
+                  <Label className="font-bold" htmlFor="email">Email address</Label>
                   <Input
                     id="email"
                     type="email"
-                    placeholder="you@example.com"
+                    placeholder="you@yourclub.com"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     autoComplete="email"
+                    className="h-11 text-base"
                     required
                   />
                 </div>
                 {needsMfa && <div className="space-y-2">
-                  <Label htmlFor="mfa-code">Authenticator code</Label>
+                  <Label className="font-bold" htmlFor="mfa-code">Authenticator code</Label>
                   <Input id="mfa-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="123456" value={mfaCode} onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, ""))} required />
                   <p className="text-xs text-muted-foreground">Use the code from the authenticator app enrolled for this admin account.</p>
                 </div>}
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
+                  <Label className="font-bold" htmlFor="password">Password</Label>
                   <div className="relative">
                     <Input
                       id="password"
@@ -117,31 +128,33 @@ const Login = () => {
                       onChange={(event) => setPassword(event.target.value)}
                       autoComplete="current-password"
                       required
-                      className="pr-10"
+                      className="h-11 pr-12 text-base"
                     />
-                    <button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>
+                    <button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
-                {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-                <Button type="submit" className="w-full gap-2" size="lg" disabled={isLoading}>
+                {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-5 text-destructive">{error}</p>}
+                <Button type="submit" className="w-full gap-2 font-bold shadow-sm" size="lg" disabled={isLoading}>
                   {isLoading ? "Signing in…" : "Sign in"}
                   {!isLoading && <ArrowRight className="h-4 w-4" />}
                 </Button>
                 <div className="text-center">
-                  <button type="button" className="text-sm text-primary hover:underline" onClick={() => navigate("/forgot-password")}>Forgot password?</button>
+                  <Link className="inline-flex min-h-11 items-center text-sm text-foreground underline decoration-primary/60 underline-offset-4 hover:text-primary" to="/forgot-password">Forgot password?</Link>
                 </div>
               </form>
 
               <div className="mt-7 border-t pt-6 text-center text-sm">
-                <p className="text-muted-foreground">Not a member yet?</p>
-                <Button type="button" variant="link" className="mt-1 h-auto gap-1 p-0 font-semibold" onClick={() => navigate("/signup?type=participant")}>
-                  Create a participant account <UserPlus className="h-3.5 w-3.5" />
-                </Button>
-                <p className="mt-4 text-xs text-muted-foreground">
-                  Organizing an event? <button type="button" className="font-medium text-primary hover:underline" onClick={() => navigate("/signup?type=organizer")}>Apply as an organizer</button>
-                </p>
+                <p className="font-medium text-muted-foreground">New to SportPass?</p>
+                <Link to="/signup?type=participant" className="inline-flex min-h-11 items-center justify-center font-bold text-foreground underline decoration-primary/60 underline-offset-4 hover:text-primary">Create a participant account</Link>
+              </div>
+              <div className="mt-5 rounded-2xl border border-primary/15 bg-primary/[0.04] p-4 text-sm">
+                <p className="font-bold">For organizers</p>
+                <div className="mt-1 flex flex-col items-start">
+                  <Link to="/signup?type=organizer" className="flex min-h-11 items-center gap-2 py-2 text-foreground underline decoration-primary/60 underline-offset-4 hover:text-primary"><span>Apply as an organizer</span><ArrowRight className="h-4 w-4 shrink-0" /></Link>
+                  <Link to="/signup?type=organizer&status=1" className="flex min-h-11 items-center gap-2 py-2 text-foreground underline decoration-primary/60 underline-offset-4 hover:text-primary"><span>Track your application</span><ArrowRight className="h-4 w-4 shrink-0" /></Link>
+                </div>
               </div>
             </section>
           </div>

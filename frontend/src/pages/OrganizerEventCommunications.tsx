@@ -3,6 +3,7 @@ import { ArrowLeft, Bell, Mail, MessageSquare, RefreshCw } from "lucide-react";
 
 import { EventCommunicationPanel } from "@/components/EventCommunicationPanel";
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,21 +54,20 @@ const OrganizerEventCommunications = () => {
   return (
     <OrganizerDashboardLayout eventId={event.id}>
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <Button variant="ghost" className="mb-3 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(`/organizer/events/${event.id}`)}><ArrowLeft className="h-4 w-4" /> Back to event</Button>
-            <div className="flex flex-wrap items-center gap-2"><p className="text-sm font-semibold text-primary">Event communications</p><Badge variant={event.registrationStatus === "open" ? "outline" : "secondary"}>{event.registrationStatus === "open" ? "Registration open" : "Registration closed"}</Badge></div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">Share {event.name}</h1>
-            <p className="mt-2 max-w-3xl text-sm text-muted-foreground">Use the event-specific registration link and ready-made WhatsApp message whenever you need to invite participants.</p>
-          </div>
-          <div className="flex items-center gap-2">
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${event.id}`}
+          backLabel="Back to event"
+          eyebrow={<><span>Event communications</span><Badge variant={event.registrationStatus === "open" ? "outline" : "secondary"} className="normal-case tracking-normal">{event.registrationStatus === "open" ? "Registration open" : "Registration closed"}</Badge></>}
+          title={`Share ${event.name}`}
+          description="Use the event-specific registration link and ready-made WhatsApp message whenever you need to invite participants."
+          actions={<div className="flex w-full items-center gap-2 sm:w-auto">
             <Select value={event.id} onValueChange={(value) => navigate(`/organizer/events/${value}/communications`)}>
               <SelectTrigger className="w-full bg-card sm:w-[280px]" aria-label="Select event"><SelectValue placeholder="Select event" /></SelectTrigger>
               <SelectContent>{eventOptions.map((option) => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}</SelectContent>
             </Select>
             <Button variant="outline" size="icon" onClick={() => void refetch()} disabled={isFetching} aria-label="Refresh communications"><RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} /></Button>
-          </div>
-        </div>
+          </div>}
+        />
 
         <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-start gap-3"><Bell className="mt-0.5 h-5 w-5 shrink-0 text-primary" /><div><p className="font-semibold">Keep participants up to date</p><p className="mt-1 text-sm text-muted-foreground">Publish durable event updates on a public page that participants can check anytime.</p></div></div><Button variant="outline" className="shrink-0" onClick={() => navigate(`/organizer/events/${event.id}/announcements`)}>Manage announcements</Button></CardContent></Card>
 

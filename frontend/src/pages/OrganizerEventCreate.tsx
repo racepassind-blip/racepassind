@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Calculator, CalendarIcon, Check, CircleHelp, Cli
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { EventShareDialog } from "@/components/EventShareDialog";
 import { LocationPicker } from "@/components/LocationPicker";
 import { Button } from "@/components/ui/button";
@@ -171,6 +172,7 @@ interface OrganizerEventResponse {
   whatsappGroupUrl: string | null;
   maxParticipants: number;
   waitlistEnabled: boolean;
+  allowUnder18?: boolean;
   rules: string[];
   schedule: ScheduleItem[];
   fieldConfig: EventFieldConfig;
@@ -308,6 +310,7 @@ const OrganizerEventCreate = () => {
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [maxParticipants, setMaxParticipants] = useState("1000");
   const [waitlistEnabled, setWaitlistEnabled] = useState(false);
+  const [allowUnder18, setAllowUnder18] = useState(false);
   const [waitlistOfferWindow, setWaitlistOfferWindow] = useState<"30" | "60" | "until_close">("30");
   const [upiId, setUpiId] = useState("");
   const [payeeName, setPayeeName] = useState("");
@@ -634,6 +637,7 @@ const OrganizerEventCreate = () => {
         })));
         setMaxParticipants(String(event.maxParticipants));
         setWaitlistEnabled(Boolean(event.waitlistEnabled));
+        setAllowUnder18(Boolean(event.allowUnder18));
         setWaitlistOfferWindow((event.waitlistOfferWindow as "30" | "60" | "until_close") ?? "30");
         setUpiId(event.paymentSettings?.upiId ?? "");
         setPayeeName(event.paymentSettings?.payeeName ?? "");
@@ -1148,6 +1152,7 @@ const OrganizerEventCreate = () => {
         max_participants: participantLimit,
         waitlist_enabled: waitlistEnabled,
         waitlist_offer_window: waitlistOfferWindow,
+        allow_under_18: allowUnder18,
         rules: normalizedRules,
         schedule: normalizedSchedule,
         field_config: fieldConfig,
@@ -1276,14 +1281,13 @@ const OrganizerEventCreate = () => {
     <OrganizerDashboardLayout eventId={eventId} showNavigation={Boolean(eventId)}>
       <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-10 sm:px-6 lg:px-8">
         {isLoadingEvent ? <p className="py-20 text-center text-muted-foreground">Loading event…</p> : <>
-        <div className="mb-6 flex items-start gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/organizer")} aria-label="Back to organizer dashboard"><ArrowLeft className="h-4 w-4" /></Button>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Step {currentStep + 1} of {wizardSteps.length}</p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight">{eventId ? "Edit event" : "Create an event"}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{wizardSteps[currentStep].description}. Your changes are checked before you move to the next step.</p>
-          </div>
-        </div>
+        <WorkspacePageHeader
+          backTo="/organizer"
+          backLabel="Back to organizer dashboard"
+          eyebrow={`Step ${currentStep + 1} of ${wizardSteps.length}`}
+          title={eventId ? "Edit event" : "Create an event"}
+          description={`${wizardSteps[currentStep].description}. Your changes are checked before you move to the next step.`}
+        />
 
         {!eventId && <div className="mb-6 flex flex-col gap-3 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold">What are you selling?</p><p className="mt-1 text-sm text-muted-foreground">Continue here for event tickets and participant registration. Use a product storefront for breakfast, jerseys, or merchandise without tickets.</p></div><Button type="button" variant="outline" className="shrink-0 gap-2" onClick={() => navigate("/organizer/products")}><Shirt className="h-4 w-4" /> Sell products instead</Button></div>}
 
@@ -1346,6 +1350,13 @@ const OrganizerEventCreate = () => {
               <div className="space-y-2 sm:col-span-2"><div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="event-description">Event description *</Label><Button type="button" variant="outline" size="sm" onClick={() => void handleRewriteDescription()} disabled={rewritingDescription || description.trim().length < 3} className="gap-2 border-primary/30 text-primary hover:bg-primary/5"><Sparkles className="h-4 w-4" />{rewritingDescription ? "AI is working…" : "Rewrite with AI"}</Button></div><Textarea id="event-description" value={description} onChange={(e) => { descriptionRevisionRef.current += 1; setDescription(e.target.value); setDescriptionSuggestion(null); setDescriptionSuggestionUsedOriginal(false); }} placeholder="Write the event details in your own words. AI will only use the information you provide." />{rewritingDescription ? <div className="rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 via-background to-sky-50 p-4 shadow-sm dark:border-violet-500/30 dark:from-violet-950/30 dark:to-sky-950/20" role="status" aria-live="polite"><div className="flex items-center gap-2 text-sm font-semibold text-violet-700 dark:text-violet-300"><span className="rounded-full bg-violet-600 p-1 text-white"><Sparkles className="h-3.5 w-3.5" /></span><Loader2 className="h-4 w-4 animate-spin" />{AI_REWRITE_STAGES[rewriteStage]}</div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-violet-200/70 dark:bg-violet-900/70"><div className="h-full w-1/3 animate-pulse rounded-full bg-gradient-to-r from-violet-500 to-sky-500" /></div><div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />Working for {rewriteElapsedSeconds}s</div></div> : <p className="text-xs text-muted-foreground">AI improves clarity using only the details you provide. Review every fact before applying.</p>}{descriptionSuggestion && <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-background to-sky-50 p-4 shadow-sm dark:border-emerald-500/30 dark:from-emerald-950/30 dark:to-sky-950/20"><div className="flex items-center gap-2"><span className="rounded-full bg-emerald-600 p-1 text-white"><Sparkles className="h-3.5 w-3.5" /></span><p className="text-sm font-semibold text-emerald-800 dark:text-emerald-200">{descriptionSuggestionUsedOriginal ? "Original text kept" : "AI suggestion ready"}</p>{!descriptionSuggestionUsedOriginal && <span className="rounded-full border border-amber-300/70 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-300">Beta</span>}</div><p className="mt-2 text-xs leading-5 text-muted-foreground">{descriptionSuggestionUsedOriginal ? "The AI could not safely improve this text without changing its facts. Please edit the wording and try again." : "Please check names, dates, prices and locations before using it."}</p><p className="mt-3 whitespace-pre-wrap rounded-lg border border-emerald-100 bg-background/80 p-3 text-sm leading-6 text-foreground dark:border-emerald-900/60">{descriptionSuggestion}</p><div className="mt-4 flex flex-wrap gap-2">{!descriptionSuggestionUsedOriginal && <Button type="button" size="sm" className="gap-2 bg-emerald-600 hover:bg-emerald-700" onClick={() => { setDescription(descriptionSuggestion); setDescriptionSuggestion(null); }}><Check className="h-4 w-4" />Use suggestion</Button>}<Button type="button" size="sm" variant="outline" onClick={() => { setDescriptionSuggestion(null); setDescriptionSuggestionUsedOriginal(false); }}>Keep my text</Button></div></div>}</div>
               <div className="space-y-2"><Label>Sport *</Label><Select value={sport} onValueChange={handleSportChange}><SelectTrigger><SelectValue placeholder="Select sport" /></SelectTrigger><SelectContent>{sports.map((sportOption) => <SelectItem key={sportOption.value} value={sportOption.value}>{sportOption.label}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-3 rounded-xl border bg-muted/20 p-4 text-sm sm:col-span-2"><div className="flex items-start justify-between gap-3"><label className="flex items-start gap-3"><input aria-label="Enable waiting list" type="checkbox" className="mt-1" checked={waitlistEnabled} onChange={(event) => setWaitlistEnabled(event.target.checked)} /><span><strong>Enable waiting list</strong><span className="block text-xs leading-5 text-muted-foreground">Let people join a queue when the event or a selected ticket is full.</span></span></label><span className="rounded-full border bg-background px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Optional</span></div>{waitlistEnabled && <label className="block max-w-sm space-y-1.5 pl-7"><span className="text-xs font-semibold">Invitation hold time</span><select aria-label="Invitation hold time" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={waitlistOfferWindow} onChange={(event) => setWaitlistOfferWindow(event.target.value as typeof waitlistOfferWindow)}><option value="30">30 minutes</option><option value="60">1 hour</option><option value="until_close">Until registration closes</option></select><span className="block text-xs leading-5 text-muted-foreground">If an invitation expires, you can send a fresh invitation from the registrations page.</span></label>}</div>
+              <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/[0.035] p-4 text-sm sm:col-span-2">
+                <label className="flex items-start gap-3">
+                  <input aria-label="Allow participants under 18" type="checkbox" className="mt-1" checked={allowUnder18} onChange={(event) => setAllowUnder18(event.target.checked)} />
+                  <span><strong>Allow participants under 18</strong><span className="block text-xs leading-5 text-muted-foreground">Use this for children’s or mixed-age events. Checkout will require each participant’s date of birth and a parent or legal guardian declaration for every minor.</span></span>
+                </label>
+                <p className="pl-7 text-xs leading-5 text-muted-foreground">This setting is explicit and is not inferred from the event name or category. Keep it off for adults-only events.</p>
+              </div>
               {currentSportConfig.event_setup === "cricket" && <div className="space-y-4 rounded-xl border border-primary/20 bg-primary/[0.035] p-4 sm:col-span-2"><div><h3 className="font-semibold">Cricket Setup</h3><p className="mt-1 text-sm text-muted-foreground">Basic event defaults for this cricket event.</p></div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label>Tournament format</Label><Select value={cricketConfig.tournament_format} onValueChange={(value) => setCricketConfig((current) => ({ ...current, tournament_format: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="league">League</SelectItem><SelectItem value="knockout">Knockout</SelectItem><SelectItem value="league_knockout">League + Knockout</SelectItem></SelectContent></Select></div><div className="space-y-2"><Label>Ball type</Label><Select value={cricketConfig.ball_type} onValueChange={(value) => setCricketConfig((current) => ({ ...current, ball_type: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="tennis">Tennis Ball</SelectItem><SelectItem value="leather">Leather Ball</SelectItem><SelectItem value="other">Other</SelectItem></SelectContent></Select></div><div className="space-y-2"><Label>Overs per innings</Label><Input type="number" min={1} step={1} value={cricketConfig.overs_per_innings} onChange={(event) => setCricketConfig((current) => ({ ...current, overs_per_innings: event.target.value }))} /></div><div className="space-y-2 sm:col-span-2"><Label>Default squad size</Label><div className="grid gap-4 sm:grid-cols-2"><Input aria-label="Minimum players" type="number" min={1} value={cricketConfig.minimum_players} onChange={(event) => setCricketConfig((current) => ({ ...current, minimum_players: event.target.value }))} placeholder="Minimum players" /><Input aria-label="Maximum players" type="number" min={1} value={cricketConfig.maximum_players} onChange={(event) => setCricketConfig((current) => ({ ...current, maximum_players: event.target.value }))} placeholder="Maximum players" /></div></div></div></div>}
               <div className="sm:col-span-2 rounded-xl border border-border/70 bg-muted/20 p-4"><h3 className="font-semibold">Location</h3><p className="mt-1 text-sm text-muted-foreground">Tell participants exactly where the event takes place.</p></div>
               <div className="space-y-2 sm:col-span-2"><Label>Venue or location *</Label><Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Event venue and city" /></div>

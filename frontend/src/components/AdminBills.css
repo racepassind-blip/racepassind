@@ -1,4 +1,4 @@
-.sportpass-bill { background: white; color: #16233b; padding: 36px; font: 13px/1.6 Arial, sans-serif; border: 1px solid #e2e6ed; border-top: 5px solid #f26522; border-radius: 8px; overflow-wrap: anywhere; }
+.sportpass-bill { background: white; color: #16233b; padding: 36px; font: 13px/1.6 Arial, sans-serif; border: 1px solid #e2e6ed; border-top: 5px solid hsl(var(--primary)); border-radius: 8px; overflow-wrap: anywhere; }
 .bill-preview-dialog { background:hsl(var(--muted)); }
 .bill-preview-header { display:flex; flex-direction:row; align-items:flex-start; justify-content:space-between; gap:16px; padding-right:24px; text-align:left; }
 .bill-preview-actions { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 14px; margin:4px 0 16px; background:white; border:1px solid #e2e6ed; border-radius:8px; }
@@ -19,7 +19,7 @@
 .bill-empty-state strong { color:#17253e; font-size:15px; }
 .bill-header { display:flex; justify-content:space-between; gap:24px; align-items:flex-start; padding-bottom:24px; border-bottom:1px solid #e2e6ed; }
 .bill-brand { display:flex; align-items:flex-start; gap:16px; min-width:0; flex:1; }
-.bill-brand img { flex-shrink:0; }
+.bill-brand > img { width:42px; height:42px; flex:none; object-fit:cover; border-radius:10px; }
 .bill-brand > div > strong { display:block; font-size:23px; line-height:1.25; letter-spacing:-.6px; margin-bottom:5px; }
 .bill-brand span, .bill-contacts, .bill-tax { color:#5c677a; }
 .bill-heading { text-align:right; flex-shrink:0; }
@@ -38,7 +38,7 @@
 .bill-parties dl div, .bill-totals > div { display:flex; justify-content:space-between; gap:16px; margin-bottom:7px; }
 .bill-parties dt { color:#667185; }
 .bill-parties dd { margin:0; text-align:right; }
-.sportpass-bill .bill-event { margin:6px 0 16px; padding:10px 12px; background:#f4f7fb; border-left:3px solid #f26522; border-radius:3px; }
+.sportpass-bill .bill-event { margin:6px 0 16px; padding:10px 12px; background:#f4f7fb; border-left:3px solid hsl(var(--primary)); border-radius:3px; }
 .sportpass-bill table { width:100%; border-collapse:collapse; margin:10px 0 20px; }
 .sportpass-bill th { background:#17253e; color:white; font-size:11px; font-weight:600; padding:11px 10px; text-align:right; }
 .sportpass-bill th:first-child, .sportpass-bill td:first-child { text-align:left; width:54%; }
@@ -54,7 +54,7 @@
 .bill-note { margin-top:20px; padding-top:14px; border-top:1px solid #e2e6ed; }
 .sportpass-bill footer { border-top:1px solid #e2e6ed; margin-top:24px; padding-top:14px; text-align:center; font-size:11px; break-inside:avoid; }
 .sportpass-bill footer span { color:#667185; font-size:10px; }
-@media (max-width:540px) { .sportpass-bill { padding:16px; font-size:11px; } .bill-brand strong { font-size:16px; } .bill-brand img { width:36px; height:36px; } .bill-brand { gap:8px; } .bill-heading h1 { font-size:22px; } .bill-parties { gap:14px; } .sportpass-bill th, .sportpass-bill td { padding:8px 5px; } }
+@media (max-width:540px) { .sportpass-bill { padding:16px; font-size:11px; } .bill-brand strong { font-size:16px; } .bill-heading h1 { font-size:22px; } .bill-parties { gap:14px; } .sportpass-bill th, .sportpass-bill td { padding:8px 5px; } }
 @media (max-width:540px) { .bill-preview-header, .bill-preview-actions { align-items:stretch; flex-direction:column; } .bill-preview-actions button { width:100%; } }
 @media screen and (max-width:540px) { .bill-brand > div > strong { font-size:16px; } .bill-header { gap:12px; } .bill-contacts { font-size:10px; } .bill-heading { max-width:120px; } .bill-totals { min-width:0; width:100%; } }
-@media print { @page { size:A4; margin:16mm; } html, body { background:white !important; margin:0; padding:0; color:#16233b; } .sportpass-bill { padding:0; border:0; border-top:4px solid #f26522; border-radius:0; padding-top:24px; print-color-adjust:exact; -webkit-print-color-adjust:exact; } .sportpass-bill tr, .bill-note, .bill-totals, .bill-header, .bill-parties { break-inside:avoid; } .sportpass-bill thead { display:table-header-group; } }
+@media print { @page { size:A4; margin:16mm; } html, body { background:white !important; margin:0; padding:0; color:#16233b; } .sportpass-bill { padding:0; border:0; border-top:4px solid hsl(var(--primary)); border-radius:0; padding-top:24px; print-color-adjust:exact; -webkit-print-color-adjust:exact; } .sportpass-bill tr, .bill-note, .bill-totals, .bill-header, .bill-parties { break-inside:avoid; } .sportpass-bill thead { display:table-header-group; } }

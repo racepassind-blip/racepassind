@@ -25,7 +25,7 @@ import { Card, CardContent } from "@/components/ui/card";
 
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-[#ff9933]">
+    <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-primary">
       {children}
     </p>
   );
@@ -36,7 +36,7 @@ function Pullquote({ children, orange = false }: { children: React.ReactNode; or
     <blockquote
       className={[
         "mx-auto max-w-3xl text-2xl font-black leading-snug tracking-tight sm:text-3xl lg:text-4xl",
-        orange ? "text-[#ff9933]" : "text-[#101b35]",
+        orange ? "text-primary" : "text-[#101b35]",
       ].join(" ")}
     >
       {children}
@@ -49,15 +49,15 @@ function Pullquote({ children, orange = false }: { children: React.ReactNode; or
 function Hero() {
   return (
     <section className="relative isolate overflow-hidden bg-[#101b35] pb-16 pt-20 text-white sm:pb-28 sm:pt-32">
-      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#ff9933] via-white to-[#138808]" />
-      <div className="pointer-events-none absolute -left-40 -top-20 h-[500px] w-[500px] rounded-full bg-[#ff9933]/8 blur-3xl" />
+      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary via-white to-[#138808]" />
+      <div className="pointer-events-none absolute -left-40 -top-20 h-[500px] w-[500px] rounded-full bg-primary/8 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-20 -right-40 h-[500px] w-[500px] rounded-full bg-white/4 blur-3xl" />
 
       <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
         {/* eyebrow */}
         <div className="mb-8 flex justify-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/8 px-4 py-2 text-xs font-bold uppercase tracking-[0.2em] backdrop-blur-sm">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#ff9933]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" />
             Our Story
             <span className="h-1.5 w-1.5 rounded-full bg-[#138808]" />
           </div>
@@ -83,7 +83,7 @@ function Hero() {
           </p>
         </div>
 
-        <p className="mt-8 text-center text-xl font-black text-[#ff9933] sm:mt-12 sm:text-3xl">
+        <p className="mt-8 text-center text-xl font-black text-primary sm:mt-12 sm:text-3xl">
           Registration is only the beginning.
         </p>
 
@@ -155,15 +155,15 @@ function TheProblem() {
             </div>
           ))}
           <div className="flex w-full justify-center pt-1">
-            <ArrowDown className="h-5 w-5 text-[#ff9933]/60" />
+            <ArrowDown className="h-5 w-5 text-primary/60" />
           </div>
-          <div className="flex items-center gap-2 rounded-lg border-2 border-[#ff9933]/40 bg-white px-5 py-2.5 text-sm font-bold text-[#101b35] shadow-sm">
+          <div className="flex items-center gap-2 rounded-lg border-2 border-primary/40 bg-white px-5 py-2.5 text-sm font-bold text-[#101b35] shadow-sm">
             One SportPass workspace
           </div>
         </div>
 
         {/* pull quote */}
-        <div className="mt-12 border-l-4 border-[#ff9933] pl-8">
+        <div className="mt-12 border-l-4 border-primary pl-8">
           <Pullquote>"The data existed. The system didn't."</Pullquote>
         </div>
 
@@ -193,7 +193,7 @@ function TheProblem() {
                 key={q}
                 className="flex items-start gap-3 rounded-xl border bg-white px-5 py-3.5 text-sm leading-6 text-foreground shadow-sm"
               >
-                <span className="mt-0.5 shrink-0 font-bold text-[#ff9933]">→</span>
+                <span className="mt-0.5 shrink-0 font-bold text-primary">→</span>
                 {q}
               </div>
             ))}
@@ -203,7 +203,7 @@ function TheProblem() {
         {/* AFTER THE EVENT — compressed */}
         <div className="mt-16">
           <Label>After the Event</Label>
-          <p className="text-4xl font-black text-[#ff9933] sm:text-5xl">Where are the results?</p>
+          <p className="text-4xl font-black text-primary sm:text-5xl">Where are the results?</p>
           <div className="mt-5 space-y-3 text-base leading-7 text-muted-foreground">
             <p>
               Participants are standing around, phones out, looking for their
@@ -270,13 +270,13 @@ function TheAnswer() {
               <div key={step} className="flex items-start">
                 <div className="flex w-[140px] flex-col items-center gap-2.5 px-2 text-center">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#101b35] shadow-sm">
-                    <Icon className="h-5 w-5 text-[#ff9933]" />
+                    <Icon className="h-5 w-5 text-primary" />
                   </div>
                   <p className="text-[11px] font-black uppercase tracking-widest text-[#101b35]">{step}</p>
                   <p className="text-[11px] leading-5 text-muted-foreground">{description}</p>
                 </div>
                 {i < WORKFLOW_STEPS.length - 1 && (
-                  <ArrowRight className="mt-3.5 h-4 w-4 shrink-0 text-[#ff9933]/40" />
+                  <ArrowRight className="mt-3.5 h-4 w-4 shrink-0 text-primary/40" />
                 )}
               </div>
             ))}
@@ -288,10 +288,10 @@ function TheAnswer() {
               <div key={step} className="flex items-start gap-4">
                 <div className="flex flex-col items-center">
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#101b35] shadow-sm">
-                    <Icon className="h-4 w-4 text-[#ff9933]" />
+                    <Icon className="h-4 w-4 text-primary" />
                   </div>
                   {i < WORKFLOW_STEPS.length - 1 && (
-                    <div className="my-1 h-8 w-px bg-[#ff9933]/20" />
+                    <div className="my-1 h-8 w-px bg-primary/20" />
                   )}
                 </div>
                 <div className="pb-5 pt-1">
@@ -374,8 +374,8 @@ function ProductVisuals() {
               <div className="relative flex h-48 items-center justify-center overflow-hidden bg-gradient-to-br from-white/10 to-white/[0.02]">
                 <div className="absolute inset-x-8 top-7 h-px bg-white/10" />
                 <div className="absolute inset-x-8 bottom-7 h-px bg-white/10" />
-                <div className="relative flex h-20 w-20 items-center justify-center rounded-3xl border border-[#ff9933]/40 bg-[#101b35] shadow-2xl shadow-black/30">
-                  <Icon className="h-9 w-9 text-[#ff9933]" />
+                <div className="relative flex h-20 w-20 items-center justify-center rounded-3xl border border-primary/40 bg-[#101b35] shadow-2xl shadow-black/30">
+                  <Icon className="h-9 w-9 text-primary" />
                 </div>
                 <span className="absolute right-5 top-5 text-[10px] font-black uppercase tracking-[0.2em] text-white/35">0{index + 1}</span>
               </div>
@@ -449,11 +449,11 @@ function BuiltForAnySport() {
               <div className="flex items-center justify-between gap-2.5 border-b px-4 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#101b35]">
-                    <Icon className="h-3.5 w-3.5 text-[#ff9933]" />
+                    <Icon className="h-3.5 w-3.5 text-primary" />
                   </div>
                   <p className="text-sm font-bold text-[#101b35]">{title}</p>
                 </div>
-                <span className="shrink-0 rounded-full bg-[#ff9933]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[#ff9933]">
+                <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-primary">
                   Live today
                 </span>
               </div>
@@ -461,7 +461,7 @@ function BuiltForAnySport() {
                 <ul className="space-y-3">
                   {features.map((item) => (
                     <li key={item} className="flex items-start gap-2 text-sm leading-5 text-muted-foreground">
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ff9933]" />
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                       {item}
                     </li>
                   ))}
@@ -507,7 +507,7 @@ function BeforeVsAfter() {
             <div className="flex items-center gap-2 border-r border-white/10 px-5 py-4 text-white/50">
               <X className="h-3.5 w-3.5" /> Before
             </div>
-            <div className="flex items-center gap-2 px-5 py-4 text-[#ff9933]">
+            <div className="flex items-center gap-2 px-5 py-4 text-primary">
               <Check className="h-3.5 w-3.5" /> With SportPass
             </div>
           </div>
@@ -521,7 +521,7 @@ function BeforeVsAfter() {
                 {before}
               </div>
               <div className="flex items-start gap-2.5 px-5 py-4 font-medium text-[#101b35]">
-                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#ff9933]" />
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                 {after}
               </div>
             </div>
@@ -544,7 +544,7 @@ function FinalCTA() {
           <p className="text-xl font-black text-white sm:text-2xl">Built for Indian sports.</p>
         </div>
 
-        <p className="mt-10 text-lg font-semibold italic text-[#ff9933]/80 sm:text-xl">
+          <p className="mt-10 text-lg font-semibold italic text-primary/80 sm:text-xl">
           "From registration to game day — and all the way to results."
         </p>
 

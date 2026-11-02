@@ -19,9 +19,8 @@ const availableSports = [
 // Show all available sports
 export function CategoriesSection() {
   return (
-    <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
+    <section className="ui-reveal mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20" data-reveal>
       <div className="mb-10 text-center">
-        <p className="mb-2 text-sm font-bold uppercase tracking-[0.18em] text-primary">Find your sport</p>
         <h2 className="text-3xl font-black tracking-tight sm:text-4xl">Choose how you play</h2>
         <p className="mt-2 text-muted-foreground">From local tournaments to endurance events, find something worth showing up for.</p>
       </div>
@@ -31,7 +30,7 @@ export function CategoriesSection() {
           <Link
             key={cat.slug}
             to={`/events?sport=${cat.slug}`}
-            className="group relative aspect-[3/4] cursor-pointer overflow-hidden rounded-2xl border border-border/20 shadow-sm transition-shadow hover:shadow-xl"
+            className="ui-surface-hover group relative aspect-[3/4] cursor-pointer overflow-hidden rounded-2xl border border-border/20"
           >
             <img
               src={cat.image}
@@ -39,8 +38,8 @@ export function CategoriesSection() {
               className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
               loading="lazy"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 flex min-h-20 items-center justify-center gap-2 bg-black/85 px-3 py-4 text-white backdrop-blur-sm">
+            <div className="absolute inset-0 bg-black/15" />
+            <div className="absolute inset-x-0 bottom-0 flex min-h-20 items-center justify-center gap-2 bg-black/85 px-3 py-4 text-white">
               <cat.icon className="h-5 w-5 shrink-0 text-white" />
               <span className="text-base font-bold text-white sm:text-lg">{cat.name}</span>
             </div>

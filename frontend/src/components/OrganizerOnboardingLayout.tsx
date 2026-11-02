@@ -12,7 +12,7 @@ export function OrganizerOnboardingLayout({ children }: OrganizerOnboardingLayou
   return (
     <div className="min-h-screen bg-muted/30">
       <header className="border-b bg-card">
-        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link to="/organizer" className="flex min-w-0 items-center rounded-xl py-2">
             <span><span className="block text-sm font-black tracking-tight">SportPass <span className="text-primary">India</span></span><span className="block text-xs text-muted-foreground">Organizer onboarding</span></span>
           </Link>

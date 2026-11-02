@@ -80,7 +80,7 @@ const DashboardProfile = () => {
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(300px,0.8fr)]">
           <Card className="overflow-hidden border-primary/15 shadow-md">
-            <div className="h-2 bg-gradient-to-r from-primary via-orange-400 to-amber-300" />
+            <div className="h-2 bg-gradient-to-r from-primary via-primary to-amber-300" />
             <CardHeader className="pb-5">
               <div className="flex items-start gap-4">
                 <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary text-lg font-bold text-primary-foreground shadow-sm" aria-hidden="true">{initials}</div>

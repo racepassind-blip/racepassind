@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/contexts/AuthContext";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
@@ -23,7 +24,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen flex-col lg:flex-row">
         <DashboardSidebar />
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card/95 px-4 backdrop-blur sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b border-border/80 bg-muted/45 px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <MobileNavDrawer title="Participant menu"><DashboardSidebarContent /></MobileNavDrawer>
               <div className="min-w-0"><p className="truncate text-xs font-bold uppercase tracking-[0.12em] text-primary">Participant workspace</p><p className="mt-0.5 hidden truncate text-sm text-muted-foreground sm:block">Keep your race-day plans and tickets together</p></div>
@@ -40,9 +41,10 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                   <DropdownMenuItem onClick={() => void handleLogout()} className="text-destructive"><LogOut className="mr-2 h-4 w-4" />Log out</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <div className="border-l border-border pl-1"><ThemeToggle /></div>
             </div>
           </header>
-          <main className="min-w-0 flex-1">{children}</main>
+          <main className="ui-reveal min-w-0 flex-1" data-reveal>{children}</main>
         </div>
       </div>
     </div>

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 
 import { OrganizerOnboardingLayout } from "@/components/OrganizerOnboardingLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -170,15 +171,8 @@ const OrganizerSetup = ({ embedded = false }: OrganizerSetupProps) => {
   ];
 
   const content = (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-[0.16em] text-primary">Organizer settings</p>
-            <h1 className="mt-2 text-3xl font-extrabold tracking-tight">Your organization</h1>
-            <p className="mt-2 max-w-2xl text-muted-foreground">Manage the public details participants see and the payment access used for paid events.</p>
-          </div>
-          {paymentAccessApproved && <div className="flex w-fit items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800"><CheckCircle2 className="h-4 w-4" /> Payment access ready</div>}
-        </div>
+    <div className="mx-auto min-w-0 max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        <WorkspacePageHeader eyebrow="Organizer settings" title="Your organization" description="Manage the public details participants see and the payment access used for paid events." actions={paymentAccessApproved && <div className="flex w-fit items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800"><CheckCircle2 className="h-4 w-4" /> Payment access ready</div>} />
 
         {verificationStatus !== "LOADING" && !paymentAccessApproved && <Card className="border-primary/20 shadow-sm"><CardHeader className="pb-4"><CardTitle>Set up paid registrations</CardTitle><CardDescription>Your organizer account is approved. Complete these steps only when you want to collect paid registrations.</CardDescription></CardHeader><CardContent className="space-y-2">
           {onboardingSteps.map((step, index) => <div key={step.title} className={`flex items-center gap-3 rounded-lg border p-3 ${step.action ? "border-primary/40 bg-primary/5" : ""}`}>
@@ -198,7 +192,8 @@ const OrganizerSetup = ({ embedded = false }: OrganizerSetupProps) => {
         ) : error && !organization ? (
           <Card><CardContent className="p-6 text-sm text-destructive">{error}</CardContent></Card>
         ) : organization ? (
-          <form onSubmit={submit} className="space-y-6">
+          <form onSubmit={submit} className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="min-w-0 space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><Building2 className="h-5 w-5 text-primary" /> Organization profile</CardTitle>
@@ -213,7 +208,7 @@ const OrganizerSetup = ({ embedded = false }: OrganizerSetupProps) => {
                     <div className="min-w-0 flex-1 space-y-2">
                       <Label htmlFor="organization-logo" className="text-base font-semibold">Organization logo <span className="text-sm font-normal text-muted-foreground">(optional)</span></Label>
                       <p className="text-sm text-muted-foreground">Shown alongside your name on the public event registration page.</p>
-                      <Input id="organization-logo" type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={(event) => { setLogoFile(event.target.files?.[0] ?? null); setSaved(false); }} className="bg-background" />
+                      <Input id="organization-logo" type="file" accept="image/png,image/jpeg,image/webp" disabled={saving} onChange={(event) => { setLogoFile(event.target.files?.[0] ?? null); setSaved(false); }} className="min-w-0 max-w-full bg-background text-xs sm:text-sm" />
                       <p className="text-xs text-muted-foreground">PNG, JPEG, or WebP. Use a clear logo with some space around it.</p>
                       {logoFile && <p className="text-xs font-medium text-primary">{logoFile.name} · Save changes to upload</p>}
                       {displayedLogo && displayedLogo === failedLogoUrl && <p role="alert" className="text-xs text-destructive">The logo could not load. Choose a replacement or try reloading the page.</p>}
@@ -264,6 +259,20 @@ const OrganizerSetup = ({ embedded = false }: OrganizerSetupProps) => {
               {!embedded && <Button asChild type="button" variant="outline"><Link to="/organizer">Back to events</Link></Button>}
               <Button type="submit" disabled={saving}>{saving ? "Saving changes…" : embedded ? "Save changes" : "Save and view events"} <ArrowRight className="ml-2 h-4 w-4" /></Button>
             </div>
+            </div>
+            <aside className="min-w-0 space-y-4 xl:sticky xl:top-24 xl:self-start">
+              <Card className="border-primary/15 bg-primary/[0.025] shadow-sm">
+                <CardHeader className="pb-3"><CardTitle className="text-base">Setup status</CardTitle><CardDescription>Keep these details ready before publishing paid events.</CardDescription></CardHeader>
+                <CardContent className="space-y-3">
+                  {onboardingSteps.map((step, index) => <div key={step.title} className="flex items-start gap-3"><span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${step.done ? "bg-emerald-100 text-emerald-700" : step.action ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{step.done ? <CheckCircle2 className="h-3.5 w-3.5" /> : index + 1}</span><div className="min-w-0"><p className="text-sm font-semibold">{step.title}</p><p className="mt-0.5 text-xs leading-5 text-muted-foreground">{step.done ? "Approved" : step.detail}</p></div></div>)}
+                  <div className="rounded-lg border bg-background/80 p-3 text-xs leading-5 text-muted-foreground"><span className="font-semibold text-foreground">Payment access:</span> {verificationSummary}</div>
+                </CardContent>
+              </Card>
+              <Card className="shadow-sm">
+                <CardHeader className="pb-3"><CardTitle className="text-base">Public profile preview</CardTitle><CardDescription>This is how participants will recognize your organization.</CardDescription></CardHeader>
+                <CardContent className="space-y-3"><div className="flex items-center gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-muted/30">{displayedLogo && displayedLogo !== failedLogoUrl ? <img src={displayedLogo} alt="" className="h-full w-full object-contain p-1" /> : <Building2 className="h-5 w-5 text-muted-foreground" />}</div><div className="min-w-0"><p className="truncate font-semibold">{form.name || "Your organization"}</p><p className="truncate text-xs text-muted-foreground">{[form.city, form.state].filter(Boolean).join(", ") || "Add your location"}</p></div></div><p className="text-sm leading-6 text-muted-foreground">{form.description || "Add a short description to help participants understand who runs your events."}</p>{form.website && <p className="truncate text-xs font-medium text-primary">{form.website}</p>}</CardContent>
+              </Card>
+            </aside>
           </form>
         ) : null}
 

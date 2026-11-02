@@ -196,13 +196,13 @@ const EventDetail = () => {
 
   return (
     <Layout raisedSupportButton={!registrationClosed}>
-      <section className="relative overflow-hidden md:h-[460px]">
+      <section className="relative min-h-[390px] overflow-hidden md:h-[460px] md:min-h-0">
         <img
           src={event.image}
           alt={event.title}
           className="absolute inset-0 h-full w-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/35" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/55 to-black/30" />
         <div className="relative mx-auto flex h-full max-w-7xl flex-col justify-between gap-8 px-3 pb-8 pt-4 sm:px-6 sm:pb-12 sm:pt-6 lg:px-8">
           <Link to="/events" className="flex w-fit items-center gap-2 rounded-full border border-white/30 bg-black/30 px-3 py-2 text-sm font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/45">
             <ArrowLeft className="h-4 w-4" /> Back to events
@@ -224,7 +224,7 @@ const EventDetail = () => {
       </section>
 
       <div className="relative mx-auto -mt-5 max-w-7xl px-3 pb-32 sm:-mt-6 sm:px-6 lg:px-8 lg:pb-14">
-        <div className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-sm sm:mb-8 sm:rounded-2xl lg:grid-cols-4">
+        <div className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-sm sm:mb-8 sm:rounded-xl lg:grid-cols-4">
           {details.slice(0, 4).map((item) => (
             <div key={item.label} className="flex items-start gap-2 bg-card p-3 sm:gap-3 sm:p-5">
               <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary sm:flex"><item.icon className="h-4 w-4" /></span>
@@ -236,8 +236,8 @@ const EventDetail = () => {
         <EventNavigation eventId={event.id} operationalFeatures={event.operationalFeatures} />
 
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-          <div className="min-w-0 space-y-8">
-            <section id="about" className="overflow-hidden rounded-2xl border bg-card">
+          <div className="min-w-0 space-y-6 sm:space-y-8">
+            <section id="about" className="overflow-hidden rounded-xl border bg-card">
               <div className="p-5 sm:p-6">
                 <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Event overview</p><h2 className="mt-1 text-2xl font-bold">About the event</h2></div>
                 <p className="mt-5 whitespace-pre-line leading-7 text-muted-foreground">{event.description}</p>
@@ -254,7 +254,7 @@ const EventDetail = () => {
               <h2 className="mb-4 flex items-center gap-2 text-xl font-bold">
                 <Clock className="h-5 w-5 text-primary" /> Event Schedule
               </h2>
-              <div className="rounded-xl border bg-card p-5">
+              <div className="rounded-lg border bg-card p-4 sm:p-5">
                 {event.schedule?.length ? <div className="space-y-6">{scheduleDays.map((date) => {
                   const items = event.schedule!.filter((item) => (item.date || event.date) === date).sort((left, right) => left.time.localeCompare(right.time));
                   return <div key={date}>
@@ -270,7 +270,7 @@ const EventDetail = () => {
               <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5 text-primary" /> Rules & Regulations
               </h2>
-              <div className="rounded-xl border bg-card p-5">
+              <div className="rounded-lg border bg-card p-4 sm:p-5">
                 {event.rules?.length ? <ul className="space-y-3">
                   {event.rules.map((rule, i) => (
                     <li key={i} className="flex items-start gap-3 text-sm text-muted-foreground">
@@ -290,7 +290,7 @@ const EventDetail = () => {
                 <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
                   <ShieldCheck className="h-5 w-5 text-primary" /> Refund Policy
                 </h2>
-                <div className="rounded-xl border bg-card p-5 space-y-3 text-sm text-muted-foreground">
+                <div className="rounded-lg border bg-card p-4 space-y-3 text-sm text-muted-foreground sm:p-5">
                   {event.refundPolicyType === "full_refund" && event.refundCutoffAt && (
                     <p>Refunds are available until <span className="font-semibold text-foreground">{new Date(event.refundCutoffAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</span>.</p>
                   )}
@@ -313,13 +313,13 @@ const EventDetail = () => {
               </section>
             )}
 
-            <section className="rounded-xl border bg-card p-5 sm:p-6">
+            <section className="rounded-lg border bg-card p-4 sm:p-6">
               <div className="flex items-start gap-3"><Info className="mt-0.5 h-5 w-5 shrink-0 text-primary" /><div className="min-w-0 flex-1"><h2 className="text-lg font-bold">Organizer Information</h2><dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">Organized by</dt><dd className="mt-1 font-semibold">{event.organizerInfo?.name ?? event.organizer}</dd></div><div><dt className="text-muted-foreground">Payment recipient</dt><dd className="mt-1 font-semibold">{event.paymentSettings?.payeeName || event.organizerInfo?.name || event.organizer}</dd></div><div><dt className="text-muted-foreground">Refund responsibility</dt><dd className="mt-1 font-semibold">Organizer</dd></div><div><dt className="text-muted-foreground">Refund policy</dt><dd className="mt-1 font-semibold text-primary">{event.refundPolicyEnabled ? "View policy above" : "No policy published"}</dd></div></dl><button type="button" className="mt-4 text-sm font-semibold text-primary hover:underline" onClick={() => window.alert("Please contact SportPass support to report this event.")}>Report this event</button></div></div>
             </section>
 
             {/* WhatsApp Support CTA */}
             <section>
-              <div className="rounded-xl border border-[#25D366]/20 bg-[#25D366]/5 p-5">
+              <div className="rounded-lg border border-[#25D366]/20 bg-[#25D366]/5 p-4 sm:p-5">
                 <div className="flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white">
                     <WhatsAppIcon className="h-5 w-5" />
@@ -345,8 +345,8 @@ const EventDetail = () => {
           </div>
 
           <aside id="registration" className="order-first min-w-0 scroll-mt-24 lg:order-none lg:sticky lg:top-24">
-            <div className="overflow-hidden rounded-2xl border bg-card shadow-lg shadow-black/5">
-              <div className="border-b p-5">
+            <div className="overflow-hidden rounded-xl border border-primary/15 bg-card shadow-lg shadow-primary/5">
+              <div className="border-b bg-primary/[0.025] p-5">
                 <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Registration</p><h2 className="mt-1 text-xl font-bold">Choose your entry</h2></div><span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">{event.participants.toLocaleString()} registered</span></div>
                 <p className="mt-2 text-sm text-muted-foreground">Select the ticket and number of entries you want to register.</p>
                 <div className="mt-4 flex items-center gap-3 border-t pt-4">
@@ -363,7 +363,7 @@ const EventDetail = () => {
                   {event.tiers.map((tier) => {
                     const qty = quantities[tier.id] || 0;
                     const soldOut = tier.available <= 0;
-                    return <div key={tier.id} className={`rounded-xl border p-4 transition-colors ${qty > 0 ? "border-primary bg-primary/[0.04] shadow-sm" : "bg-background hover:border-primary/40"}`}>
+                    return <div key={tier.id} className={`rounded-lg border p-3.5 transition-colors sm:p-4 ${qty > 0 ? "border-primary bg-primary/[0.04]" : "bg-background hover:border-primary/40"}`}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0"><div className="flex items-center gap-2"><h3 className="font-bold leading-5">{tier.name}</h3>{qty > 0 && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-3 w-3" /></span>}</div>{tier.description && <p className="mt-1 text-xs leading-5 text-muted-foreground">{tier.description}</p>}</div>
                         <span className="shrink-0 text-lg font-extrabold text-primary">{tier.price === 0 ? "Free" : formatPaise(tier.price * 100)}</span>
@@ -383,7 +383,7 @@ const EventDetail = () => {
                   })}
                 </div>
 
-                <div className="rounded-xl bg-muted/45 p-4">
+                <div className="rounded-lg bg-muted/45 p-4">
                   {participantBearsFee && totalTickets > 0 && sportPassFeePaise > 0 ? <div className="space-y-2">
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>Registration fee</span><span>{formatPaise(baseTotalPaise)}</span></div>
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>SportPass fee</span><span>{formatPaise(sportPassFeePaise)}</span></div>
@@ -394,7 +394,7 @@ const EventDetail = () => {
                 <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION} onClick={continueToRegistration}>
                   {registrationClosed ? "Registration closed" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
                 </Button>
-                {event.waitlistEnabled && event.waitlistOpen && !registrationClosed && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                {event.waitlistEnabled && event.waitlistOpen && !registrationClosed && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
                   <p className="font-semibold">This event is full</p><p className="mt-1">Join the waiting list and we’ll contact you if a place opens.</p>
                   <form className="mt-3 grid gap-2" onSubmit={(e) => { e.preventDefault(); void joinWaitlist(); }}>
                     <label>Ticket<select className="block w-full rounded-md border px-3 py-2" value={waitlistTicket || event.tiers[0]?.id} onChange={(e) => setWaitlistTicket(e.target.value)}>{event.tiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>

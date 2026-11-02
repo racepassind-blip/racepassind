@@ -25,6 +25,7 @@ import { Badge as BadgeComp } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { EventFeatureDisabled } from "@/components/EventFeatureDisabled";
 import { useFreeEventLock } from "@/hooks/useFreeEventLock";
 import { useAllocations, useBatchAllocate, usePublishAllocations, useEditAllocation, useAllocationConfig } from "@/hooks/useAllocations";
@@ -270,22 +271,13 @@ const OrganizerEventAllocations = () => {
   return (
     <OrganizerDashboardLayout eventId={eventId}>
       <div className="mx-auto max-w-[1500px] space-y-8 px-4 py-8 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <Button variant="ghost" className="mb-2 -ml-3 gap-2 px-3 text-muted-foreground" onClick={() => navigate(-1)}>
-              <ArrowLeft className="h-4 w-4" /> Back to event
-            </Button>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-semibold text-primary">Number allocation</p>
-              <BadgeComp variant="outline" className="capitalize">{event.sport?.replaceAll("_", " ")}</BadgeComp>
-            </div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">{numberLabel} allocation</h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Allocate and manage {numberLabel.toLowerCase()} for participants. Numbers can be edited at any time.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+        <WorkspacePageHeader
+          backTo={`/organizer/events/${eventId}`}
+          backLabel="Back to event"
+          eyebrow={<><span>Number allocation</span><BadgeComp variant="outline" className="normal-case tracking-normal">{event.sport?.replaceAll("_", " ")}</BadgeComp></>}
+          title={`${numberLabel} allocation`}
+          description={`Allocate and manage ${numberLabel.toLowerCase()} for participants. Numbers can be edited at any time.`}
+          actions={<div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               onClick={copyPublicLink}
@@ -301,8 +293,8 @@ const OrganizerEventAllocations = () => {
             >
               <Play className="h-4 w-4" /> Publish All Draft
             </Button>
-          </div>
-        </div>
+          </div>}
+        />
 
         {/* Summary cards */}
         <div className="grid gap-4 sm:grid-cols-3">

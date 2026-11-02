@@ -4,6 +4,7 @@ import { AlertTriangle, Camera, CheckCircle2, ClipboardList, MapPin, ScanLine, S
 import QrScanner from "qr-scanner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -222,18 +223,16 @@ const OrganizerCheckin = () => {
 
   return (
     <OrganizerDashboardLayout eventId={eventId || undefined}>
-      <div className="mx-auto max-w-5xl space-y-4 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-7 lg:px-8">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-primary"><span className="h-2 w-2 rounded-full bg-emerald-500" />Live operations</div>
-            <h1 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Participant check-in</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Search an attendee or scan their QR code.</p>
-          </div>
-          <div className="hidden shrink-0 gap-2 sm:flex">
+      <div className="mx-auto max-w-7xl space-y-4 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-7 lg:px-8">
+        <WorkspacePageHeader
+          eyebrow={<><span className="h-2 w-2 rounded-full bg-emerald-500" />Live operations</>}
+          title="Participant check-in"
+          description="Search an attendee or scan their QR code."
+          actions={<div className="hidden shrink-0 gap-2 sm:flex">
             <Button asChild variant="outline" size="sm"><Link to={eventId ? `/organizer/events/${eventId}/checkpoints` : "/organizer"}><Settings2 />Checkpoints</Link></Button>
             <Button asChild variant="outline" size="sm"><Link to={eventId ? `/organizer/events/${eventId}/check-in` : "/organizer/registrations"}><ClipboardList />Check-in report</Link></Button>
-          </div>
-        </div>
+          </div>}
+        />
 
         <section className="sticky top-16 z-30 -mx-4 border-y bg-background/95 px-3 py-2 shadow-sm backdrop-blur sm:static sm:mx-0 sm:rounded-xl sm:border sm:p-4 sm:shadow-none">
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-3">
@@ -270,7 +269,7 @@ const OrganizerCheckin = () => {
             <Card className="overflow-hidden border-primary/20 shadow-sm">
               <CardContent className="p-3 sm:p-5">
                 <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:gap-3">
-                  <form onSubmit={searchAttendees} className="min-w-0">
+                  <form onSubmit={searchAttendees} className="order-2 min-w-0 md:order-1">
                     <Label htmlFor="attendee-search" className="sr-only">Search by participant name or registration number</Label>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-0 top-0 flex h-12 w-14 items-center justify-center sm:h-14"><Search className="h-5 w-5 text-muted-foreground" /></span>
@@ -278,7 +277,7 @@ const OrganizerCheckin = () => {
                       <Button type="submit" size="sm" className="mt-2 h-11 w-full px-4 sm:absolute sm:right-2 sm:top-2 sm:mt-0 sm:h-10 sm:w-auto" disabled={searchingAttendees || !attendeeSearch.trim()}>{searchingAttendees ? "Finding…" : "Search"}</Button>
                     </div>
                   </form>
-                  <Button type="button" className="h-12 rounded-xl px-6 text-base font-bold sm:h-14 md:min-w-44" onClick={openScanner} disabled={submitting}><Camera className="h-5 w-5" />Scan QR code</Button>
+                  <Button type="button" className="order-1 h-12 w-full rounded-xl px-6 text-base font-bold sm:h-14 md:order-2 md:w-auto md:min-w-44" onClick={openScanner} disabled={submitting}><Camera className="h-5 w-5" />Scan QR code</Button>
                 </div>
                 <p className="mt-2.5 text-xs text-muted-foreground">Search works with a participant name or a reference such as SPE-1234.</p>
               </CardContent>

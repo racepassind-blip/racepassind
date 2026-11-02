@@ -5,6 +5,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, CreditCard, ReceiptTex
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
 import { OrganizerWorkspaceTabs } from "@/components/OrganizerWorkspaceTabs";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,6 +48,8 @@ export default function OrganizerCredits() {
   const [topupStatus, setTopupStatus] = useState<"" | CreditTopup["status"]>("");
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const scopeLabel = scope === "events" ? "Event operations" : scope === "merchandise" ? "Merchandise operations" : "Events & merchandise";
+  const scopeDescription = scope === "events" ? "Use credits for event operations and participant services." : scope === "merchandise" ? "Use credits for merchandise operations and storefront services." : "Use one shared balance across event and merchandise operations.";
 
   const amountPaise = parseAmountPaise(amount);
   const qrAmountPaise = parseAmountPaise(qrAmount);
@@ -136,16 +139,9 @@ export default function OrganizerCredits() {
       <div className="credits-page">
         <OrganizerWorkspaceTabs />
         <main className="credits-content">
-          <header className="credits-heading">
-            <div>
-              <p className="text-sm font-bold uppercase tracking-[0.16em] text-primary">Organizer workspace</p>
-              <h1 className="mt-2 text-3xl font-black tracking-tight sm:text-4xl">SportPass Credits</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">One shared credit balance for Events and Merchandise. Use the filters below to view activity.</p>
-            </div>
-            <a className="credits-text-link" href="#credit-activity">View credit activity <ArrowUpRight size={15} /></a>
-          </header>
+          <WorkspacePageHeader eyebrow="Organizer workspace" title="SportPass Credits" description={scopeDescription} actions={<div className="credits-header-actions"><span className="credits-scope-pill">{scopeLabel}</span><a className="credits-text-link" href="#credit-activity">View credit activity <ArrowUpRight size={15} /></a></div>} />
 
-          <section className="credits-overview" aria-label="Credit account overview">
+          <section className={`credits-overview credits-overview-${scope}`} aria-label="Credit account overview">
             <div className="credits-balance">
               <p className="credits-label">Available balance</p>
               <div className="credits-balance-value">

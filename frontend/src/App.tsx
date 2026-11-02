@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { useEffect, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -69,6 +69,29 @@ import ResetPassword from "./pages/ResetPassword";
 import PublicEventAnnouncements from "./pages/PublicEventAnnouncements";
 import OrganizerEventAnnouncements from "./pages/OrganizerEventAnnouncements";
 import OrganizerPayments, { OrganizerFinanceRedirect } from "./pages/OrganizerPayments";
+import Workflows from "./pages/Workflows";
+import WorkflowEvents from "./pages/WorkflowEvents";
+import WorkflowEventDetail from "./pages/WorkflowEventDetail";
+import FFSRegistrationForm from "./pages/FFSRegistrationForm";
+import FFSParticipantDashboard from "./pages/FFSParticipantDashboard";
+import FFSOrganizerDashboard from "./pages/FFSOrganizerDashboard";
+import WorkflowOrganizer from "./pages/WorkflowOrganizer";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
+import { ThemeProvider } from "./components/theme-provider";
+
+function WorkflowAuthGate({ role, children }: { role: "participant" | "organizer"; children: ReactNode }) {
+  const location = useLocation();
+  const key = role === "organizer" ? "sportpass_ffs_organizer_demo_authenticated" : "sportpass_ffs_demo_authenticated";
+  if (!sessionStorage.getItem(key)) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  return <>{children}</>;
+}
+
+function WorkflowEventManager() {
+  const { eventId } = useParams();
+  return <FFSOrganizerDashboard key={eventId} />;
+}
 
 const queryClient = new QueryClient();
 
@@ -87,7 +110,44 @@ function MarketingAttribution() {
   return null;
 }
 
+function MotionObserver() {
+  useEffect(() => {
+    document.documentElement.classList.add("js");
+    if (typeof IntersectionObserver === "undefined") return undefined;
+
+    const reveal = (element: Element) => {
+      if (element.getAttribute("data-reveal-observed")) return;
+      element.setAttribute("data-reveal-observed", "true");
+      element.setAttribute("data-reveal-pending", "true");
+      observer.observe(element);
+    };
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const element = entry.target as HTMLElement;
+        element.removeAttribute("data-reveal-pending");
+        element.setAttribute("data-reveal-visible", "true");
+        observer.unobserve(element);
+      });
+    }, { rootMargin: "0px 0px -10% 0px", threshold: 0.08 });
+
+    const scan = () => document.querySelectorAll("[data-reveal]").forEach(reveal);
+    scan();
+    const mutations = new MutationObserver(scan);
+    mutations.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      mutations.disconnect();
+      observer.disconnect();
+      document.documentElement.classList.remove("js");
+    };
+  }, []);
+  return null;
+}
+
 const App = () => (
+  <AppErrorBoundary>
+  <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="sportpass-theme">
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
@@ -95,6 +155,7 @@ const App = () => (
       <GlobalLoadingIndicator />
       <BrowserRouter>
         <MarketingAttribution />
+        <MotionObserver />
         <AuthProvider>
           <ScrollToTop />
           <Routes>
@@ -106,6 +167,13 @@ const App = () => (
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/organizers" element={<OrganizerInfo />} />
+            <Route path="/workflows" element={<Workflows />} />
+            <Route path="/workflows/events" element={<WorkflowEvents />} />
+            <Route path="/workflows/events/:eventId" element={<WorkflowEventDetail />} />
+            <Route path="/workflows/events/:eventId/register" element={<FFSRegistrationForm />} />
+            <Route path="/workflows/events/ffs-india-2026/participant-dashboard" element={<WorkflowAuthGate role="participant"><FFSParticipantDashboard /></WorkflowAuthGate>} />
+            <Route path="/workflows/organizer" element={<WorkflowAuthGate role="organizer"><WorkflowOrganizer /></WorkflowAuthGate>} />
+            <Route path="/workflows/events/:eventId/organizer-dashboard" element={<WorkflowAuthGate role="organizer"><WorkflowEventManager /></WorkflowAuthGate>} />
             <Route path="/federations-associations" element={<FederationsAssociationsComingSoon />} />
             <Route path="/event/:id" element={<EventDetail />} />
             <Route path="/event/:eventId/announcements/:announcementId" element={<PublicEventAnnouncements />} />
@@ -183,6 +251,8 @@ const App = () => (
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
+  </ThemeProvider>
+  </AppErrorBoundary>
 );
 
 export default App;

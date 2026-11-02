@@ -20,11 +20,12 @@ input[type="number"] {
 
 @layer base {
   :root {
-    --background: 220 20% 97%;
-    --foreground: 222 47% 11%;
+    /* SportPass uses a quiet canvas and one clear brand signal. */
+    --background: 36 10% 98%;
+    --foreground: 222 39% 12%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 222 39% 12%;
 
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
@@ -32,11 +33,11 @@ input[type="number"] {
     --primary: 25 95% 50%;
     --primary-foreground: 222 47% 11%;
 
-    --secondary: 220 14% 92%;
-    --secondary-foreground: 222 47% 11%;
+    --secondary: 36 15% 92%;
+    --secondary-foreground: 222 39% 12%;
 
-    --muted: 220 14% 92%;
-    --muted-foreground: 220 9% 46%;
+    --muted: 36 15% 92%;
+    --muted-foreground: 220 10% 43%;
 
     --accent: 142 71% 45%;
     --accent-foreground: 0 0% 100%;
@@ -44,11 +45,11 @@ input[type="number"] {
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 220 13% 87%;
-    --input: 220 13% 87%;
+    --border: 30 12% 86%;
+    --input: 30 12% 82%;
     --ring: 25 95% 50%;
 
-    --radius: 0.75rem;
+    --radius: 0.625rem;
 
     --sidebar-background: 0 0% 100%;
     --sidebar-foreground: 222 47% 11%;
@@ -58,36 +59,38 @@ input[type="number"] {
     --sidebar-accent-foreground: 222 47% 11%;
     --sidebar-border: 220 13% 91%;
     --sidebar-ring: 217 91% 53%;
+    color-scheme: light;
   }
 
   .dark {
-    --background: 222 47% 6%;
+    --background: 222 29% 10%;
     --foreground: 210 40% 98%;
-    --card: 222 47% 9%;
+    --card: 222 28% 13%;
     --card-foreground: 210 40% 98%;
-    --popover: 222 47% 9%;
+    --popover: 222 28% 13%;
     --popover-foreground: 210 40% 98%;
     --primary: 25 95% 50%;
     --primary-foreground: 222 47% 11%;
-    --secondary: 217 33% 17%;
+    --secondary: 222 24% 19%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 217 33% 17%;
+    --muted: 222 24% 19%;
     --muted-foreground: 215 20% 65%;
     --accent: 142 71% 45%;
     --accent-foreground: 0 0% 100%;
     --destructive: 0 63% 31%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217 33% 17%;
-    --input: 217 33% 17%;
+    --border: 217 22% 25%;
+    --input: 217 22% 25%;
     --ring: 25 95% 50%;
-    --sidebar-background: 222 47% 6%;
+    --sidebar-background: 222 29% 10%;
     --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217 91% 53%;
+    --sidebar-primary: 25 95% 50%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 217 33% 17%;
+    --sidebar-accent: 222 24% 19%;
     --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217 33% 17%;
-    --sidebar-ring: 217 91% 53%;
+    --sidebar-border: 217 22% 25%;
+    --sidebar-ring: 25 95% 50%;
+    color-scheme: dark;
   }
 }
 
@@ -98,7 +101,25 @@ input[type="number"] {
   body {
     @apply bg-background text-foreground antialiased;
     min-width: 320px;
-    font-feature-settings: "cv11" 1, "ss01" 1;
+    font-family: "DM Sans", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-feature-settings: "cv11" 1, "ss01" 1, "tnum" 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: "Manrope", "DM Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+  }
+
+  h1 {
+    font-weight: 800;
+  }
+
+  .brand-lockup {
+    font-family: "Manrope", "DM Sans", Inter, ui-sans-serif, system-ui, sans-serif;
   }
 
   ::selection {
@@ -124,10 +145,123 @@ input[type="number"] {
   }
 }
 
+@layer components {
+  .workspace-sidebar {
+    --background: 222 39% 18%;
+    --foreground: 210 40% 98%;
+    --muted: 222 28% 25%;
+    --muted-foreground: 215 20% 76%;
+    --border: 217 22% 28%;
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+  }
+
+  .ui-pressable {
+    transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), color 180ms ease,
+      background-color 180ms ease, border-color 180ms ease;
+  }
+
+  .ui-pressable:active {
+    transform: scale(0.97);
+  }
+
+  .navbar-account,
+  .navbar-account:hover,
+  .navbar-account:focus-visible {
+    color: hsl(var(--foreground)) !important;
+  }
+
+  .ui-reveal {
+    opacity: 1;
+    transform: none;
+  }
+
+  html.js .ui-reveal[data-reveal-pending] {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+
+  html.js .ui-reveal[data-reveal-visible] {
+    animation: ui-reveal-in 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .ui-surface-hover {
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
+      border-color 180ms ease, background-color 180ms ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ui-surface-hover:hover {
+      transform: translateY(-2px);
+      border-color: hsl(var(--primary) / 0.42);
+    }
+  }
+}
+
+@keyframes ui-reveal-in {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @layer utilities {
   .text-balance {
     text-wrap: balance;
   }
+
+  /* Keep legacy orange utility classes on the same SportPass brand token.
+   * Amber remains available for warnings and attention states. */
+  [class~="bg-orange-50"] { background-color: hsl(var(--primary) / 0.08) !important; }
+  [class~="bg-orange-50/40"] { background-color: hsl(var(--primary) / 0.04) !important; }
+  [class~="bg-orange-50/50"] { background-color: hsl(var(--primary) / 0.06) !important; }
+  [class~="bg-orange-50/60"] { background-color: hsl(var(--primary) / 0.08) !important; }
+  [class~="bg-orange-50/70"] { background-color: hsl(var(--primary) / 0.1) !important; }
+  [class~="bg-orange-100"] { background-color: hsl(var(--primary) / 0.14) !important; }
+  [class~="bg-orange-300"] { background-color: hsl(var(--primary) / 0.34) !important; }
+  [class~="bg-orange-300/10"] { background-color: hsl(var(--primary) / 0.1) !important; }
+  [class~="bg-orange-400"] { background-color: hsl(var(--primary)) !important; }
+  [class~="bg-orange-400/15"] { background-color: hsl(var(--primary) / 0.15) !important; }
+  [class~="bg-orange-500"] { background-color: hsl(var(--primary)) !important; }
+
+  [class~="border-orange-100"] { border-color: hsl(var(--primary) / 0.18) !important; }
+  [class~="border-orange-200"] { border-color: hsl(var(--primary) / 0.3) !important; }
+  [class~="border-orange-200/70"] { border-color: hsl(var(--primary) / 0.21) !important; }
+  [class~="border-orange-300"] { border-color: hsl(var(--primary) / 0.55) !important; }
+  [class~="border-orange-300/30"] { border-color: hsl(var(--primary) / 0.3) !important; }
+  [class~="border-orange-400"] { border-color: hsl(var(--primary) / 0.7) !important; }
+
+  [class~="text-orange-200"],
+  [class~="text-orange-300"],
+  [class~="text-orange-400"],
+  [class~="text-orange-600"],
+  [class~="text-orange-700"],
+  [class~="text-orange-800"],
+  [class~="text-orange-900"],
+  [class~="text-orange-950"] { color: hsl(var(--primary)) !important; }
+  [class~="text-orange-900/60"] { color: hsl(var(--primary) / 0.6) !important; }
+  [class~="text-orange-900/70"] { color: hsl(var(--primary) / 0.7) !important; }
+  [class~="text-orange-900/75"] { color: hsl(var(--primary) / 0.75) !important; }
+  [class~="text-orange-900/80"] { color: hsl(var(--primary) / 0.8) !important; }
+  [class~="focus-visible:outline-orange-500"]:focus-visible { outline-color: hsl(var(--primary)) !important; }
+  [class~="focus:ring-orange-100"]:focus,
+  [class~="focus:ring-orange-300"]:focus { --tw-ring-color: hsl(var(--primary) / 0.3) !important; }
+  [class~="accent-orange-600"] { accent-color: hsl(var(--primary)) !important; }
+
+  [class~="from-orange-500"] { --tw-gradient-from: hsl(var(--primary)) var(--tw-gradient-from-position) !important; }
+  [class~="via-orange-400"] { --tw-gradient-stops: var(--tw-gradient-from), hsl(var(--primary)) var(--tw-gradient-via-position), var(--tw-gradient-to) !important; }
+  [class~="from-orange-50"] { --tw-gradient-from: hsl(var(--primary) / 0.08) var(--tw-gradient-from-position) !important; }
+  [class~="via-orange-50"] { --tw-gradient-stops: var(--tw-gradient-from), hsl(var(--primary) / 0.08) var(--tw-gradient-via-position), var(--tw-gradient-to) !important; }
+
+  [class~="hover:bg-orange-50"]:hover,
+  [class~="hover:bg-orange-50/30"]:hover,
+  [class~="hover:bg-orange-50/35"]:hover,
+  [class~="hover:bg-orange-50/40"]:hover,
+  [class~="hover:bg-orange-50/50"]:hover,
+  [class~="hover:bg-orange-100"]:hover { background-color: hsl(var(--primary) / 0.08) !important; }
+  [class~="hover:bg-orange-950/40"]:hover { background-color: hsl(var(--primary) / 0.16) !important; }
+  [class~="hover:border-orange-300"]:hover,
+  [class~="hover:border-orange-400"]:hover { border-color: hsl(var(--primary) / 0.55) !important; }
+  [class~="hover:text-orange-700"]:hover,
+  [class~="hover:text-orange-800"]:hover { color: hsl(var(--primary)) !important; }
 }
 
 @keyframes sportpass-ride {
@@ -146,6 +280,12 @@ input[type="number"] {
 
 html {
   scroll-behavior: smooth;
+}
+
+/* Keep the submission navigation above the extension request instead of
+   repeating it after the request card in the selected-submission view. */
+main > section.space-y-5 > button.text-sm.font-semibold.text-primary:first-child:not(.w-fit) {
+  display: none;
 }
 
 /* Keep the beta AI action readable when its outline button is hovered. */
@@ -176,6 +316,14 @@ button.bg-emerald-600:hover {
   }
 
   .sportpass-ride {
+    animation: none;
+  }
+
+  .ui-reveal,
+  html.js .ui-reveal[data-reveal-pending],
+  html.js .ui-reveal[data-reveal-visible] {
+    opacity: 1;
+    transform: none;
     animation: none;
   }
 }

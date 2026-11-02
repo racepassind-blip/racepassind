@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
+import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { RefundAuditFilters, emptyRefundDates } from "@/components/RefundAuditFilters";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -749,20 +750,19 @@ const OrganizerRefunds = ({ embedded = false }: { embedded?: boolean }) => {
   const content = (
     <>
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight">Refunds</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Review and process refund requests from participants.</p>
-          </div>
-          <div className="flex gap-2">
+        <WorkspacePageHeader
+          eyebrow="Organizer workspace"
+          title="Refunds"
+          description="Review and process refund requests from participants."
+          actions={<div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => { setCursor(null); setReloadKey((value) => value + 1); }} className="gap-2">
               <RefreshCw className="h-4 w-4" /> Refresh
             </Button>
             <Button size="sm" onClick={() => setShowCreateModal(true)} className="gap-2">
               <Plus className="h-4 w-4" /> Create refund
             </Button>
-          </div>
-        </div>
+          </div>}
+        />
 
         <RefundAuditFilters value={refundDates} onChange={value => { setRefundDates(value); setCursor(null); setCursorHistory([]); }} endpoint="/organizer/refunds" filters={{ refund_status: statusFilter, event_id: eventFilter }} />
         {/* Filters */}

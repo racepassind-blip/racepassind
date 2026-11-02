@@ -16,13 +16,13 @@ export function DashboardSidebarContent() {
   const location = useLocation();
 
   return (
-    <div className="flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
-      <Link to="/dashboard" className="mb-7 flex items-center rounded-xl px-3 py-2 transition-colors hover:bg-white/10">
-        <span><span className="block text-sm font-black tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-0.5 block text-xs text-slate-400">Participant workspace</span></span>
+    <div className="workspace-sidebar flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
+      <Link to="/dashboard" className="mb-7 flex items-center rounded-md px-3 py-2 transition-colors hover:bg-muted">
+        <span><span className="brand-lockup block text-lg font-black leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">Participant workspace</span></span>
       </Link>
 
       <nav className="space-y-1" aria-label="Participant dashboard">
-        <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">My race day</p>
+        <p className="mb-2 px-3 text-xs font-semibold text-muted-foreground">My race day</p>
         {items.map((item) => {
           const active = item.url === "/dashboard" ? location.pathname === item.url : location.pathname === item.url || location.pathname.startsWith(`${item.url}/`);
           return (
@@ -30,8 +30,8 @@ export function DashboardSidebarContent() {
               key={item.url}
               to={item.url}
               className={cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                active ? "bg-primary text-primary-foreground shadow-sm" : "text-slate-300 hover:bg-white/10 hover:text-white",
+                "flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors",
+                active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               <item.icon className="h-4 w-4" />
@@ -42,7 +42,7 @@ export function DashboardSidebarContent() {
         })}
       </nav>
 
-      <div className="mt-auto hidden border-t border-white/10 px-3 pt-5 text-xs leading-5 text-slate-500 lg:block">
+      <div className="mt-auto hidden border-t border-border px-3 pt-5 text-xs leading-5 text-muted-foreground lg:block">
         Keep your tickets, registrations, and race-day details ready in one place.
       </div>
     </div>
@@ -51,7 +51,7 @@ export function DashboardSidebarContent() {
 
 export function DashboardSidebar() {
   return (
-    <aside className="hidden shrink-0 bg-slate-950 text-slate-100 lg:block lg:w-72">
+    <aside className="hidden shrink-0 border-r border-transparent bg-[#17253e] text-foreground lg:block lg:w-64">
       <DashboardSidebarContent />
     </aside>
   );

@@ -37,7 +37,7 @@ export function MobileNavDrawer({ title = "Menu", children }: { title?: string; 
       </SheetTrigger>
       <SheetContent
         side="left"
-        className="w-[18rem] max-w-[85vw] overflow-y-auto border-r-0 bg-slate-950 p-0 text-slate-100"
+        className="w-[18rem] max-w-[85vw] overflow-y-auto border-r bg-background p-0 text-foreground"
       >
         <SheetTitle className="sr-only">{title}</SheetTitle>
         {children}

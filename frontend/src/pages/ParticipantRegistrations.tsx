@@ -43,14 +43,13 @@ const ParticipantRegistrations = () => {
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-7xl space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-10">
+      <div className="mx-auto max-w-7xl space-y-5 p-4 sm:space-y-8 sm:p-6 lg:p-10">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Your race day</p>
-          <h1 className="mt-1 text-xl font-extrabold tracking-tight sm:text-3xl">My Registrations</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">My registrations</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Keep your tickets, payment details, and check-in QR codes together.</p>
         </div>
 
-        <Card className="overflow-hidden rounded-2xl border-primary/10 shadow-sm">
+        <Card className="overflow-hidden rounded-lg border-primary/10">
           <CardHeader className="p-4 sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <CardTitle className="flex items-center gap-2 text-base sm:text-lg"><ClipboardList className="h-5 w-5 shrink-0 text-primary" />Claim a guest registration</CardTitle>
