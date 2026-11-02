@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.services.auth_service import hash_opaque_token, normalize_email, normalize_phone, utc_now
+from app.services.auth_service import hash_ip, hash_opaque_token, normalize_email, normalize_phone, utc_now
 from app.services.checkpoint_service import ensure_default_checkpoint
 from app.services.audit_service import record_audit
 from app.services.payment_service import normalize_payment_reference, validate_manual_upi_settings
@@ -28,7 +28,9 @@ from app.services.platform_fee_service import compute_participant_pricing
 from app.services.credit_service import CREDIT_CHARGEABLE_PAYMENT_GATEWAYS, CreditValidationError, debit_credits, CREDIT_REGISTRATION_DEBIT
 from app.services.ticket_service import serialize_ticket, ticket_token_for_registration
 from app.services.organizer_visibility_service import _authorized_event_ids, get_visibility_for_events, serialize_visibility, visibility_filter_for_events
-from models import Checkin, Event, EventCheckpoint, EventPaymentSettings, Order, OrderItem, Organization, OrganizationMember, Participant, Payment, Registration, RegistrationParticipant, Refund, Ticket, User, WaitlistEntry, REFUND_ACTIVE_STATUSES, REFUND_STATUS_REFUNDED
+from models import Checkin, Event, EventCheckpoint, EventPaymentSettings, GuardianConsent, Order, OrderItem, Organization, OrganizationMember, Participant, Payment, Registration, RegistrationParticipant, Refund, Ticket, User, WaitlistEntry, REFUND_ACTIVE_STATUSES, REFUND_STATUS_REFUNDED
+
+GUARDIAN_CONSENT_VERSION = "guardian-declaration-v1"
 
 def waitlist_enabled(event: Event) -> bool:
     # Waiting lists are an organizer-controlled event feature. The event-level
@@ -105,6 +107,113 @@ def _pickup_extra_fields(event: Event) -> list[dict] | None:
     return [pickup_point_field(point_ids, bool(pickup.get("required", False)), label=label)]
 
 
+def _minor_extra_fields(event: Event) -> list[dict] | None:
+    """Make DOB and guardian declaration fields available to the server validator.
+
+    DOB is required for every participant in an event that allows under-18s so
+    the backend can determine who needs consent. The consent field remains
+    optional here because adults in the same event do not need guardian consent;
+    ``_validate_minor_requirements`` makes it mandatory for actual minors.
+    """
+    if not event.allow_under_18:
+        return None
+    config = event.field_config or {}
+    configured_ids = {
+        str(field.get("id"))
+        for key in ("fields", "main_registrant_fields", "participant_fields")
+        for field in (config.get(key) or [])
+        if isinstance(field, dict) and field.get("id")
+    }
+    fields: list[dict] = []
+    if "date_of_birth" not in configured_ids:
+        fields.append({"id": "date_of_birth", "label": "Date of birth", "type": "date", "required": True, "predefined": True, "order": 9998})
+    if "guardian_consent_accepted" not in configured_ids:
+        fields.append({"id": "guardian_consent_accepted", "label": "Parent or guardian consent", "type": "yes_no", "required": False, "predefined": True, "order": 9999})
+    guardian_fields = [
+        {"id": "guardian_name", "label": "Parent or guardian full name", "type": "text", "required": False, "predefined": True, "order": 10000},
+        {"id": "guardian_relationship", "label": "Relationship to participant", "type": "text", "required": False, "predefined": True, "order": 10001},
+        {"id": "guardian_email", "label": "Parent or guardian email", "type": "email", "required": False, "predefined": True, "order": 10002},
+        {"id": "guardian_phone", "label": "Parent or guardian phone", "type": "phone", "required": False, "predefined": True, "order": 10003},
+    ]
+    fields.extend(field for field in guardian_fields if field["id"] not in configured_ids)
+    return fields or None
+
+
+def _age_on_event_date(event: Event, date_of_birth: dt.date) -> int:
+    event_date = event.start_date.date() if event.start_date else utc_now().date()
+    return event_date.year - date_of_birth.year - ((event_date.month, event_date.day) < (date_of_birth.month, date_of_birth.day))
+
+
+def _validate_minor_requirements(event: Event, member_responses: list[dict], *, user_id=None) -> list[int]:
+    """Return minor indexes and enforce event-level child registration rules."""
+    minor_indexes: list[int] = []
+    for index, responses in enumerate(member_responses):
+        raw_dob = responses.get("date_of_birth")
+        if not raw_dob:
+            if event.allow_under_18:
+                raise ValueError("Date of birth is required for this event")
+            continue
+        try:
+            date_of_birth = raw_dob if isinstance(raw_dob, dt.date) else dt.date.fromisoformat(str(raw_dob))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Enter a valid date of birth") from exc
+        if date_of_birth > utc_now().date():
+            raise ValueError("Date of birth cannot be in the future")
+        age = _age_on_event_date(event, date_of_birth)
+        if age < 18:
+            if not event.allow_under_18:
+                raise ValueError("This event is only open to participants aged 18 or older")
+            minor_indexes.append(index)
+
+    if not minor_indexes:
+        return minor_indexes
+    for index in minor_indexes:
+        responses = member_responses[index]
+        if responses.get("guardian_consent_accepted") is not True:
+            raise ValueError("Parent or guardian consent is required for every participant under 18")
+        if not str(responses.get("guardian_name") or "").strip():
+            raise ValueError("Parent or guardian full name is required for every participant under 18")
+        if not str(responses.get("guardian_relationship") or "").strip():
+            raise ValueError("Parent or guardian relationship is required for every participant under 18")
+        if not str(responses.get("guardian_email") or "").strip() and not str(responses.get("guardian_phone") or "").strip():
+            raise ValueError("Parent or guardian email or phone is required for every participant under 18")
+    return minor_indexes
+
+
+def _record_guardian_consents(
+    db: Session,
+    registration: Registration,
+    participants: list[Participant],
+    member_responses: list[dict],
+    minor_indexes: list[int],
+    *,
+    user_id=None,
+    request_ip: str | None = None,
+) -> None:
+    if not minor_indexes:
+        return
+    now = utc_now()
+    guardian = db.scalar(select(User).where(User.id == user_id)) if user_id else None
+    if guardian is not None and guardian.is_active and guardian.role in {"participant", "user"}:
+        guardian.adult_attested_at = now
+        guardian.adult_attestation_version = GUARDIAN_CONSENT_VERSION
+    for index in minor_indexes:
+        responses = member_responses[index]
+        db.add(GuardianConsent(
+            registration_id=registration.id,
+            participant_id=participants[index].id,
+            guardian_user_id=guardian.id if guardian is not None and guardian.is_active else None,
+            guardian_name=str(responses["guardian_name"]).strip(),
+            guardian_relationship=str(responses["guardian_relationship"]).strip(),
+            guardian_email=normalize_email(str(responses["guardian_email"])) if responses.get("guardian_email") else None,
+            guardian_phone=normalize_phone(str(responses["guardian_phone"])) if responses.get("guardian_phone") else None,
+            consent_version=GUARDIAN_CONSENT_VERSION,
+            consented_at=now,
+            consent_ip_hash=hash_ip(request_ip),
+        ))
+    db.flush()
+
+
 def _snapshot_registration_terms(computed_total: dict, event: Event) -> None:
     waiver = _event_waiver_config(event)
     if waiver.get("enabled") and get_adapter(event.category).supports_waiver:
@@ -165,11 +274,13 @@ def _resolve_shared_contact(entry_email, entry_phone, first_responses: dict) -> 
         _contact_value(entry_email)
         or _contact_value(first_responses.get("email"))
         or _contact_value(first_responses.get("captain_email"))
+        or _contact_value(first_responses.get("guardian_email"))
     )
     phone = (
         _contact_value(entry_phone)
         or _contact_value(first_responses.get("phone"))
         or _contact_value(first_responses.get("captain_phone"))
+        or _contact_value(first_responses.get("guardian_phone"))
     )
     if not email and not phone:
         raise ValueError("At least one of email or phone is required for the entry")
@@ -268,6 +379,7 @@ def serialize_registration(registration: Registration, *, confirmation_token: st
         "paymentStatus": registration.payment_status,
         "source": registration.source,
         "isManualEntry": registration.source == "manual",
+        "participantAccountLinked": registration.user_id is not None,
         "receivedAmountPaise": payment.received_amount_paise if payment else None,
         "utrReference": payment.utr_reference if payment else None,
         "reservedUntil": registration.reserved_until,
@@ -302,10 +414,17 @@ def _registration_responses(payload) -> dict:
     for field_id, value in legacy_values.items():
         if field_id not in responses and value not in (None, ""):
             responses[field_id] = value
+    # A guest child may not have a personal email or phone. Use the guardian's
+    # supplied contact as the entry contact while preserving the declaration
+    # fields separately for the consent snapshot.
+    if not responses.get("email") and responses.get("guardian_email"):
+        responses["email"] = responses["guardian_email"]
+    if not responses.get("phone") and responses.get("guardian_phone"):
+        responses["phone"] = responses["guardian_phone"]
     return responses
 
 
-def create_guest_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None) -> tuple[Registration, str, str | None]:
+def create_guest_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None, request_ip: str | None = None) -> tuple[Registration, str, str | None]:
     existing = _load_idempotent_registration(db, idempotency_key)
     if existing is not None:
         return existing, "", ""
@@ -350,6 +469,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
 
     get_adapter(event.category).validate_registration(ticket.category, 1)
     field_config, addon_config = normalize_event_configs(event.field_config, event.addon_config)
+    minor_fields = _minor_extra_fields(event)
     try:
         responses, selections, computed_total = calculate_registration_total(
             field_config,
@@ -358,10 +478,11 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
             payload.selections,
             base_fee_paise=ticket.price,
             extra_required_fields=_waiver_extra_fields(event),
-            per_participant_fields=_pickup_extra_fields(event),
+            per_participant_fields=[*(_pickup_extra_fields(event) or []), *(minor_fields or [])],
         )
     except ValueError:
         raise
+    minor_indexes = _validate_minor_requirements(event, [responses], user_id=user_id)
     amount_paise = computed_total["totalPaise"]
     managed_payment = event.payment_collection_method == "CASHFREE_MANAGED" and amount_paise > 0
     if managed_payment and not get_settings().cashfree_ready:
@@ -445,6 +566,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         responses=responses,
     ))
     db.flush()
+    _record_guardian_consents(db, registration, [participant], [responses], minor_indexes, user_id=user_id, request_ip=request_ip)
     if is_free:
         _release_reservation(ticket, 1)
         ticket.quantity_sold += registration.quantity
@@ -1665,7 +1787,7 @@ def _registrations_for_order(db: Session, order_id) -> list[Registration]:
     )
 
 
-def create_guest_batch_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None) -> tuple[list[Registration], list[str], list[str | None]]:
+def create_guest_batch_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None, request_ip: str | None = None) -> tuple[list[Registration], list[str], list[str | None]]:
     existing = _load_idempotent_registration(db, idempotency_key)
     if existing is not None:
         order = _lock_order_for_registration(db, existing.id)
@@ -1736,6 +1858,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
     field_config, addon_config = normalize_event_configs(event.field_config, event.addon_config)
     waiver_extra_fields = _waiver_extra_fields(event)
     pickup_extra_fields = _pickup_extra_fields(event)
+    minor_extra_fields = _minor_extra_fields(event)
     prepared: list[dict] = []
     for entry in entries:
         ticket = tickets[entry.ticket_id]
@@ -1762,13 +1885,14 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
                 # selection is per participant, so it is validated/stored for
                 # every row (including non-primary team members).
                 extra_required_fields=waiver_extra_fields if index == 0 else None,
-                per_participant_fields=pickup_extra_fields,
+                per_participant_fields=[*(pickup_extra_fields or []), *(minor_extra_fields or [])],
             )
             member_responses.append(responses)
             if index == 0:
                 normalized_selections = selections
                 computed_total = member_total
         assert computed_total is not None
+        minor_indexes = _validate_minor_requirements(event, member_responses, user_id=user_id)
         computed_total["fieldConfig"] = field_config
         computed_total["addonConfig"] = addon_config
         _snapshot_registration_terms(computed_total, event)
@@ -1792,6 +1916,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
             "computed_total": computed_total,
             "amount_paise": amount_paise,
             "pricing": pricing,
+            "minor_indexes": minor_indexes,
         })
 
     # Participant pays the sum of participant totals (base + fee when they bear it).
@@ -1855,6 +1980,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         db.add(registration)
         db.flush()
         _attach_registration_members(db, registration, participants, item["member_responses"])
+        _record_guardian_consents(db, registration, participants, item["member_responses"], item["minor_indexes"], user_id=user_id, request_ip=request_ip)
         if is_free:
             _release_reservation(ticket, 1)
             ticket.quantity_sold += 1
@@ -1937,6 +2063,7 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
     )
     waiver_fields = _waiver_extra_fields(event)
     pickup_fields = _pickup_extra_fields(event)
+    minor_fields = _minor_extra_fields(event)
     raw_member_responses = [member.responses for member in payload.participants] if payload.participants else [payload.responses]
     if _capacity_used(db, event.id) + len(raw_member_responses) > event.max_participants:
         raise ValueError("Event participant capacity is full")
@@ -1959,13 +2086,19 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
             base_fee_paise=ticket.price,
             is_team_member=(is_team and index > 0),
             extra_required_fields=waiver_fields if index == 0 else None,
-            per_participant_fields=pickup_fields,
+            per_participant_fields=[*(pickup_fields or []), *(minor_fields or [])],
         )
         member_responses.append(normalized_responses)
         if index == 0:
             selections = normalized_selections
             computed_total = member_total
     assert computed_total is not None
+    # Manual organizer entry cannot establish a guardian declaration from the
+    # parent. Keep minor registrations on the public checkout flow so the
+    # guardian is the person who makes the declaration.
+    minor_indexes = _validate_minor_requirements(event, member_responses, user_id=None)
+    if minor_indexes:
+        raise ValueError("Under-18 registrations must be completed by a parent or legal guardian through public checkout")
     responses = member_responses[0]
     computed_total["fieldConfig"] = field_config
     computed_total["addonConfig"] = addon_config

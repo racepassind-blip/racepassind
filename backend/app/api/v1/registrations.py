@@ -386,7 +386,7 @@ def create_registration(
         ) from exc
     try:
         registration, confirmation_token, claim_code = create_guest_registration(
-            db, payload, idempotency_key=idempotency_key, user_id=_participant_user_id(user)
+            db, payload, idempotency_key=idempotency_key, user_id=_participant_user_id(user), request_ip=client_ip
         )
     except ValueError as exc:
         db.rollback()
@@ -430,7 +430,7 @@ def create_batch_registration(
         ) from exc
     try:
         registrations, confirmation_tokens, claim_codes = create_guest_batch_registration(
-            db, payload, idempotency_key=idempotency_key, user_id=_participant_user_id(user)
+            db, payload, idempotency_key=idempotency_key, user_id=_participant_user_id(user), request_ip=client_ip
         )
     except ValueError as exc:
         db.rollback()

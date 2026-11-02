@@ -32,8 +32,8 @@ class RegistrationCreateIn(BaseModel):
         full_name = self.full_name or self.responses.get("full_name")
         if not isinstance(full_name, str) or not full_name.strip():
             raise ValueError("Full name is required")
-        email = self.email or self.responses.get("email")
-        phone = self.phone or self.responses.get("phone")
+        email = self.email or self.responses.get("email") or self.responses.get("guardian_email")
+        phone = self.phone or self.responses.get("phone") or self.responses.get("guardian_phone")
         if not (isinstance(email, str) and email.strip()) and not (isinstance(phone, str) and phone.strip()):
             raise ValueError("At least one of email or phone is required")
         return self
@@ -67,7 +67,14 @@ def _contact_value(value: Any) -> str | None:
 
 
 def _has_contact(responses: dict[str, Any], *, email: str | None = None, phone: str | None = None) -> bool:
-    return bool(_contact_value(email) or _contact_value(phone) or _contact_value(responses.get("email")) or _contact_value(responses.get("phone")))
+    return bool(
+        _contact_value(email)
+        or _contact_value(phone)
+        or _contact_value(responses.get("email"))
+        or _contact_value(responses.get("phone"))
+        or _contact_value(responses.get("guardian_email"))
+        or _contact_value(responses.get("guardian_phone"))
+    )
 
 
 class EntryParticipantIn(BaseModel):

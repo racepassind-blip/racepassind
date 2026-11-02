@@ -54,6 +54,10 @@ class User(Base):
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     privacy_policy_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     privacy_policy_accepted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Optional account-level snapshot when a signed-in participant gives
+    # guardian consent. Guest declarations do not require an account.
+    adult_attested_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    adult_attestation_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     deleted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(
@@ -254,6 +258,9 @@ class Event(Base):
     max_participants: Mapped[int] = mapped_column(Integer, nullable=False)
     waitlist_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"), default=False)
     waitlist_offer_window: Mapped[str] = mapped_column(String(20), nullable=False, server_default="30", default="30")
+    # Explicit organizer setting. Never infer child eligibility from the event
+    # title or category name.
+    allow_under_18: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"), default=False)
     status: Mapped[str] = mapped_column(String, nullable=False)
     distance: Mapped[str] = mapped_column(String, nullable=False)
     participants: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
@@ -836,6 +843,40 @@ class Registration(Base):
     allocation_history: Mapped[list["AllocationHistory"]] = relationship(
         back_populates="registration", cascade="all, delete-orphan"
     )
+    guardian_consents: Mapped[list["GuardianConsent"]] = relationship(
+        back_populates="registration", cascade="all, delete-orphan"
+    )
+
+
+class GuardianConsent(Base):
+    """Immutable snapshot of a guardian declaration for a minor participant."""
+
+    __tablename__ = "guardian_consents"
+    __table_args__ = (
+        UniqueConstraint("registration_id", "participant_id", name="uq_guardian_consents_registration_participant"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    participant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("participants.id"), nullable=False, index=True
+    )
+    guardian_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
+    guardian_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    guardian_relationship: Mapped[str] = mapped_column(String(80), nullable=False)
+    guardian_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    guardian_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    consent_version: Mapped[str] = mapped_column(String(40), nullable=False, server_default="guardian-declaration-v1")
+    consented_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    consent_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    registration: Mapped[Registration] = relationship(back_populates="guardian_consents")
+    participant: Mapped[Participant] = relationship()
+    guardian_user: Mapped[User] = relationship()
 
 
 class WaitlistEntry(Base):

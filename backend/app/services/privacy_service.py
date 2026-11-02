@@ -12,6 +12,7 @@ from app.services.auth_service import hash_ip, hash_opaque_token, normalize_emai
 from models import (
     AuthSession,
     EmailLog,
+    GuardianConsent,
     Order,
     OrderItem,
     Participant,
@@ -139,6 +140,18 @@ def redact_registration_personal_data(
             resource_id=registration.id,
             metadata={"reason": reason, "paymentRecordRetained": registration.payment is not None},
         )
+
+    # Consent remains as an audit record, but copied guardian contact details
+    # are personal data and must be redacted with the registration.
+    guardian_consents = db.scalars(
+        select(GuardianConsent).where(GuardianConsent.registration_id.in_(registration_ids))
+    ).all() if registration_ids else []
+    for consent in guardian_consents:
+        consent.guardian_name = "Deleted guardian"
+        consent.guardian_relationship = "Redacted"
+        consent.guardian_email = "redacted@erased.sportpass.invalid"
+        consent.guardian_phone = None
+        consent.consent_ip_hash = None
 
     participants = db.scalars(select(Participant).where(Participant.id.in_(participant_ids))).all() if participant_ids else []
     for participant in participants:

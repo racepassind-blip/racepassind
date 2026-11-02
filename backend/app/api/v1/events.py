@@ -264,6 +264,7 @@ def _event_response(event: Event, storage: StorageService | None = None, signed_
         "maxParticipants": event.max_participants,
         "waitlistEnabled": bool(event.waitlist_enabled),
         "waitlistOfferWindow": event.waitlist_offer_window,
+        "allowUnder18": bool(event.allow_under_18),
         "rules": event.rules,
         "schedule": event.schedule or [],
         "fieldConfig": field_config,
@@ -439,6 +440,7 @@ def create_event(
         max_participants=payload.max_participants,
         waitlist_enabled=payload.waitlist_enabled,
         waitlist_offer_window=payload.waitlist_offer_window,
+        allow_under_18=payload.allow_under_18,
         latitude=payload.latitude,
         longitude=payload.longitude,
         status="draft",
@@ -816,6 +818,8 @@ def update_event(
         event.waitlist_enabled = payload.waitlist_enabled
     if payload.waitlist_offer_window is not None:
         event.waitlist_offer_window = payload.waitlist_offer_window
+    if payload.allow_under_18 is not None:
+        event.allow_under_18 = payload.allow_under_18
     event.latitude = payload.latitude
     event.longitude = payload.longitude
     event.rules = payload.rules
