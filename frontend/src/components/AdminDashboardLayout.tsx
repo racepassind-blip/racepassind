@@ -103,7 +103,7 @@ export function AdminDashboardLayout({ children }: AdminDashboardLayoutProps) {
   return (
     <div className="min-h-screen bg-muted/30">
       <div className="flex min-h-screen flex-col lg:flex-row">
-        <aside className="hidden shrink-0 border-r border-transparent bg-[#17253e] text-foreground lg:block lg:w-64">
+        <aside className="hidden shrink-0 border-r border-transparent sportpass-navy text-foreground lg:block lg:w-64">
           <AdminSidebarContent />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">

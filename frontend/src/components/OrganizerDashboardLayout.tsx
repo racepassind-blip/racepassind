@@ -116,7 +116,7 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     <div className={cn("workspace-sidebar flex h-full flex-col lg:sticky lg:top-0 lg:h-screen", collapsed ? "p-3" : "p-4")}>
               <div className={cn("mb-6 flex items-center", collapsed ? "justify-center" : "justify-between gap-2")}>
                 {!collapsed && <Link to={isAdmin ? "/admin" : "/organizer"} className="min-w-0 rounded-md px-3 py-2 transition-colors hover:bg-muted">
-                  <span><span className="brand-lockup block text-lg font-black leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">{isAdmin ? "Admin event operations" : "Organizer console"}</span></span>
+                  <span><span className="brand-lockup block text-xl font-extrabold leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">{isAdmin ? "Admin event operations" : "Organizer console"}</span></span>
                 </Link>}
                 <Button type="button" variant="ghost" size="icon" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setSidebarCollapsed((current) => !current)} aria-label={collapsed ? "Expand organizer navigation" : "Collapse organizer navigation"} title={collapsed ? "Expand navigation" : "Collapse navigation"}>
                   {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -187,7 +187,7 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     <div className="min-h-screen bg-muted/30">
       <div className="flex min-h-screen flex-col lg:flex-row">
         {showNavigation && (
-          <aside className={cn("hidden shrink-0 border-r border-transparent bg-[#111a2d] text-foreground lg:block", sidebarCollapsed ? "lg:w-[4.5rem]" : "lg:w-64")}>
+          <aside className={cn("hidden shrink-0 border-r border-transparent sportpass-navy text-foreground lg:block", sidebarCollapsed ? "lg:w-[4.5rem]" : "lg:w-64")}>
             {sidebarContent(sidebarCollapsed)}
           </aside>
         )}
@@ -195,7 +195,7 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
           <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-2 border-b bg-card px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               {showNavigation && <MobileNavDrawer title="Organizer menu">{sidebarContent(false)}</MobileNavDrawer>}
-              <div className="min-w-0"><p className="truncate text-xs font-bold uppercase tracking-[0.12em] text-primary">{isAdmin ? "Admin event operations" : eventId ? "Event management" : "Organizer workspace"}</p><p className="mt-0.5 hidden truncate text-sm text-muted-foreground sm:block">{isAdmin ? "Manage events without leaving your admin account" : "Plan, publish, and run your events"}</p></div>
+              <div className="min-w-0"><p className="truncate text-[11px] font-extrabold uppercase tracking-[0.14em] text-primary sm:text-xs">{isAdmin ? "Admin event operations" : eventId ? "Event management" : "Organizer workspace"}</p><p className="mt-0.5 hidden truncate text-sm text-muted-foreground sm:block">{isAdmin ? "Manage events without leaving your admin account" : "Plan, publish, and run your events"}</p></div>
             </div>
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <Button asChild variant="ghost" size="sm" className="hidden gap-2 text-muted-foreground sm:flex"><Link to="/"><ExternalLink className="h-4 w-4" /> Public site</Link></Button>

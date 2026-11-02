@@ -52,7 +52,7 @@ export function TicketPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-xl border-primary/20 bg-background p-5 sm:max-w-lg sm:p-6">
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-t-2xl rounded-b-none border-primary/20 bg-background p-5 sm:max-w-lg sm:rounded-xl sm:p-6 max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0">
         <DialogHeader className="border-b border-border pb-4">
           <div className="flex items-start justify-between gap-3 pr-6">
             <div className="min-w-0">
@@ -237,8 +237,8 @@ export function ParticipantRegistrationCard({
           </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:justify-end">
             <RegistrationStatusBadge status={["refunded", "partially_refunded"].includes(registration.paymentStatus) ? registration.paymentStatus : registration.status} />
-            <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
-              {registration.ticketType?.name && <Button size="sm" className="min-w-[calc(50%-0.25rem)] flex-1 gap-1.5 sm:min-w-0 sm:flex-none" onClick={() => setTicketDialogOpen(true)}><QrCode className="h-3.5 w-3.5" /> View ticket</Button>}
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:justify-end">
+              {registration.ticketType?.name && <Button size="sm" className="col-span-2 gap-1.5 sm:col-span-1" onClick={() => setTicketDialogOpen(true)}><QrCode className="h-3.5 w-3.5" /> View ticket</Button>}
               <Button asChild size="sm" variant="outline" className="w-full gap-1.5 sm:w-auto">
                 <Link to={`/event/${encodeURIComponent(registration.event.id)}`}>View event</Link>
               </Button>

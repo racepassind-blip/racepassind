@@ -18,7 +18,7 @@ export function DashboardSidebarContent() {
   return (
     <div className="workspace-sidebar flex h-full flex-col p-4 lg:sticky lg:top-0 lg:h-screen">
       <Link to="/dashboard" className="mb-7 flex items-center rounded-md px-3 py-2 transition-colors hover:bg-muted">
-        <span><span className="brand-lockup block text-lg font-black leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">Participant workspace</span></span>
+        <span><span className="brand-lockup block text-xl font-extrabold leading-tight tracking-tight">SportPass <span className="text-primary">India</span></span><span className="mt-1 block text-xs font-medium text-muted-foreground">Participant workspace</span></span>
       </Link>
 
       <nav className="space-y-1" aria-label="Participant dashboard">
@@ -51,7 +51,7 @@ export function DashboardSidebarContent() {
 
 export function DashboardSidebar() {
   return (
-    <aside className="hidden shrink-0 border-r border-transparent bg-[#17253e] text-foreground lg:block lg:w-64">
+    <aside className="hidden shrink-0 border-r border-transparent sportpass-navy text-foreground lg:block lg:w-64">
       <DashboardSidebarContent />
     </aside>
   );
