@@ -8,7 +8,7 @@ from app.services.auth_service import hash_password, hash_opaque_token
 from app.services.privacy_retention import sweep_once
 from app.services.privacy_service import erase_guest_registration, erase_user_account, guest_erasure_preview
 from db import Base
-from models import EmailLog, Event, Participant, PrivacyRequest, Registration, User
+from models import EmailLog, Event, Participant, PrivacyRequest, Registration, User, WhatsAppMessage
 
 
 def _registration(db: Session, *, user_id=None, status="pending", created_at=None):
@@ -42,6 +42,10 @@ def test_guest_preview_and_erasure_revoke_credentials_and_redact_data():
     Base.metadata.create_all(engine)
     with Session(engine) as db:
         registration, participant = _registration(db)
+        message = WhatsAppMessage(registration_id=registration.id, recipient_phone="919876543210",
+                                  status="failed", provider_error_message="Recipient 919876543210 failed")
+        unrelated = WhatsAppMessage(recipient_phone="919999999999", status="accepted")
+        db.add_all([message, unrelated])
         db.add(EmailLog(
             recipient="runner@example.test",
             subject="Your ticket",
@@ -58,6 +62,10 @@ def test_guest_preview_and_erasure_revoke_credentials_and_redact_data():
         db.refresh(registration)
         db.refresh(participant)
         assert request.status == "completed"
+        db.refresh(message)
+        assert message.recipient_phone == "redacted"
+        assert message.provider_error_message is None
+        assert unrelated.recipient_phone == "919999999999"
         assert registration.confirmation_token_hash is None
         assert registration.claim_code_hash is None
         assert registration.ticket_token_hash is None

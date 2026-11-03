@@ -175,7 +175,7 @@ def test_waiver_rollback_then_waived_checkout(context):
     assert result[0].computed_total["waivedOriginalTotalPaise"] == 50000
     assert entry.registration_id == result[0].id
     assert event.tickets[0].quantity_sold == 1 and event.tickets[0].quantity_reserved == 0
-    replay, _, _ = create_guest_batch_registration(db, checkout(entry), idempotency_key="waiver-retry")
+    replay, _, _ = create_guest_batch_registration(db, checkout(entry, accepted=True), idempotency_key="waiver-retry")
     assert replay[0].id == result[0].id
     with pytest.raises(ValueError, match="already been used"):
         create_guest_batch_registration(db, checkout(entry), idempotency_key="different-key")
