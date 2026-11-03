@@ -371,7 +371,7 @@ const AdminOrganizers = ({ embedded = false, operations = false }: { embedded?: 
               </div>
 
               {loading && rows.length === 0 ? (
-                <div className="space-y-3 p-5">{Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-14 animate-pulse rounded-lg bg-muted" />)}</div>
+                <div className="ui-stagger space-y-3 p-5">{Array.from({ length: 4 }).map((_, index) => <div key={index} className="ui-skeleton h-14 rounded-lg" />)}</div>
               ) : filtered.length === 0 ? (
                 <div className="p-12 text-center"><Building2 className="mx-auto h-8 w-8 text-muted-foreground" /><p className="mt-4 font-semibold">No organizers found</p><p className="mt-1 text-sm text-muted-foreground">Try a different search or filter.</p></div>
               ) : (

@@ -145,6 +145,11 @@ function MotionObserver() {
   return null;
 }
 
+function RouteMotion({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return <div key={location.pathname} className="ui-route-enter">{children}</div>;
+}
+
 const App = () => (
   <AppErrorBoundary>
   <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="sportpass-theme">
@@ -158,6 +163,7 @@ const App = () => (
         <MotionObserver />
         <AuthProvider>
           <ScrollToTop />
+          <RouteMotion>
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/events" element={<Events />} />
@@ -247,6 +253,7 @@ const App = () => (
 
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </RouteMotion>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>
