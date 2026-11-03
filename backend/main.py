@@ -36,6 +36,7 @@ from app.api.v1.announcements import router as announcements_router
 from app.api.v1.push_notifications import router as push_notifications_router
 from app.api.v1.privacy import router as privacy_router
 from app.api.v1.telemetry import router as telemetry_router
+from app.api.v1.whatsapp import router as whatsapp_router
 from app.config import get_settings
 from app.infrastructure.storage.factory import get_storage_service
 from app.services.rate_limit_service import RateLimitExceeded, enforce_public_read_limit, prune_rate_limit_buckets
@@ -127,6 +128,7 @@ app.include_router(announcements_router, prefix="/api/v1", tags=["announcements"
 app.include_router(push_notifications_router, prefix="/api/v1", tags=["push-notifications"])
 app.include_router(privacy_router, prefix="/api/v1")
 app.include_router(telemetry_router, prefix="/api/v1/telemetry", tags=["telemetry"])
+app.include_router(whatsapp_router, prefix="/api/v1", tags=["whatsapp"])
 
 app.add_middleware(
     CORSMiddleware,

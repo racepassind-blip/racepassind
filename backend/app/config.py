@@ -106,6 +106,8 @@ class Settings:
     cashfree_enabled: bool = False
     cashfree_allow_sandbox_in_production: bool = False
     cashfree_webhook_url: str | None = None
+    whatsapp_webhook_verify_token: str | None = field(default=None, repr=False)
+    whatsapp_app_secret: str | None = field(default=None, repr=False)
     vapid_public_key: str | None = None
     vapid_private_key: str | None = field(default=None, repr=False)
     vapid_subject: str = "mailto:hello@sportpassindia.com"
@@ -152,6 +154,8 @@ class Settings:
             cashfree_enabled=_as_bool(os.getenv("CASHFREE_ENABLED"), default=False),
             cashfree_allow_sandbox_in_production=_as_bool(os.getenv("CASHFREE_ALLOW_SANDBOX_IN_PRODUCTION"), default=False),
             cashfree_webhook_url=os.getenv("CASHFREE_WEBHOOK_URL"),
+            whatsapp_webhook_verify_token=os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN"),
+            whatsapp_app_secret=os.getenv("WHATSAPP_APP_SECRET"),
             vapid_public_key=os.getenv("VAPID_PUBLIC_KEY"),
             vapid_private_key=os.getenv("VAPID_PRIVATE_KEY"),
             vapid_subject=os.getenv("VAPID_SUBJECT", "mailto:hello@sportpassindia.com"),

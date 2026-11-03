@@ -56,6 +56,11 @@ services:
         sync: false
       - key: CASHFREE_WEBHOOK_URL
         sync: false
+      # WhatsApp Cloud API webhook verification/signature secrets.
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
       # Session authentication is protected by secure cookies; admins enroll MFA.
       - key: ADMIN_MFA_ENABLED
         value: "true"
