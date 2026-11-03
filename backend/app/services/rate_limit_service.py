@@ -106,6 +106,17 @@ def enforce_login_limit(db: Session, *, email: str, client_ip: str) -> None:
                    message="Too many login attempts for this account. Try again later.")
 
 
+def enforce_telemetry_limit(db: Session, *, client_ip: str) -> None:
+    """Keep the anonymous page-view collector from becoming a write-amplification target."""
+    _enforce_ip_limit(
+        db,
+        prefix="telemetry",
+        client_ip=client_ip,
+        max_attempts=120,
+        message="Too many telemetry events from this network. Try again later.",
+    )
+
+
 def enforce_account_registration_limit(db: Session, *, email: str, client_ip: str) -> None:
     _enforce_ip_limit(
         db,

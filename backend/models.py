@@ -1317,6 +1317,31 @@ class AuditLog(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class TrafficEvent(Base):
+    """Privacy-preserving traffic and security observations for the admin monitor."""
+
+    __tablename__ = "traffic_events"
+    __table_args__ = (
+        Index("ix_traffic_events_created_at", "created_at"),
+        Index("ix_traffic_events_visitor_created", "visitor_hash", "created_at"),
+        Index("ix_traffic_events_suspicious_created", "is_suspicious", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    path: Mapped[str] = mapped_column(String(240), nullable=False)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    visitor_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    network_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent_family: Mapped[str] = mapped_column(String(80), nullable=False, server_default="Unknown")
+    is_bot: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_suspicious: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    threat_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class PrivacyRequest(Base):
     """Track privacy-rights requests without storing bearer credentials."""
 

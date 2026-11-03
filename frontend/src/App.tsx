@@ -41,6 +41,7 @@ import PublicEventNumberList from "./pages/PublicEventNumberList";
 import FederationsAssociationsComingSoon from "./pages/FederationsAssociationsComingSoon";
 import OrganizerSetup from "./pages/OrganizerSetup";
 import AdminDashboard from "./pages/AdminDashboard";
+import AdminObservability from "./pages/AdminObservability";
 import AdminEventRecovery from "./pages/AdminEventRecovery";
 import AdminEventFeatures from "./pages/AdminEventFeatures";
 import AdminOrganizerFees from "./pages/AdminOrganizerFees";
@@ -78,6 +79,7 @@ import FFSOrganizerDashboard from "./pages/FFSOrganizerDashboard";
 import WorkflowOrganizer from "./pages/WorkflowOrganizer";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { ThemeProvider } from "./components/theme-provider";
+import { apiRequest } from "@/lib/api";
 
 function WorkflowAuthGate({ role, children }: { role: "participant" | "organizer"; children: ReactNode }) {
   const location = useLocation();
@@ -107,6 +109,30 @@ function MarketingAttribution() {
       sessionStorage.setItem("sportpass_utm", JSON.stringify({ ...attribution, captured_at: new Date().toISOString() }));
     }
   }, []);
+  return null;
+}
+
+function VisitorTelemetry() {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.pathname.startsWith("/admin") || location.pathname.startsWith("/organizer") || location.pathname.startsWith("/dashboard")) return;
+    try {
+      const storageKey = "sportpass_visitor_id";
+      const existing = localStorage.getItem(storageKey);
+      const visitorId = existing && /^[A-Za-z0-9_-]{16,128}$/.test(existing)
+        ? existing
+        : crypto.randomUUID().replace(/-/g, "");
+      localStorage.setItem(storageKey, visitorId);
+      void apiRequest("/telemetry/page-view", {
+        method: "POST",
+        body: JSON.stringify({ visitorId, path: location.pathname }),
+      }).catch(() => undefined);
+    } catch {
+      // Analytics must never interfere with the public site when storage is unavailable.
+    }
+  }, [location.pathname]);
+
   return null;
 }
 
@@ -163,6 +189,7 @@ const App = () => (
         <MotionObserver />
         <AuthProvider>
           <ScrollToTop />
+          <VisitorTelemetry />
           <RouteMotion>
           <Routes>
             <Route path="/" element={<Index />} />
@@ -200,6 +227,7 @@ const App = () => (
             {/* Admin routes */}
             <Route path="/admin/mfa" element={<ProtectedRoute allowedRoles={["admin"]}><AdminMfaSetup /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin/observability" element={<ProtectedRoute allowedRoles={["admin"]}><AdminObservability /></ProtectedRoute>} />
             <Route path="/admin/communication" element={<ProtectedRoute allowedRoles={["admin"]}><AdminCommunication /></ProtectedRoute>} />
             <Route path="/admin/privacy-requests" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPrivacyRequests /></ProtectedRoute>} />
             <Route path="/admin/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventRecovery /></ProtectedRoute>} />

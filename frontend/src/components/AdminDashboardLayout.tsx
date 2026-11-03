@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { useContext } from "react";
 import { EmbeddedAdminPage } from "@/components/AdminPaymentContext";
-import { ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
+import { Activity, ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -17,7 +17,7 @@ type NavItem = { label: string; to: string; icon: ComponentType<{ className?: st
 type NavGroup = { label: string; items: NavItem[] };
 
 const navGroups: NavGroup[] = [
-  { label: "Overview", items: [{ label: "Dashboard", to: "/admin", icon: LayoutDashboard }] },
+  { label: "Overview", items: [{ label: "Dashboard", to: "/admin", icon: LayoutDashboard }, { label: "Traffic & security", to: "/admin/observability", icon: Activity }] },
   {
     label: "Communication",
     items: [

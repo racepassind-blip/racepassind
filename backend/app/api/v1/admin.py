@@ -15,6 +15,7 @@ from app.api.v1.admin_bills import router as bills_router
 from app.services.admin_dashboard_service import get_admin_dashboard
 from app.services.admin_organizers_service import get_admin_organizers_overview
 from app.services.audit_service import audit_history, record_audit
+from app.services.observability_service import get_observability_snapshot
 from app.services.credit_service import CreditValidationError, add_credits, approve_topup, credit_event_discount, event_settlement_summary, get_balance, get_credit_payment_settings, reject_topup, update_credit_payment_settings
 from app.services.auth_service import hash_password, normalize_email, normalize_phone, public_user, utc_now, validate_required_phone
 from app.services.communication_service import (
@@ -317,6 +318,21 @@ def admin_dashboard(
     db: Session = Depends(get_db),
 ) -> dict:
     return get_admin_dashboard(db)
+
+
+@router.get("/observability")
+def admin_observability(
+    period: Literal["24h", "7d", "30d"] = Query(default="24h"),
+    _: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_observability_snapshot(db, period=period)
+
+
+@router.get("/observability/edge")
+def admin_edge_observability(_: User = Depends(require_roles("admin"))) -> dict:
+    from app.services.edge_security import edge_snapshot
+    return edge_snapshot()
 
 
 @router.get("/events/{event_id}/settlement-summary")

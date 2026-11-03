@@ -35,9 +35,11 @@ from app.api.v1.race_results import router as race_results_router
 from app.api.v1.announcements import router as announcements_router
 from app.api.v1.push_notifications import router as push_notifications_router
 from app.api.v1.privacy import router as privacy_router
+from app.api.v1.telemetry import router as telemetry_router
 from app.config import get_settings
 from app.infrastructure.storage.factory import get_storage_service
 from app.services.rate_limit_service import RateLimitExceeded, enforce_public_read_limit, prune_rate_limit_buckets
+from app.services.observability_service import record_request
 from db import SessionLocal, engine, get_db
 from models import Event, EventCategory
 from schemas import EventOut
@@ -124,6 +126,7 @@ app.include_router(race_results_router, prefix="/api/v1", tags=["organizer-race-
 app.include_router(announcements_router, prefix="/api/v1", tags=["announcements"])
 app.include_router(push_notifications_router, prefix="/api/v1", tags=["push-notifications"])
 app.include_router(privacy_router, prefix="/api/v1")
+app.include_router(telemetry_router, prefix="/api/v1/telemetry", tags=["telemetry"])
 
 app.add_middleware(
     CORSMiddleware,
@@ -267,6 +270,30 @@ async def security_and_observability_middleware(request: Request, call_next):
         },
     )
     response.headers["X-Request-ID"] = request_id
+    try:
+        db_override = app.dependency_overrides.get(get_db)
+        override_result = db_override() if db_override else None
+        override_generator = override_result if hasattr(override_result, "__next__") else None
+        db = next(override_generator) if override_generator is not None else (override_result or SessionLocal())
+        try:
+            record_request(
+                db,
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                response_time_ms=round((time.perf_counter() - started) * 1000),
+                client_ip=_public_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                rate_limited=response.status_code == 429,
+            )
+            db.commit()
+        finally:
+            if override_generator is not None:
+                override_generator.close()
+            else:
+                db.close()
+    except (SQLAlchemyError, TypeError, StopIteration):
+        logger.warning("traffic_observation_failed", extra={"request_id": request_id}, exc_info=True)
     return response
 
 
@@ -329,6 +356,8 @@ def on_startup() -> None:
     app.state.waitlist_worker = start_worker(SessionLocal, engine)
     from app.services.privacy_retention import start_privacy_retention_worker
     app.state.privacy_retention_worker = start_privacy_retention_worker(SessionLocal, engine)
+    from app.services.observability_service import start_observability_retention_worker
+    app.state.observability_retention_worker = start_observability_retention_worker(SessionLocal)
 
 
 @app.on_event("shutdown")
@@ -352,6 +381,12 @@ def stop_cashfree_recovery() -> None:
     privacy_retention = getattr(app.state, "privacy_retention_worker", None)
     if privacy_retention:
         stop, worker = privacy_retention
+        stop.set()
+        if worker.is_alive():
+            worker.join(timeout=2)
+    observability_retention = getattr(app.state, "observability_retention_worker", None)
+    if observability_retention:
+        stop, worker = observability_retention
         stop.set()
         if worker.is_alive():
             worker.join(timeout=2)
