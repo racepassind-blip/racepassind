@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.services.registration_service import registration_query
 from app.services.ticket_pdf_service import build_ticket_pdf
 from app.services.ticket_service import verified_ticket_qr_payload
-from app.services.whatsapp_service import WhatsAppError, normalize_whatsapp_recipient, send_ticket_document
+from app.services.whatsapp_service import WhatsAppError, WhatsAppProviderError, normalize_whatsapp_recipient, send_ticket_document
 from db import get_db
 from models import Registration, User
 
@@ -105,7 +105,10 @@ def send_registration_ticket(
 
     recipient = _registration_phone(registration)
     try:
-        normalized_recipient = normalize_whatsapp_recipient(recipient)
+        normalized_recipient = normalize_whatsapp_recipient(
+            recipient,
+            default_country_code=get_settings().whatsapp_default_country_code,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -123,7 +126,10 @@ def send_registration_ticket(
             caption=f"Your SportPass India ticket for {event.name} ({reference})",
         )
     except WhatsAppError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        detail = str(exc)
+        if isinstance(exc, WhatsAppProviderError) and exc.code:
+            detail = f"WhatsApp rejected the message (Meta error {exc.code}): {detail}"
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The ticket could not be generated") from exc
 

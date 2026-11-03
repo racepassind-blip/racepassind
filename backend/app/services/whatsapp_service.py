@@ -22,13 +22,20 @@ class WhatsAppNotConfigured(WhatsAppError):
 class WhatsAppProviderError(WhatsAppError):
     """Raised when Meta rejects a request or cannot be reached."""
 
+    def __init__(self, message: str, *, code: object | None = None) -> None:
+        super().__init__(message)
+        self.code = str(code) if code is not None else None
 
-def normalize_whatsapp_recipient(value: str | None) -> str:
+
+def normalize_whatsapp_recipient(value: str | None, *, default_country_code: str = "91") -> str:
     """Return an E.164 recipient as digits, as required by Meta's API."""
     candidate = str(value or "").strip()
     if candidate.startswith("+"):
         candidate = candidate[1:]
     digits = re.sub(r"\D", "", candidate)
+    country_code = re.sub(r"\D", "", default_country_code)
+    if len(digits) == 10 and len(country_code) >= 1:
+        digits = country_code + digits
     if not 8 <= len(digits) <= 15:
         raise ValueError("A valid WhatsApp phone number with country code is required")
     return digits
@@ -44,6 +51,7 @@ class WhatsAppCloudClient:
             raise WhatsAppNotConfigured("WHATSAPP_GRAPH_API_VERSION is invalid")
         self.base_url = f"https://graph.facebook.com/{version}"
         self.phone_number_id = settings.whatsapp_phone_number_id
+        self.default_country_code = settings.whatsapp_default_country_code
         self.headers = {
             "Authorization": f"Bearer {settings.whatsapp_access_token}",
             "Accept": "application/json",
@@ -72,8 +80,15 @@ class WhatsAppCloudClient:
         if response.status_code >= 400:
             error = body.get("error") if isinstance(body, dict) else None
             code = error.get("code") if isinstance(error, dict) else None
-            logger.warning("whatsapp_provider_rejected status=%s code=%s", response.status_code, code)
-            raise WhatsAppProviderError("WhatsApp rejected the message")
+            provider_message = error.get("message") if isinstance(error, dict) else None
+            logger.warning(
+                "whatsapp_provider_rejected status=%s code=%s message=%s",
+                response.status_code,
+                code,
+                provider_message or "unknown",
+            )
+            detail = provider_message if isinstance(provider_message, str) and provider_message else "WhatsApp rejected the message"
+            raise WhatsAppProviderError(detail, code=code)
         if not isinstance(body, dict):
             raise WhatsAppProviderError("WhatsApp returned an invalid response")
         return body
@@ -97,7 +112,7 @@ class WhatsAppCloudClient:
             json_body={
                 "messaging_product": "whatsapp",
                 "recipient_type": "individual",
-                "to": normalize_whatsapp_recipient(recipient),
+                "to": normalize_whatsapp_recipient(recipient, default_country_code=self.default_country_code),
                 "type": "document",
                 "document": {"id": media_id, "filename": filename, "caption": caption},
             },

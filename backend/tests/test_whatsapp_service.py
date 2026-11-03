@@ -10,6 +10,7 @@ from app.services.whatsapp_service import WhatsAppCloudClient, WhatsAppNotConfig
 
 def test_normalize_whatsapp_recipient_requires_country_code() -> None:
     assert normalize_whatsapp_recipient("+91 98765 43210") == "919876543210"
+    assert normalize_whatsapp_recipient("98765 43210") == "919876543210"
     with pytest.raises(ValueError):
         normalize_whatsapp_recipient("98765")
 
