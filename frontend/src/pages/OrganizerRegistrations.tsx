@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, ClipboardList, Clock3, Copy, CreditCard, Download, Mail, RefreshCw, ScanLine, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, ClipboardList, Clock3, Copy, CreditCard, Download, Mail, MessageCircle, RefreshCw, ScanLine, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -219,13 +219,15 @@ interface RegistrationDetailDrawerProps {
   onClose: () => void;
   onTransferDone: (updated: OrganizerRegistration) => void;
   onResendEmail: (registration: OrganizerRegistration) => Promise<void>;
+  onSendWhatsAppTicket: (registration: OrganizerRegistration) => Promise<void>;
   onSendPaymentLink: (registration: OrganizerRegistration, sendEmail: boolean) => Promise<void>;
   onCancelled: (registrationId: string) => void;
   resendingId: string | null;
+  whatsappTicketId: string | null;
   paymentLinkId: string | null;
 }
 
-function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, pickupNameById, meetingLabel, onClose, onTransferDone, onResendEmail, onSendPaymentLink, onCancelled, resendingId, paymentLinkId }: RegistrationDetailDrawerProps) {
+function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, pickupNameById, meetingLabel, onClose, onTransferDone, onResendEmail, onSendWhatsAppTicket, onSendPaymentLink, onCancelled, resendingId, whatsappTicketId, paymentLinkId }: RegistrationDetailDrawerProps) {
   const [showTransfer, setShowTransfer] = useState(false);
   const [targetTicketId, setTargetTicketId] = useState("");
   const [transferReason, setTransferReason] = useState("");
@@ -566,6 +568,28 @@ function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, picku
             </div>
           </section>
 
+          {registration.status === "confirmed" || registration.status === "checked_in" ? (
+            <section>
+              <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-foreground">WhatsApp ticket</p>
+              <div className="rounded-lg border bg-muted/20 p-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold">Send the PDF ticket through WhatsApp</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Uses the participant phone saved on this registration.</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-2 shrink-0"
+                  disabled={whatsappTicketId === registration.id}
+                  onClick={() => void onSendWhatsAppTicket(registration)}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  {whatsappTicketId === registration.id ? "Sending…" : "Send ticket"}
+                </Button>
+              </div>
+            </section>
+          ) : null}
+
           {/* ── Transfer history ──────────────────────────────── */}
           {transferNotes.length > 0 && (
             <section>
@@ -681,6 +705,7 @@ const OrganizerRegistrations = () => {
   const [reason, setReason] = useState("");
   const [actionId, setActionId] = useState<string | null>(null);
   const [resendId, setResendId] = useState<string | null>(null);
+  const [whatsappTicketId, setWhatsappTicketId] = useState<string | null>(null);
   const [paymentLinkId, setPaymentLinkId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [detailRegistration, setDetailRegistration] = useState<OrganizerRegistration | null>(null);
@@ -1005,6 +1030,21 @@ const OrganizerRegistrations = () => {
     }
   };
 
+  const sendWhatsAppTicket = async (registration: OrganizerRegistration) => {
+    setWhatsappTicketId(registration.id);
+    try {
+      await apiRequest<{ status: string; messageId: string | null }>(
+        `/whatsapp/registrations/${registration.id}/ticket`,
+        { method: "POST", timeoutMs: 60_000 },
+      );
+      toast.success("Ticket sent through WhatsApp.");
+    } catch (sendError) {
+      toast.error(sendError instanceof Error ? sendError.message : "Could not send the WhatsApp ticket");
+    } finally {
+      setWhatsappTicketId(null);
+    }
+  };
+
   const sendPaymentLink = async (registration: OrganizerRegistration, sendEmail: boolean) => {
     setPaymentLinkId(registration.id);
     try {
@@ -1287,9 +1327,11 @@ const OrganizerRegistrations = () => {
         onClose={() => setDetailRegistration(null)}
         onTransferDone={handleTransferDone}
         onResendEmail={resendEmail}
+        onSendWhatsAppTicket={sendWhatsAppTicket}
         onSendPaymentLink={sendPaymentLink}
         onCancelled={handleRegistrationCancelled}
         resendingId={resendId}
+        whatsappTicketId={whatsappTicketId}
         paymentLinkId={paymentLinkId}
       />
 
