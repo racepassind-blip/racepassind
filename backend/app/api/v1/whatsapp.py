@@ -5,11 +5,20 @@ import hashlib
 import hmac
 import json
 import logging
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
+from sqlalchemy.orm import Session
 
+from app.api.deps import get_authorized_event, require_csrf, require_roles
 from app.config import get_settings
+from app.services.registration_service import registration_query
+from app.services.ticket_pdf_service import build_ticket_pdf
+from app.services.ticket_service import verified_ticket_qr_payload
+from app.services.whatsapp_service import WhatsAppError, normalize_whatsapp_recipient, send_ticket_document
+from db import get_db
+from models import Registration, User
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -67,3 +76,59 @@ async def receive_whatsapp_webhook(request: Request):
     # in a subsequent outbox/message-log implementation, not in Meta's request.
     logger.info("whatsapp_webhook_received", extra={"entry_count": len(payload.get("entry", []))})
     return {"received": True}
+
+
+def _registration_phone(registration: Registration) -> str | None:
+    responses = registration.responses or {}
+    return (
+        registration.participant.phone
+        or responses.get("phone")
+        or responses.get("whatsapp")
+        or responses.get("guardian_phone")
+    )
+
+
+@router.post("/whatsapp/registrations/{registration_id}/ticket")
+def send_registration_ticket(
+    registration_id: UUID,
+    user: User = Depends(require_roles("organizer", "admin")),
+    _: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Generate and send one confirmed ticket PDF through WhatsApp Cloud API."""
+    registration = db.scalar(registration_query().where(Registration.id == registration_id))
+    if registration is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
+    event = get_authorized_event(db, user, registration.event_id)
+    if registration.status not in {"confirmed", "checked_in"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a confirmed ticket can be sent")
+
+    recipient = _registration_phone(registration)
+    try:
+        normalized_recipient = normalize_whatsapp_recipient(recipient)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    qr_payload = verified_ticket_qr_payload(registration)
+    if not qr_payload:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The ticket credential is temporarily unavailable")
+    try:
+        pdf = build_ticket_pdf(registration, event, qr_payload)
+        reference = registration.registration_reference or str(registration.id)
+        filename = f"sportpass-ticket-{reference}.pdf"
+        result = send_ticket_document(
+            recipient=normalized_recipient,
+            filename=filename,
+            pdf=pdf,
+            caption=f"Your SportPass India ticket for {event.name} ({reference})",
+        )
+    except WhatsAppError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The ticket could not be generated") from exc
+
+    message_id = None
+    messages = result.get("messages") if isinstance(result, dict) else None
+    if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+        message_id = messages[0].get("id")
+    return {"status": "sent", "messageId": message_id, "recipient": normalized_recipient}
