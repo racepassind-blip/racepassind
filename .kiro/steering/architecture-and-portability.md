@@ -2,16 +2,399 @@
 inclusion: always
 ---
 
-# SportPass Architecture and Portability Rules
+# SportPass India architecture and product rules
 
-These rules apply to every SportPass implementation and infrastructure decision:
+This repository is the SportPass India event platform. These rules describe the
+current implemented boundaries and apply to new features, refactors, and
+infrastructure changes. Treat the code and database migrations as the source of
+truth; do not reintroduce assumptions from the original RacePass POC.
 
-1. Avoid vendor lock-in. Infrastructure integrations must be behind interfaces/adapters and use standard protocols.
-2. PostgreSQL must remain standard PostgreSQL. Domain and service layers must not depend on provider-specific database extensions, APIs, or SDKs.
-3. The backend must remain Docker-compatible. It must be runnable as a container with environment-provided configuration and a platform-neutral process command.
-4. File and object storage must use an S3-compatible abstraction. Domain/service code must depend on a storage interface, not a provider SDK or provider-specific URL format.
-5. Application configuration must come from environment variables or a typed environment-backed settings layer. Never hard-code deployment URLs, credentials, bucket names, OAuth secrets, or provider assumptions.
-6. Deployment providers such as Railway, Neon, Cloudflare, Vercel, Render, Supabase, or others may be documented as replaceable examples only. Do not introduce their APIs, SDKs, naming, or business logic into domain/service layers.
-7. Provider-specific code belongs only in infrastructure adapters and deployment configuration. It must be possible to replace a provider without changing registration, payment, organizer, participant, or authorization business rules.
-8. Prefer standard HTTP, OAuth/OIDC, PostgreSQL, S3-compatible APIs, Docker, and environment variables. Document portability and replacement paths as part of each infrastructure task.
-9. Tests must use protocol-compatible fakes or local containers where practical, not provider-only behavior.
+## Product boundary
+
+SportPass has four authenticated roles:
+
+- `participant`/`user`: discover events, register as an individual or team,
+  complete payment, manage registrations, view tickets, receive announcements,
+  and request privacy actions.
+- `organizer`: manage organizations, events, categories, registrations,
+  participants, payments, refunds, check-in, communications, products, and
+  sport-specific operations for organizations they belong to.
+- `admin`: review organizer applications and verification, manage platform
+  pricing and fees, recover/archive events, inspect payments and settlements,
+  manage credits and bills, review privacy requests, and view security and
+  traffic observability.
+- `user` is a legacy participant-compatible role and must continue to receive
+  participant behavior unless a migration explicitly removes it.
+
+Public capabilities include event discovery/search, event detail, checkout,
+confirmation/ticket retrieval, public announcements, public number lists, race
+results, tournament standings, and the merchandise storefront. Public routes
+must not expose private participant, organizer, admin, payment, or storage data.
+
+The `/workflows` and FFS surfaces are a separate product/workflow prototype.
+Their demo registration, submissions, comments, and messages are intentionally
+session-storage-backed through `workflowDemoStore.ts`; do not treat them as
+production event registration data or silently connect them to the core API.
+
+## System shape
+
+- `frontend/` is a Vite + React + TypeScript single-page application.
+- `backend/` is a FastAPI application served by `uvicorn`.
+- SQLAlchemy models live in `backend/models.py`; request/response schemas live
+  in `backend/app/schemas/` and the compatibility schemas module.
+- API routers live in `backend/app/api/v1/` and are mounted under
+  `/api/v1`. Keep route handlers thin; put domain behavior in services.
+- Reusable business logic belongs in `backend/app/services/`. Services may use
+  SQLAlchemy models and protocol abstractions, but must not become frontend
+  concerns or provider-specific route implementations.
+- Sport behavior belongs in `backend/app/sports/`. The registry is the only
+  place that imports named sports; generic event, registration, and tournament
+  code must depend on the `SportAdapter` contract rather than `if sport == ...`
+  branches.
+- `backend/migrations/` contains Alembic migrations. Every schema change needs
+  a forward migration and appropriate migration/concurrency coverage.
+- `backend/app/infrastructure/` contains replaceable infrastructure adapters,
+  currently including local and S3-compatible object storage.
+
+The backend is stateless between requests. Persistent business state belongs in
+PostgreSQL or configured object storage. The container filesystem may only be
+used for development-local storage and ephemeral work files.
+
+## Domain capabilities already implemented
+
+Keep these capabilities compatible when changing shared models or APIs:
+
+### Events and registration
+
+- Organization onboarding, organizer applications, approval/rejection/change
+  requests, organization profiles, verification documents, payment-method
+  requests, and paid-verification review/suspension.
+- Event creation/editing, publication, archival/recovery, multi-day schedules,
+  location and map data, rules, banners, WhatsApp links, registration windows,
+  capacity, waitlists, categories, age/gender constraints, individual/team
+  entries, configurable registration fields, add-ons, discount codes, waivers,
+  and event feature gating.
+- Paid-event tooling is feature-gated from event pricing and payment readiness;
+  an admin can explicitly override event feature access. An override must not
+  silently change ticket prices, payment methods, organizer verification, or
+  registration eligibility.
+- Guest and authenticated checkout, batch/team registration, resume/claim
+  flows, manual organizer-created registrations, payment references, approval
+  or rejection, category transfer, confirmation emails, PDF ticket bundles,
+  signed ticket access, and participant registration history.
+- Under-18 registration requires the configured guardian consent/declaration
+  flow. Do not weaken consent requirements when adding new registration paths.
+- Capacity and allocation changes must remain race-safe. Enforce uniqueness and
+  ownership in the database as well as in service validation.
+  Registration order idempotency keys are bound to a canonical request digest,
+  flow, and caller; mismatched or pre-digest legacy keys are rejected. Batch
+  replay lookup runs after acquiring the event inventory lock. Payment review
+  and category transfers lock the event before the registration, without locking
+  joined organization rows; check-in locks only its registration. Inventory
+  counters are non-negative in the database, but intentional sold-out category
+  transfers remain allowed. Apply migration 0103 before deploying this code.
+  Cashfree event reconciliation, expiry and payment review acquire the event
+  gate before the order, and lock/refetch batch registrations before decisions.
+  Manual reference submission uses the same event-first gate. Refresh inventory
+  at lifecycle entry, not after local unflushed mutations; cancellation must
+  preserve sales made since an authorization query cached the event or ticket.
+
+### Waiting lists
+
+Waiting lists are a complete persisted queue, not a frontend-only interest
+form:
+
+- An organizer enables the waitlist per event and sets a hard participant
+  capacity. The public list opens only for a published, non-archived event with
+  open registration where the event or selected ticket is full.
+- Waiting-list entries are currently single-participant entries for eligible
+  individual tickets. The event/email pair is unique, queue positions are
+  positive and unique per event, and duplicate joins return the existing entry.
+  Team-ticket waitlists must not be inferred from the individual flow.
+- The organizer waitlist view supports queue-order management, search by name,
+  email, or position, status filtering, pagination, 30-second refresh, email
+  delivery state, invite/resend/remove actions, and a waiting/invited summary.
+  Only the first waiting entry may be promoted.
+- Promotion reserves one ticket and creates a private signed invitation. The
+  configured claim window is 30 minutes, 60 minutes, or until registration
+  close. The organizer may explicitly waive the ticket and selected extras;
+  otherwise the normal checkout price applies.
+- The invitation reuses normal checkout validation, participant fields,
+  waivers, minor/guardian requirements, add-ons, and payment verification. It is
+  bound to the event, ticket, recipient email, and one participant. The private
+  link must not be exposed in logs or public APIs.
+- States include waiting, offered, redeeming, booked, confirmed, expired, and
+  cancelled. The reservation is transferred atomically into the normal
+  registration/payment lifecycle. Direct UPI places are not released solely by
+  a timer because money may already have been transferred; Cashfree recovery is
+  authoritative for managed payment attempts.
+- Joined/invitation emails have persisted sent flags and five-minute retry
+  scheduling. The in-process recovery worker runs every 30 seconds and uses a
+  PostgreSQL advisory lock so multiple replicas do not issue duplicate offers.
+  Correctness must remain recoverable from persisted state after a restart.
+
+### Sport adapters and event operations
+
+The organizer creation selector currently offers running, cycling, badminton,
+table tennis, triathlon/duathlon, open-water/mass swimming, trekking,
+motorcycle events, obstacle-course races, walkathons/charity walks, cricket,
+and `other`. Tennis and squash remain supported for existing/configured events
+and tournament behavior even though they are not current creation-selector
+options. `hiking` remains a legacy alias for `trekking`.
+
+The backend registry additionally keeps compatibility entries for
+`triathlon`, `swimming`, `obstacle_course`, and `walkathon`, plus unknown/legacy
+fallback behavior. Those compatibility entries use the shared default adapter
+unless a dedicated adapter is added; do not describe them as having race
+results, sport-specific scoring, or a dedicated frontend module.
+
+Current capability intent is:
+
+- Running: individual distance/race-time events, bib allocation, pace results,
+  check-in, communications, waivers, and pickup points.
+- Cycling: individual distance/race-time events, bib allocation, speed results,
+  check-in, communications, waivers, and pickup points.
+- Badminton: match-score tournaments, courts/rounds/brackets, singles/doubles
+  player selection, team-member numbers, check-in, communications, waivers,
+  and pickup points.
+- Table tennis: match-score tournaments with its own 11-point default policy,
+  player IDs, check-in, communications, waivers, and pickup points.
+- Tennis and squash: the existing simplified match-score tournament policy;
+  preserve stored scoring and do not invent full sport rule engines.
+- Cricket: team tournament setup with cricket-specific format, ball type, overs,
+  and player-count configuration; result scoring remains generic/not enabled.
+- Trekking: one shared event route with generic registration, check-in,
+  communications, waivers, and pickup points; no category distance, bibs,
+  tournament, or race-time results.
+- Motorcycle: operational rider events with optional distance, meeting points,
+  check-in, communications, waivers, and motorcycle make/model/registration
+  fields; no bib allocation, tournament, or competitive results.
+- `other`: generic individual activity events with check-in, communications,
+  waivers, and pickup points; no sport-specific distance, bib, or result
+  workflow by default. Shared team categories may explicitly enable the common
+  team/tournament tooling through the capability contract; do not infer a
+  sport-specific tournament rule for `other`.
+
+Sport capability flags, not display labels or substring checks, control which
+organizer and public tools are visible. New sports need an independent backend
+adapter, frontend config, selector entry, and contract/regression tests.
+
+- Race results support running pace and cycling speed calculations, organizer
+  entry/publish/unpublish, and public result views.
+- Game/tournament operations support courts, rounds, brackets, matches, bouts,
+  game scores, configurable scoring, singles/doubles player selection, result
+  approval, winner advancement, and standings where the adapter permits them.
+- Check-in supports QR/manual scanning, one-time check-in, checkpoints,
+  pickup/meeting-point summaries, matrices, and participant timelines.
+- Motorcycle and trekking remain intentionally narrower operational flows and
+  must not inherit tournament or race-result behavior without an explicit
+  adapter decision.
+
+### Payments, refunds, and finance
+
+- Direct UPI collection is represented by validated UPI settings, QR/deep-link
+  details, payment references, and organizer/admin review.
+- Cashfree integration is an optional server-side adapter. It supports
+  registration and merchandise checkout, provider-bound orders, verified
+  receipts, signed webhooks, payment review, recovery/backoff, expiry, and
+  provider-confirmed refunds. Never mark a payment successful from browser
+  state alone.
+- Payment amounts are integer paise with INR currency at the domain boundary.
+  Preserve exact amount, order, provider account/environment, and payment ID
+  bindings across checkout, reconciliation, and refunds.
+- Platform fees, organizer fees, fee bearer rules, pricing plans, founding
+  program discounts, organizer credits, credit top-ups, admin bills, payable
+  adjustments, settlement ledgers, and merchandise settlements are distinct
+  accounting concepts. Do not collapse them into a single balance or infer
+  settlement from a UI status.
+- Refunds distinguish participant requests, organizer/manual refunds,
+  Cashfree-managed refunds, approval, sent/confirmed/refunded/issue states, and
+  audit history. Refunds must be bounded by the verified collected amount and
+  must be idempotent.
+
+### Merchandise
+
+Organizer product listings support variants/sizes, private product and size
+media, inventory, quotes, orders, order tokens, direct UPI or Cashfree payment,
+payment references, order review/cancellation, buyer order retrieval, and
+merchandise finance/settlement reporting. Merchandise orders must not be
+treated as event registrations even when they use the same payment provider.
+Buyer order access and Cashfree reconciliation refresh the locked order after
+acquiring the listing lock, so cached pre-cancellation state cannot resurrect
+an order. Verified late payments for cancelled orders require payment review.
+
+### Communication and notifications
+
+- Registration, payment, refund, organizer, and event communication flows use
+  centralized email/content services and email logs.
+- Organizer event announcements support draft/published/scheduled/pinned
+  states, public display, recipient targeting, and optional Web Push delivery.
+- Gmail credentials/app passwords are encrypted at rest with the configured
+  Fernet key. Provider credentials, tokens, cookies, payment references, and
+  participant payloads must never be logged.
+- Background work is currently lightweight/in-process (including Cashfree
+  recovery and selected email work). Do not make correctness depend on an
+  in-memory queue; use persisted state and idempotent recovery when adding
+  asynchronous work.
+- Organizer and participant support includes WhatsApp CTAs and prefilled
+  event/registration messages. Phone normalization and message construction
+  remain boundary concerns; WhatsApp is a support/communication channel, not an
+  authorization or payment-verification channel. The Cloud API integration
+  verifies webhook subscriptions/signatures and supports a protected organizer
+  action for sending a confirmed ticket PDF as a document. Access tokens,
+  phone-number IDs, and app secrets remain server-side; webhook payloads and
+  provider responses must not be logged wholesale. Production sends must honor
+  WhatsApp opt-in, the active customer-service window, and approved templates
+  where a template is required.
+- Outbound WhatsApp attempts are persisted in `whatsapp_messages` before the
+  provider call. Provider acceptance and signed webhook status updates advance
+  the same record idempotently through accepted/sent/delivered/read or failed;
+  admin usage reports must be derived from this durable log, not process memory.
+  Status handlers lock and refresh the message row before advancing it. Unknown
+  provider IDs receive a retryable response instead of a successful ACK, covering
+  notifications racing the send-response commit (provider retries are required).
+  Accepted totals count `accepted_at`, independent of the current delivery state.
+  Registration erasure redacts copied WhatsApp recipients and error text while
+  retaining aggregate delivery evidence. No raw provider error text is persisted.
+- Organizer payment links and registration confirmation links are short-lived,
+  server-issued, and tied to the intended registration/order. Preserve saved
+  registration details and idempotent retry behavior when resending them.
+
+### Organizer assistance and event content
+
+- Organizer event descriptions and add-on/fulfilment briefs may use the
+  controlled AI assistance flow. AI suggestions are advisory, bounded,
+  concurrency-guarded, and must not invent or silently change event facts,
+  prices, capacity, payment settings, eligibility, or fulfilment data.
+- AI connectivity/load diagnostics may exist as protected admin-only operational
+  endpoints and scripts. They must never be public, and startup/health checks
+  must not depend on an external model.
+- Event documents, organization logos, banners, verification files, payment QR
+  media, product media, and ticket PDFs use the private media/storage boundary.
+  Generated PDFs must preserve the registration/payment data snapshot used to
+  create them.
+
+### Privacy, audit, and observability
+
+- Account deletion/privacy requests include authenticated requests, guest
+  preview/erase paths, admin resolution, retention handling, and suppression of
+  queued communication after erasure.
+- Audit logs record security-sensitive changes and payment/refund/admin
+  decisions. Preserve actor, resource, action, and relevant immutable
+  references without storing secrets.
+- Request middleware provides request IDs, structured timing/status signals,
+  security headers, body limits, trusted-proxy IP handling, rate limiting, and
+  generic production 5xx responses. Admin observability exposes application
+  signals and an optional read-only edge-security feed; edge-provider data is
+  not a replacement for application telemetry.
+
+## Authorization and security invariants
+
+- Authentication uses server-side sessions in the `racepass_session` cookie.
+  Session tokens are stored hashed, expire, can be revoked, and must not be
+  moved into localStorage or URL parameters.
+- Mutating cookie-authenticated requests use the double-submit
+  `racepass_csrf`/`X-CSRF-Token` pattern. Preserve the frontend's CSRF refresh
+  and one-time retry behavior.
+- Use `require_roles(...)` for role checks and organization/event ownership
+  helpers for tenant isolation. A valid role is not sufficient to access an
+  arbitrary organization, event, registration, order, document, export, or
+  refund.
+- Organizer application recovery, organization membership, paid-verification
+  status, payment-destination review, and event feature overrides are separate
+  authorization decisions. Approval of one must not imply the others.
+- Admin MFA is available and is enforced when `ADMIN_MFA_ENABLED=true`.
+  Privileged admin endpoints must remain unavailable to unenrolled admins when
+  enforcement is enabled.
+- Private media is accessed through the storage service and short-lived signed
+  reads. Do not return raw bucket URLs or make the production bucket public.
+- Ticket and confirmation links are signed, short-lived, and bound to the
+  intended registration/participant context. Do not put secrets in filenames,
+  query strings, logs, or client bundles.
+- Validate and normalize emails, phone numbers, UPI IDs, payment references,
+  uploaded media, CSV/export parameters, and provider responses at boundaries.
+  Enforce upload size/dimension/content checks before storage.
+- Webhooks must verify the raw signed body, reject stale/replayed deliveries,
+  bind provider identifiers and amounts to local records, persist delivery or
+  resolution state, and acknowledge safely without performing unbounded work.
+
+## Infrastructure and portability
+
+1. PostgreSQL is the production database and must remain standard PostgreSQL.
+   Use `DATABASE_URL` and SQL/Alembic features that have a documented portable
+   equivalent. SQLite is test/development-only and is not a production fallback.
+2. Storage code must depend on the storage service contract. The local adapter
+   is for development/tests; production uses private S3-compatible storage with
+   `STORAGE_*` configuration and signed reads.
+3. Cashfree, Gmail, optional Cloudflare analytics, optional future Google OAuth,
+   and push delivery are infrastructure integrations. Keep their SDK/HTTP
+   details in dedicated adapters/services and keep registration, authorization,
+   accounting, and participant rules provider-neutral. The active auth flow is
+   backend-owned email/password sessions; OAuth configuration alone does not
+   make Google login available.
+4. Configuration comes from environment variables through `app/config.py`.
+   Never hard-code credentials, deployment URLs, bucket names, callback URLs, or
+   provider assumptions in domain logic. `VITE_*` variables are public and may
+   contain only browser-safe configuration such as the API origin.
+5. The backend must remain Docker-compatible and run with the platform-provided
+   `PORT`. Production migrations run as an explicit release step with
+   `AUTO_MIGRATE=false`; application startup must not create demo data, default
+   admins, or silently repair/downgrade the database.
+   The current repository migration head is `0103_registration_guards`;
+   migration references in feature specs are historical feature revisions unless
+   they explicitly identify the current head.
+6. Health and readiness semantics are stable: `/health` is a cheap process
+   liveness check; `/ready` verifies database readiness; `/api/v1/...` is the
+   application API.
+7. Provider names such as Render, Neon, Cloudflare, or Cashfree may appear in
+   deployment configuration and adapter names, but replacing a provider must
+   not require changes to core event, registration, payment-domain, or
+   authorization rules.
+
+## Frontend rules
+
+- Use the existing React Router route structure and `ProtectedRoute` role
+  boundaries. Add a route only with a matching authorization decision in the
+  backend.
+- Use the shared API client for credentials, CSRF, request IDs, timeouts,
+  loading state, unauthorized-session handling, and safe error messages. Do not
+  call `fetch` directly for authenticated mutations.
+- Use React Query for server state and preserve the public/private cache
+  separation in `AuthContext`.
+- Keep provider-specific payment UI isolated to the checkout integration
+  boundary. The server remains authoritative for order creation, status,
+  fulfillment, and refunds.
+- Keep shared UI, mobile behavior, loading/error states, and accessibility
+  consistent with the existing component system. Do not replace working mobile
+  flows with desktop-only controls.
+- Never place secrets, database URLs, storage credentials, signing keys, or
+  private provider tokens in frontend source or build-time public variables.
+
+## Verification expectations
+
+Before considering a change complete:
+
+- Add or update focused backend tests for authorization, tenant isolation,
+  state transitions, idempotency, provider-bound payment/refund behavior, and
+  migration compatibility where relevant.
+- Add frontend unit/integration coverage for changed user flows and keep mobile
+  Playwright coverage current when navigation, layout, checkout, registration,
+  or organizer operations change.
+- Run the relevant backend pytest subset and frontend lint/build/tests. Do not
+  rely on a successful TypeScript build as proof of API authorization or
+  payment correctness.
+- Check migration upgrade behavior and database constraints for new persisted
+  state. Avoid destructive migrations; document any required backfill and
+  rollback/recovery path.
+- Recheck that logs and API errors do not leak secrets or personal/payment data,
+  and that public routes still work when no session exists.
+- For waitlist changes, test FIFO promotion, duplicate joins, ticket/event
+  capacity, invitation expiry/resend, waiver and normal-price checkout,
+  required fields/guardian consent, Direct UPI and Cashfree paths, cancellation,
+  email retry, advisory-lock recovery, and cross-organization access. Display
+  the server-provided `paymentDueAt`/registration-close deadline; never
+  hardcode a 30-minute label when an event is configured for another window.
+
+When a proposed feature conflicts with these rules, update the architecture
+and its replacement path explicitly before adding provider-specific behavior or
+weakening an existing security/accounting invariant.

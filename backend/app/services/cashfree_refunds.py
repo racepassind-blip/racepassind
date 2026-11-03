@@ -36,8 +36,10 @@ def reconcile_cashfree_refund(db: Session, *, refund_id: UUID, initiate: bool, a
     product_order_id = db.scalar(select(Refund.product_order_id).where(Refund.id == refund_id))
     if product_order_id:
         candidate = db.get(ProductOrder, product_order_id)
-        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
-        db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update())
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update()
+                  .execution_options(populate_existing=True))
+        db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
+                  .execution_options(populate_existing=True))
     event_id = db.scalar(select(Refund.event_id).where(Refund.id == refund_id))
     if event_id is not None:
         db.scalar(select(Event).where(Event.id == event_id).with_for_update())

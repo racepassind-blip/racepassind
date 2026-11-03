@@ -50,6 +50,7 @@ import AdminOrganizers from "./pages/AdminOrganizers";
 import AdminOrganizationEvents from "./pages/AdminOrganizationEvents";
 import AdminOrganizerDetail from "./pages/AdminOrganizerDetail";
 import AdminCommunication from "./pages/AdminCommunication";
+import AdminWhatsAppUsage from "./pages/AdminWhatsAppUsage";
 import AdminPayments from "./pages/AdminPayments";
 import AdminMfaSetup from "./pages/AdminMfaSetup";
 import OrganizerCredits from "./pages/OrganizerCredits";
@@ -229,6 +230,7 @@ const App = () => (
             <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/observability" element={<ProtectedRoute allowedRoles={["admin"]}><AdminObservability /></ProtectedRoute>} />
             <Route path="/admin/communication" element={<ProtectedRoute allowedRoles={["admin"]}><AdminCommunication /></ProtectedRoute>} />
+            <Route path="/admin/whatsapp" element={<ProtectedRoute allowedRoles={["admin"]}><AdminWhatsAppUsage /></ProtectedRoute>} />
             <Route path="/admin/privacy-requests" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPrivacyRequests /></ProtectedRoute>} />
             <Route path="/admin/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventRecovery /></ProtectedRoute>} />
             <Route path="/admin/event-features" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventFeatures /></ProtectedRoute>} />

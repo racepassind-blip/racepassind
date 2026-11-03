@@ -146,6 +146,57 @@ class ProductSalesE2ETests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()
 
+    def test_reference_reloads_cancelled_order_after_listing_lock(self):
+        from sqlalchemy import update
+        from app.api.v1 import products
+        order_id = UUID(self.place_test_order()["id"])
+        original_listing = products.listing
+        with self.Session() as db:
+            cached = db.get(ProductOrder, order_id)
+
+            def cancel_before_lock(*args, **kwargs):
+                # Simulate another transaction committing while the reader waits.
+                db.execute(update(ProductOrder).where(ProductOrder.id == order_id)
+                           .values(status="cancelled", reserved_until=None)
+                           .execution_options(synchronize_session=False))
+                return original_listing(*args, **kwargs)
+
+            with patch.object(products, "listing", side_effect=cancel_before_lock):
+                with self.assertRaises(HTTPException) as caught:
+                    products.submit_reference(order_id, products.ReferenceInput(reference="123456789012"),
+                                              x_order_token="a" * 64, db=db)
+            self.assertEqual(caught.exception.status_code, 409)
+            self.assertEqual(cached.status, "cancelled")
+            self.assertIsNone(cached.payment_reference)
+
+    def test_cashfree_success_does_not_confirm_stale_cancelled_order(self):
+        from dataclasses import replace
+        from sqlalchemy import update
+        from models import CheckoutPayment
+        from app.services.cashfree_registration_service import reconcile_product_order
+        from tests.test_cashfree_payment_review import ReviewGateway
+        order_id = UUID(self.place_test_order()["id"])
+        gateway = ReviewGateway()
+        verify = gateway.verify_payment
+        gateway.verify_payment = lambda payment, **kwargs: replace(
+            verify(payment, **kwargs), payment_id="stale-cancelled-payment")
+        with self.Session() as db, patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=gateway):
+            payment = db.query(CheckoutPayment).filter_by(product_order_id=order_id).one()
+            payment.mode, payment.fee_funding = "CASHFREE_PLATFORM", "WITHHOLD"
+            payment.provider_account = gateway.account
+            payment.provider_environment = gateway.environment
+            payment.provider_order_id = "product_stale_cancelled"
+            db.commit()
+            cached = db.get(ProductOrder, order_id)
+            self.assertEqual(cached.status, "awaiting_payment")
+            db.execute(update(ProductOrder).where(ProductOrder.id == order_id)
+                       .values(status="cancelled", reserved_until=None)
+                       .execution_options(synchronize_session=False))
+            self.assertEqual(cached.status, "awaiting_payment")
+            self.assertEqual(reconcile_product_order(db, provider_order_id="product_stale_cancelled"),
+                             "paid_needs_review")
+            self.assertEqual(cached.status, "cancelled")
+
     def test_publish_and_close_keep_saved_payment_method(self):
         with self.Session() as db, patch("app.api.v1.products.get_authorized_organization"):
             item = db.get(ProductListing, LISTING_ID)

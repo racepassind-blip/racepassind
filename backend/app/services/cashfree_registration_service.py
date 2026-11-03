@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.services.auth_service import hash_opaque_token, utc_now
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
 from app.services.checkout_payments import bind_provider_order, reconcile_gateway_success, sync_product_payment
-from app.services.registration_service import _registrations_for_order, _release_reservation
+from app.services.registration_service import _registrations_for_order, _release_reservation, _lock_event_order
 from app.services.ticket_service import ticket_token_for_registration
 from app.services.auth_service import hash_opaque_token as hash_token
 from app.services.audit_service import record_audit
@@ -89,7 +89,7 @@ def payment_for_token(db: Session, token: str) -> tuple[CheckoutPayment, Registr
 
 def start_checkout(db: Session, *, token: str, return_url: str) -> dict:
     payment, registration = payment_for_token(db, token)
-    db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update())
+    _lock_event_order(db, payment.event_order_id)
     db.refresh(payment)
     gateway = CashfreeGateway()
     if payment.status == "successful":
@@ -128,7 +128,7 @@ def start_checkout(db: Session, *, token: str, return_url: str) -> dict:
         bind_provider_order(payment, account=gateway.account, environment=gateway.environment,
                             provider_order_id=f"sp_{payment.id.hex}")
         db.commit()
-        db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update())
+        _lock_event_order(db, payment.event_order_id)
         db.refresh(payment)
         if payment.status != "awaiting":
             return {"status": payment.status}
@@ -213,7 +213,8 @@ def reconcile_order(db: Session, *, provider_order_id: str, expected_payment_id:
             return gateway.verify_payment(bound_payment, expected_payment_id=expected_payment_id)
 
     def lock_owner():
-        db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update())
+        _lock_event_order(db, payment.event_order_id)
+        _registrations_for_order(db, payment.event_order_id, locked=True)
 
     disposition = reconcile_gateway_success(db, payment, provider=Evidence(), account=gateway.account,
         environment=gateway.environment, lock_owner=lock_owner, finalize=lambda: finalize_paid_order(db, payment))
@@ -227,7 +228,8 @@ def reconcile_order(db: Session, *, provider_order_id: str, expected_payment_id:
 
 
 def _finalize_product_order(db: Session, payment: CheckoutPayment) -> bool:
-    order = db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id).with_for_update())
+    order = db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id)
+                      .with_for_update().execution_options(populate_existing=True))
     if order is None or order.status != "awaiting_payment":
         return False
     order.status = "confirmed"
@@ -279,8 +281,11 @@ def reconcile_product_order(db: Session, *, provider_order_id: str, expected_pay
 
     def lock_owner():
         candidate = db.get(ProductOrder, payment.product_order_id)
+        if candidate is None:
+            raise ValueError("Cashfree merchandise order not found")
         db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
-        db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id).with_for_update())
+        db.scalar(select(ProductOrder).where(ProductOrder.id == payment.product_order_id)
+                  .with_for_update().execution_options(populate_existing=True))
 
     disposition = reconcile_gateway_success(
         db, payment, provider=Evidence(), account=gateway.account,
@@ -296,7 +301,7 @@ def expire_cashfree_order(db: Session, payment_id) -> bool:
     payment = db.get(CheckoutPayment, payment_id)
     if payment.product_order_id:
         return expire_cashfree_product_order(db, payment)
-    order = db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update())
+    order = _lock_event_order(db, payment.event_order_id)
     db.refresh(payment)
     if payment.status != "awaiting" or order.status != "pending":
         return False
@@ -320,12 +325,13 @@ def expire_cashfree_order(db: Session, payment_id) -> bool:
     elif utc_now() - created_at < dt.timedelta(minutes=30):
         # No provider order exists, but the customer may still start checkout.
         return False
-    registrations = _registrations_for_order(db, order.id)
+    registrations = _registrations_for_order(db, order.id, locked=True)
     paid = [r for r in registrations if r.payment and r.payment.payment_gateway == "cashfree"]
     if any(r.status != "awaiting_payment" for r in paid):
         return False
     tickets = {t.id: t for t in db.scalars(select(Ticket).where(
-        Ticket.id.in_({r.ticket_id for r in paid})).order_by(Ticket.id).with_for_update())}
+        Ticket.id.in_({r.ticket_id for r in paid})).order_by(Ticket.id).with_for_update()
+        .execution_options(populate_existing=True))}
     for registration in paid:
         _release_reservation(tickets[registration.ticket_id], registration.quantity)
         registration.status = "cancelled"
@@ -342,7 +348,8 @@ def expire_cashfree_order(db: Session, payment_id) -> bool:
 def expire_cashfree_product_order(db: Session, payment: CheckoutPayment) -> bool:
     from app.api.v1.products import restore_stock
     candidate = db.get(ProductOrder, payment.product_order_id)
-    item = db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+    item = db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update()
+                     .execution_options(populate_existing=True))
     order = db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
                       .execution_options(populate_existing=True))
     db.refresh(payment, with_for_update=True)

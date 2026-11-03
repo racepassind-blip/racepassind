@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.api.deps import require_csrf, require_roles
 from app.api.v1.admin_bills import router as bills_router
 from app.services.admin_dashboard_service import get_admin_dashboard
+from app.api.v1.admin_whatsapp import router as whatsapp_router
 from app.services.admin_organizers_service import get_admin_organizers_overview
 from app.services.audit_service import audit_history, record_audit
 from app.services.observability_service import get_observability_snapshot
@@ -57,6 +58,7 @@ from models import CreditTopupRequest, CreditTransaction, Event, OrganizerApplic
 router = APIRouter()
 
 router.include_router(bills_router)
+router.include_router(whatsapp_router)
 
 
 @router.get("/transactions")

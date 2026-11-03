@@ -95,7 +95,7 @@ def _load_registration_by_token(db: Session, user, token: str) -> Registration |
     registration = db.scalar(
         _scoped_registration_query(user)
         .where(Registration.ticket_token_hash == token_hash)
-        .with_for_update()
+        .with_for_update(of=Registration).execution_options(populate_existing=True)
     )
     if registration is None or not registration.ticket_token_hash:
         return None
@@ -108,7 +108,7 @@ def _load_registration_by_reference(db: Session, user, reference: str) -> Regist
     return db.scalar(
         _scoped_registration_query(user)
         .where(Registration.registration_reference == reference)
-        .with_for_update()
+        .with_for_update(of=Registration).execution_options(populate_existing=True)
     )
 
 

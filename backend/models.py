@@ -668,6 +668,9 @@ class OrganizerPlatformFeeBilling(Base):
 
 class Ticket(Base):
     __tablename__ = "tickets"
+    __table_args__ = (
+        CheckConstraint("quantity_total >= 0 AND quantity_sold >= 0 AND quantity_reserved >= 0", name="ck_ticket_inventory_nonnegative"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     event_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("events.id"), nullable=False, index=True)
@@ -1032,6 +1035,7 @@ class Order(Base):
     total_amount: Mapped[float] = mapped_column(Numeric, nullable=False)
     total_amount_paise: Mapped[int | None] = mapped_column(Integer, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     currency: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -1905,3 +1909,37 @@ class OrganizerPayableAdjustment(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class WhatsAppMessage(Base):
+    """Auditable outbound WhatsApp message and provider delivery lifecycle."""
+    __tablename__ = "whatsapp_messages"
+    __table_args__ = (
+        Index("ix_whatsapp_messages_created_at", "created_at"),
+        Index("ix_whatsapp_messages_status_created", "status", "created_at"),
+        Index("ix_whatsapp_messages_event_created", "event_id", "created_at"),
+        Index("ix_whatsapp_messages_provider_id", "provider_message_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("registrations.id"), nullable=True, index=True
+    )
+    event_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("events.id"), nullable=True
+    )
+    triggered_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    message_type: Mapped[str] = mapped_column(String(24), nullable=False, server_default="document")
+    recipient_phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="queued")
+    provider_message_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    provider_error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    provider_error_message: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    failure_stage: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    accepted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

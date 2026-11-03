@@ -2,7 +2,7 @@
 import datetime as dt
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 from unittest.mock import patch
@@ -13,7 +13,7 @@ from app.services.registration_service import cancel_organizer_registration
 from app.services.waitlist_service import join
 from app.schemas.registrations import WaitlistCreateIn
 from db import Base
-from models import Refund, EmailLog, CommunicationConfig, OrganizationMember
+from models import Refund, EmailLog, CommunicationConfig, OrganizationMember, Event, Ticket
 from tests.test_sport_isolation import make_event, register
 
 
@@ -100,6 +100,20 @@ def test_checked_in_registration_cannot_be_cancelled(context):
 
     with pytest.raises(ValueError, match="Checked-in"):
         cancel_organizer_registration(db, user, event.id, registration.id, reason="Too late to cancel")
+
+
+def test_cancellation_preserves_other_sales_when_inventory_is_cached(context):
+    db, event, user, registration = context
+    ticket = event.tickets[0]
+    assert event.participants == 1 and ticket.quantity_sold == 1
+    # Another completed booking after this session loaded its authorization data.
+    db.execute(update(Event).where(Event.id == event.id).values(participants=2)
+               .execution_options(synchronize_session=False))
+    db.execute(update(Ticket).where(Ticket.id == ticket.id).values(quantity_sold=2)
+               .execution_options(synchronize_session=False))
+    cancel_organizer_registration(db, user, event.id, registration.id, reason="Cannot attend")
+    assert event.participants == 1
+    assert ticket.quantity_sold == 1
 
 
 def test_durable_email_retries_failed_send_and_deduplicates_success(context):

@@ -9,7 +9,8 @@ import datetime as dt
 import unittest
 from unittest.mock import Mock, patch
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update, event as sql_event
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from app.services.auth_service import hash_opaque_token
@@ -107,6 +108,65 @@ class CashfreeIntegrationTests(unittest.TestCase):
                 reconcile_order(self.db, provider_order_id=self.checkout.provider_order_id, expected_payment_id="other")
         self.assertEqual(self.registration.status, "awaiting_payment")
         self.assertIsNone(self.db.scalar(select(ManagedRegistrationCollection)))
+
+    def test_cached_cancelled_registration_is_not_fulfilled(self):
+        provider_id = self.checkout.provider_order_id
+        self.assertEqual(self.registration.status, "awaiting_payment")
+        self.db.execute(update(Registration).where(Registration.id == self.registration.id)
+                        .values(status="cancelled").execution_options(synchronize_session=False))
+        with patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=FakeCashfree()):
+            self.assertEqual(reconcile_order(self.db, provider_order_id=provider_id), "paid_needs_review")
+        self.assertEqual(self.registration.status, "cancelled")
+        self.assertEqual(self.ticket.quantity_sold, 0)
+        self.assertIsNone(self.db.scalar(select(ManagedRegistrationCollection)))
+
+    def test_cached_cancelled_order_is_not_fulfilled(self):
+        provider_id = self.checkout.provider_order_id
+        self.assertEqual(self.order.status, "pending")
+        self.db.execute(update(Order).where(Order.id == self.order.id)
+                        .values(status="cancelled").execution_options(synchronize_session=False))
+        with patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=FakeCashfree()):
+            self.assertEqual(reconcile_order(self.db, provider_order_id=provider_id), "paid_needs_review")
+        self.assertEqual(self.order.status, "cancelled")
+        self.assertEqual(self.ticket.quantity_sold, 0)
+
+    def test_cashfree_locks_event_before_order_and_registration(self):
+        statements = []
+        def capture(state):
+            if state.is_select:
+                statements.append(str(state.statement.compile(dialect=postgresql.dialect())))
+        sql_event.listen(self.db, "do_orm_execute", capture)
+        with patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=FakeCashfree()):
+            reconcile_order(self.db, provider_order_id=self.checkout.provider_order_id)
+        locks = [sql for sql in statements if "FOR UPDATE" in sql]
+        self.assertIn("FROM events", locks[0])
+        self.assertIn("FROM orders", locks[1])
+        self.assertIn("FOR UPDATE OF registrations", locks[2])
+
+    def test_expiry_preserves_other_reservations_with_cached_ticket(self):
+        from app.services.cashfree_registration_service import expire_cashfree_order
+        self.assertEqual(self.ticket.quantity_reserved, 1)
+        self.db.execute(update(Ticket).where(Ticket.id == self.ticket.id)
+                        .values(quantity_reserved=2).execution_options(synchronize_session=False))
+        gateway = Mock(account="merchant", environment="production")
+        gateway.recover_session.return_value = {"orderId": self.checkout.provider_order_id}
+        gateway.payment_state.return_value = "expired"
+        with patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=gateway):
+            self.assertTrue(expire_cashfree_order(self.db, self.checkout.id))
+            self.assertFalse(expire_cashfree_order(self.db, self.checkout.id))
+        self.assertEqual(self.ticket.quantity_reserved, 1)
+        self.assertEqual(self.registration.status, "cancelled")
+
+    def test_reference_rejects_cached_cancelled_registration(self):
+        from app.services.registration_service import update_payment_reference
+        self.registration.payment.payment_gateway = "manual"
+        self.db.commit()
+        self.assertEqual(self.registration.status, "awaiting_payment")
+        self.db.execute(update(Registration).where(Registration.id == self.registration.id)
+                        .values(status="cancelled").execution_options(synchronize_session=False))
+        with self.assertRaisesRegex(ValueError, "no longer awaiting payment"):
+            update_payment_reference(self.db, "test-confirmation-token", "123456789012")
+        self.assertEqual(self.registration.status, "cancelled")
 
     def test_success_queues_one_confirmation_despite_duplicate_callback(self):
         from models import EmailLog

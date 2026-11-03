@@ -12,7 +12,7 @@ from app.services.audit_service import record_audit
 from app.services.auth_service import utc_now
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable, amount_paise
 from app.services.cashfree_registration_service import finalize_paid_order
-from app.services.registration_service import _registrations_for_order, _release_reservation
+from app.services.registration_service import _registrations_for_order, _release_reservation, _lock_event_order
 from models import (CashfreePaymentResolution, CheckoutPayment, CheckoutReceipt, EmailLog,
                     Event, Order, Ticket, User, OrganizationMember, ProductOrder, ProductListing)
 
@@ -23,16 +23,14 @@ def _locked_checkout(db: Session, payment_id: UUID):
         raise ValueError("Cashfree booking not found")
     if payment.product_order_id:
         candidate = db.get(ProductOrder, payment.product_order_id)
-        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
+        db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update()
+                  .execution_options(populate_existing=True))
         order = db.scalar(select(ProductOrder).where(ProductOrder.id == candidate.id).with_for_update()
                           .execution_options(populate_existing=True))
         db.refresh(payment, with_for_update=True)
         return payment, order, []
-    order = db.scalar(select(Order).where(Order.id == payment.event_order_id).with_for_update()
-                      .execution_options(populate_existing=True))
-    registrations = _registrations_for_order(db, order.id)
-    for event_id in sorted({r.event_id for r in registrations}, key=str):
-        db.scalar(select(Event).where(Event.id == event_id).with_for_update())
+    order = _lock_event_order(db, payment.event_order_id)
+    registrations = _registrations_for_order(db, order.id, locked=True)
     db.refresh(payment, with_for_update=True)
     return payment, order, registrations
 

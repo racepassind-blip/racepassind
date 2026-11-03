@@ -4,6 +4,7 @@ import datetime as dt
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.services.audit_service import record_audit
@@ -51,8 +52,19 @@ def ensure_default_checkpoint(db: Session, event_id: UUID) -> EventCheckpoint:
     if checkpoint is not None:
         return checkpoint
     checkpoint = EventCheckpoint(event_id=event_id, name=_DEFAULT_CHECKPOINT_NAME, position=1)
-    db.add(checkpoint)
-    db.flush()
+    # Independent registration scans can create the first checkpoint together.
+    # Let its unique event/position constraint arbitrate without rolling back
+    # the caller's registration lock or taking an inverse event lock.
+    try:
+        with db.begin_nested():
+            db.add(checkpoint)
+            db.flush()
+    except IntegrityError:
+        checkpoint = db.scalar(select(EventCheckpoint).where(
+            EventCheckpoint.event_id == event_id
+        ).order_by(EventCheckpoint.position, EventCheckpoint.created_at).limit(1))
+        if checkpoint is None:
+            raise
     return checkpoint
 
 

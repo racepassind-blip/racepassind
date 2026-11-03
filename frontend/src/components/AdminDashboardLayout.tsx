@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { useContext } from "react";
 import { EmbeddedAdminPage } from "@/components/AdminPaymentContext";
-import { Activity, ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
+import { Activity, ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, MessageSquare, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -22,6 +22,7 @@ const navGroups: NavGroup[] = [
     label: "Communication",
     items: [
       { label: "Communication settings", to: "/admin/communication", icon: ShieldCheck },
+      { label: "WhatsApp usage", to: "/admin/whatsapp", icon: MessageSquare },
       { label: "Privacy requests", to: "/admin/privacy-requests", icon: ShieldAlert },
     ],
   },

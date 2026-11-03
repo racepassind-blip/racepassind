@@ -390,12 +390,23 @@ def serialize_registration(registration: Registration, *, confirmation_token: st
     }
 
 
-def _load_idempotent_registration(db: Session, idempotency_key: str | None) -> Registration | None:
+def _registration_fingerprint(payload, *, actor_id, flow: str) -> str:
+    material = json.dumps({"payload": payload.model_dump(mode="json"),
+                           "actor": str(actor_id) if actor_id else None, "flow": flow},
+                          sort_keys=True, separators=(",", ":"))
+    return hash_opaque_token(material)
+
+
+def _load_idempotent_registration(db: Session, idempotency_key: str | None, fingerprint: str) -> Registration | None:
     if not idempotency_key:
         return None
     existing_order = db.scalar(select(Order).where(Order.idempotency_key == idempotency_key))
-    if not existing_order or not existing_order.items:
+    if not existing_order:
         return None
+    if not existing_order.request_fingerprint or not hmac.compare_digest(existing_order.request_fingerprint, fingerprint):
+        raise ValueError("Idempotency key does not match this registration request; use a new key")
+    if not existing_order.items:
+        raise ValueError("Registration request is incomplete; please retry later")
     return db.scalar(registration_query().where(Registration.id == existing_order.items[0].registration_id))
 
 
@@ -425,7 +436,8 @@ def _registration_responses(payload) -> dict:
 
 
 def create_guest_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None, request_ip: str | None = None) -> tuple[Registration, str, str | None]:
-    existing = _load_idempotent_registration(db, idempotency_key)
+    fingerprint = _registration_fingerprint(payload, actor_id=user_id, flow="single")
+    existing = _load_idempotent_registration(db, idempotency_key, fingerprint)
     if existing is not None:
         return existing, "", ""
 
@@ -442,7 +454,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
     # The first lookup can race with another transaction. Once the inventory row
     # is locked, a committed request with this key must be replayed rather than
     # attempting a second insert into the unique orders.idempotency_key index.
-    existing = _load_idempotent_registration(db, idempotency_key)
+    existing = _load_idempotent_registration(db, idempotency_key, fingerprint)
     if existing is not None:
         return existing, "", ""
     if event is None or ticket is None or ticket.event_id != payload.event_id:
@@ -580,6 +592,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         currency="INR",
         status="paid" if is_free else "pending",
         idempotency_key=idempotency_key,
+        request_fingerprint=fingerprint,
     )
     db.add(order)
     db.flush()
@@ -608,12 +621,19 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
 
 
 def update_payment_reference(db: Session, confirmation_token: str, utr_reference: str | None) -> Registration:
+    event_id = db.scalar(select(Registration.event_id).where(
+        Registration.confirmation_token_hash == hash_opaque_token(confirmation_token)))
+    if event_id is None:
+        raise ValueError("Registration not found")
+    # Use the same event-first gate as payment review and cancellation.
+    db.scalar(select(Event).where(Event.id == event_id).with_for_update()
+              .execution_options(populate_existing=True))
     registration = db.scalar(
         registration_query().where(
             Registration.confirmation_token_hash == hash_opaque_token(confirmation_token),
             Registration.confirmation_token_expires_at.is_not(None),
             Registration.confirmation_token_expires_at > utc_now(),
-        ).with_for_update()
+        ).with_for_update(of=Registration).execution_options(populate_existing=True)
     )
     if registration is None:
         raise ValueError("Registration not found")
@@ -638,7 +658,7 @@ def update_payment_reference(db: Session, confirmation_token: str, utr_reference
         return registration
 
     order = _lock_order_for_registration(db, registration.id)
-    all_batch = _registrations_for_order(db, order.id) if order is not None else [registration]
+    all_batch = _registrations_for_order(db, order.id, locked=True) if order is not None else [registration]
     batch = [child for child in all_batch if child.status in {"awaiting_payment", "pending_verification"}]
     if not batch:
         return registration
@@ -1378,7 +1398,7 @@ def _lock_order_for_registration(db: Session, registration_id):
         select(Order)
         .join(OrderItem, OrderItem.order_id == Order.id)
         .where(OrderItem.registration_id == registration_id)
-        .with_for_update()
+        .with_for_update(of=Order).execution_options(populate_existing=True)
     )
 
 
@@ -1402,26 +1422,27 @@ def decide_registration_payment(
     if decision == "reject" and not reason:
         raise ValueError("A rejection reason is required")
 
+    db.scalar(select(Event).where(Event.id == event_id).with_for_update().execution_options(populate_existing=True))
     registration = db.scalar(
         _scoped_registration_query(user).where(
             Registration.id == registration_id,
             Registration.event_id == event_id,
-        ).with_for_update()
+        ).with_for_update(of=Registration).execution_options(populate_existing=True)
     )
     if registration is None:
         raise ValueError("Registration not found")
     if registration.payment is not None and registration.payment.payment_gateway == "cashfree":
         raise ValueError("Cashfree payments are confirmed only by provider verification")
     order = _lock_order_for_registration(db, registration.id)
-    all_batch = _registrations_for_order(db, order.id) if order is not None else [registration]
+    all_batch = _registrations_for_order(db, order.id, locked=True) if order is not None else [registration]
     batch = [child for child in all_batch if child.status in _REVIEWABLE_REGISTRATION_STATES]
     if not batch:
         return _reload_organizer_registration(db, registration.id)
     payments: dict[UUID, Payment] = {}
     tickets: dict[UUID, Ticket] = {}
     for child in batch:
-        payment = db.scalar(select(Payment).where(Payment.registration_id == child.id).with_for_update())
-        ticket = db.scalar(select(Ticket).where(Ticket.id == child.ticket_id).with_for_update())
+        payment = db.scalar(select(Payment).where(Payment.registration_id == child.id).with_for_update().execution_options(populate_existing=True))
+        ticket = db.scalar(select(Ticket).where(Ticket.id == child.ticket_id).with_for_update().execution_options(populate_existing=True))
         if payment is None or ticket is None:
             raise ValueError("Registration payment data is incomplete")
         payments[child.id] = payment
@@ -1769,26 +1790,47 @@ def claim_registration(db: Session, user: User, *, registration_reference: str, 
     return serialize_participant_registration(registration_result, event)
 
 
-def _registrations_for_order(db: Session, order_id) -> list[Registration]:
-    return list(
-        db.scalars(
-            select(Registration)
-            .join(OrderItem, OrderItem.registration_id == Registration.id)
-            .where(OrderItem.order_id == order_id)
-            .options(
-                selectinload(Registration.participant),
-                selectinload(Registration.participant_memberships).selectinload(RegistrationParticipant.participant),
-                selectinload(Registration.ticket).selectinload(Ticket.category),
-                selectinload(Registration.payment),
-                selectinload(Registration.user),
-            )
-            .order_by(Registration.created_at, Registration.id)
-        ).all()
+def _lock_event_order(db: Session, order_id):
+    """Lifecycle entry gate: event inventory first, then the fresh order.
+
+    Call before making local mutations; refreshing must not discard pending work.
+    """
+    event_ids = db.scalars(select(Registration.event_id).join(
+        OrderItem, OrderItem.registration_id == Registration.id
+    ).where(OrderItem.order_id == order_id).distinct()).all()
+    for event_id in sorted(event_ids, key=str):
+        db.scalar(select(Event).where(Event.id == event_id).with_for_update()
+                  .execution_options(populate_existing=True))
+    return db.scalar(select(Order).where(Order.id == order_id).with_for_update()
+                     .execution_options(populate_existing=True))
+
+
+def _registrations_for_order(db: Session, order_id, *, locked: bool = False) -> list[Registration]:
+    statement = (
+        select(Registration)
+        .join(OrderItem, OrderItem.registration_id == Registration.id)
+        .where(OrderItem.order_id == order_id)
+        .options(
+            selectinload(Registration.participant),
+            selectinload(Registration.participant_memberships).selectinload(RegistrationParticipant.participant),
+            selectinload(Registration.ticket).selectinload(Ticket.category),
+            selectinload(Registration.payment),
+            selectinload(Registration.user),
+        )
+        .order_by(Registration.created_at, Registration.id)
     )
+    if locked:
+        statement = statement.with_for_update(of=Registration).execution_options(populate_existing=True)
+    return list(db.scalars(statement).all())
 
 
 def create_guest_batch_registration(db: Session, payload, *, idempotency_key: str | None, user_id=None, request_ip: str | None = None) -> tuple[list[Registration], list[str], list[str | None]]:
-    existing = _load_idempotent_registration(db, idempotency_key)
+    fingerprint = _registration_fingerprint(payload, actor_id=user_id, flow="batch")
+    # Acquire the common event gate before looking up a completed request.
+    # This makes concurrent identical submissions replay instead of conflicting.
+    db.scalar(select(Event).where(Event.id == payload.event_id).with_for_update()
+              .execution_options(populate_existing=True))
+    existing = _load_idempotent_registration(db, idempotency_key, fingerprint)
     if existing is not None:
         order = _lock_order_for_registration(db, existing.id)
         if payload.waitlist_token:
@@ -1995,6 +2037,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         currency="INR",
         status="paid" if total_amount_paise == 0 else "pending",
         idempotency_key=idempotency_key,
+        request_fingerprint=fingerprint,
     )
     db.add(order)
     db.flush()
@@ -2032,7 +2075,8 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
 
 
 def create_manual_registration(db: Session, user, payload, *, idempotency_key: str | None):
-    existing = _load_idempotent_registration(db, idempotency_key)
+    fingerprint = _registration_fingerprint(payload, actor_id=user.id, flow="manual")
+    existing = _load_idempotent_registration(db, idempotency_key, fingerprint)
     if existing is not None:
         event = db.get(Event, existing.event_id)
         return existing, event
@@ -2044,7 +2088,7 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
         .with_for_update()
     )
     ticket = db.scalar(select(Ticket).options(selectinload(Ticket.category)).where(Ticket.id == payload.ticket_id).with_for_update())
-    existing = _load_idempotent_registration(db, idempotency_key)
+    existing = _load_idempotent_registration(db, idempotency_key, fingerprint)
     if existing is not None:
         return existing, event
     if event is None or ticket is None or ticket.event_id != payload.event_id:
@@ -2174,6 +2218,7 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
         currency="INR",
         status="paid" if is_free or payload.payment_received else "pending",
         idempotency_key=idempotency_key,
+        request_fingerprint=fingerprint,
     )
     db.add(order)
     db.flush()
@@ -2217,7 +2262,7 @@ def cancel_organizer_registration(db: Session, user, event_id, registration_id, 
     cutoff controls the refund, never whether an organizer can release a
     participant's place.
     """
-    event = db.scalar(select(Event).where(Event.id == event_id).with_for_update())
+    event = db.scalar(select(Event).where(Event.id == event_id).with_for_update().execution_options(populate_existing=True))
     registration = db.scalar(select(Registration).where(Registration.id == registration_id, Registration.event_id == event_id).with_for_update().execution_options(populate_existing=True))
     if event is None or registration is None:
         raise ValueError("Registration not found")
@@ -2268,7 +2313,7 @@ def cancel_organizer_registration(db: Session, user, event_id, registration_id, 
             commit=False,
             for_participant=False,
         )
-    ticket = db.scalar(select(Ticket).where(Ticket.id == registration.ticket_id).with_for_update())
+    ticket = db.scalar(select(Ticket).where(Ticket.id == registration.ticket_id).with_for_update().execution_options(populate_existing=True))
     if ticket is None:
         raise ValueError("Ticket not found")
     if registration.status == "confirmed":
@@ -2338,13 +2383,14 @@ def transfer_registration_category(
     from models import EventCategory  # local import to avoid circular at module level
 
     # ── load + lock registration ────────────────────────────────────────────
+    db.scalar(select(Event).where(Event.id == event_id).with_for_update().execution_options(populate_existing=True))
     registration = db.scalar(
         _scoped_registration_query(user)
         .where(
             Registration.id == registration_id,
             Registration.event_id == event_id,
         )
-        .with_for_update()
+        .with_for_update(of=Registration).execution_options(populate_existing=True)
     )
     if registration is None:
         raise ValueError("Registration not found")
@@ -2355,7 +2401,7 @@ def transfer_registration_category(
 
     # ── load target ticket ──────────────────────────────────────────────────
     target_ticket = db.scalar(
-        select(Ticket).where(Ticket.id == target_ticket_id).with_for_update()
+        select(Ticket).where(Ticket.id == target_ticket_id).with_for_update().execution_options(populate_existing=True)
     )
     if target_ticket is None or target_ticket.event_id != event_id:
         raise ValueError("Target ticket not found for this event")
@@ -2365,7 +2411,7 @@ def transfer_registration_category(
 
     # ── load old ticket ─────────────────────────────────────────────────────
     old_ticket = db.scalar(
-        select(Ticket).where(Ticket.id == registration.ticket_id).with_for_update()
+        select(Ticket).where(Ticket.id == registration.ticket_id).with_for_update().execution_options(populate_existing=True)
     )
     if old_ticket is None:
         raise ValueError("Original ticket not found")
@@ -2437,7 +2483,7 @@ def transfer_registration_category(
 
     # ── update payment expected amount ───────────────────────────────────────
     payment = db.scalar(
-        select(Payment).where(Payment.registration_id == registration.id).with_for_update()
+        select(Payment).where(Payment.registration_id == registration.id).with_for_update().execution_options(populate_existing=True)
     )
     if payment is not None:
         payment.expected_amount_paise = new_participant_total_paise

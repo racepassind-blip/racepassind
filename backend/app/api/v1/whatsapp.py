@@ -5,10 +5,12 @@ import hashlib
 import hmac
 import json
 import logging
+import datetime as dt
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_authorized_event, require_csrf, require_roles
@@ -18,7 +20,7 @@ from app.services.ticket_pdf_service import build_ticket_pdf
 from app.services.ticket_service import verified_ticket_qr_payload
 from app.services.whatsapp_service import WhatsAppError, WhatsAppProviderError, normalize_whatsapp_recipient, send_ticket_document
 from db import get_db
-from models import Registration, User
+from models import Registration, User, WhatsAppMessage
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -53,8 +55,56 @@ def verify_whatsapp_webhook(
     return PlainTextResponse(challenge)
 
 
+_STATUS_RANK = {"queued": 0, "accepted": 1, "sent": 2, "failed": 3, "delivered": 4, "read": 5}
+
+
+def _webhook_time(value: object) -> dt.datetime:
+    try:
+        return dt.datetime.fromtimestamp(int(str(value)), tz=dt.timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return dt.datetime.now(dt.timezone.utc)
+
+
+def _apply_webhook_status(db: Session, status_payload: dict) -> None:
+    provider_id = status_payload.get("id")
+    next_status = status_payload.get("status")
+    if not isinstance(provider_id, str) or not provider_id or not isinstance(next_status, str) or next_status not in {"sent", "delivered", "read", "failed"}:
+        return
+    # Serialize competing notifications and refresh any cached ORM instance.
+    message = db.scalar(select(WhatsAppMessage).where(
+        WhatsAppMessage.provider_message_id == provider_id
+    ).with_for_update().execution_options(populate_existing=True))
+    if message is None:
+        # The send response may not have committed its ID yet. Do not ACK and
+        # permanently lose the notification; allow the provider to retry.
+        raise HTTPException(status_code=503, detail="Message correlation pending", headers={"Retry-After": "5"})
+    # Meta can retry or deliver notifications out of order; never move a
+    # successfully read/delivered message backwards because of a stale retry.
+    if _STATUS_RANK[next_status] <= _STATUS_RANK.get(message.status, 0):
+        return
+    event_time = _webhook_time(status_payload.get("timestamp"))
+    if next_status == "failed":
+        errors = status_payload.get("errors")
+        error = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+        message.provider_error_code = str(error.get("code")) if error.get("code") is not None else None
+        message.provider_error_message = "WhatsApp delivery failed"
+        message.failure_stage = "delivery"
+        message.failed_at = event_time
+    elif next_status == "delivered":
+        message.delivered_at = event_time
+    elif next_status == "read":
+        message.read_at = event_time
+    if next_status in {"delivered", "read"}:
+        message.provider_error_code = None
+        message.provider_error_message = None
+        message.failure_stage = None
+        message.failed_at = None
+    if _STATUS_RANK.get(next_status, 0) >= _STATUS_RANK.get(message.status, 0):
+        message.status = next_status
+
+
 @router.post("/whatsapp/webhook", include_in_schema=False)
-async def receive_whatsapp_webhook(request: Request):
+async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
     """Authenticate and acknowledge WhatsApp delivery/status notifications."""
     raw_body = await request.body()
     settings = get_settings()
@@ -72,9 +122,19 @@ async def receive_whatsapp_webhook(request: Request):
     if not isinstance(payload, dict) or payload.get("object") != "whatsapp_business_account":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid WhatsApp webhook payload")
 
-    # Acknowledge quickly. Delivery-status persistence and ticket retries belong
-    # in a subsequent outbox/message-log implementation, not in Meta's request.
-    logger.info("whatsapp_webhook_received", extra={"entry_count": len(payload.get("entry", []))})
+    entries = payload.get("entry") or []
+    if not isinstance(entries, list):
+        raise HTTPException(status_code=400, detail="Invalid webhook entries")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for change in entry.get("changes") or []:
+            value = change.get("value", {}) if isinstance(change, dict) else {}
+            for status_payload in (value.get("statuses") or []) if isinstance(value, dict) else []:
+                if isinstance(status_payload, dict):
+                    _apply_webhook_status(db, status_payload)
+    db.commit()
+    logger.info("whatsapp_webhook_received", extra={"entry_count": len(entries)})
     return {"received": True}
 
 
@@ -115,6 +175,16 @@ def send_registration_ticket(
     qr_payload = verified_ticket_qr_payload(registration)
     if not qr_payload:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The ticket credential is temporarily unavailable")
+    message = WhatsAppMessage(
+        registration_id=registration.id,
+        event_id=registration.event_id,
+        triggered_by_user_id=user.id,
+        message_type="document",
+        recipient_phone=normalized_recipient,
+        status="queued",
+    )
+    db.add(message)
+    db.commit()
     try:
         pdf = build_ticket_pdf(registration, event, qr_payload)
         reference = registration.registration_reference or str(registration.id)
@@ -125,16 +195,32 @@ def send_registration_ticket(
             pdf=pdf,
             caption=f"Your SportPass India ticket for {event.name} ({reference})",
         )
+        messages = result.get("messages") if isinstance(result, dict) else None
+        message_id = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
+        if not isinstance(message_id, str) or not message_id:
+            raise WhatsAppProviderError("WhatsApp did not return a message ID")
     except WhatsAppError as exc:
+        message.status = "failed"
+        message.failure_stage = "provider"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        if isinstance(exc, WhatsAppProviderError):
+            message.provider_error_code = exc.code
+            message.provider_error_message = "WhatsApp provider rejected or could not confirm the request"
+        db.commit()
         detail = str(exc)
         if isinstance(exc, WhatsAppProviderError) and exc.code:
             detail = f"WhatsApp rejected the message (Meta error {exc.code}): {detail}"
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
     except (RuntimeError, ValueError) as exc:
+        message.status = "failed"
+        message.failure_stage = "generation"
+        message.provider_error_message = "Ticket generation failed"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The ticket could not be generated") from exc
 
-    message_id = None
-    messages = result.get("messages") if isinstance(result, dict) else None
-    if isinstance(messages, list) and messages and isinstance(messages[0], dict):
-        message_id = messages[0].get("id")
-    return {"status": "sent", "messageId": message_id, "recipient": normalized_recipient}
+    message.provider_message_id = message_id
+    message.status = "accepted"
+    message.accepted_at = dt.datetime.now(dt.timezone.utc)
+    db.commit()
+    return {"status": "accepted", "messageId": message_id, "recipient": normalized_recipient}

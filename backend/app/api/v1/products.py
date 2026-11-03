@@ -148,7 +148,8 @@ def digest(value):
 
 
 def listing(db, listing_id, user=None):
-    item = db.scalar(select(ProductListing).where(ProductListing.id == listing_id).with_for_update())
+    item = db.scalar(select(ProductListing).where(ProductListing.id == listing_id).with_for_update()
+                     .execution_options(populate_existing=True))
     if item is None:
         raise HTTPException(404, "Product listing not found")
     if user is not None:
@@ -537,6 +538,14 @@ def authorized_order(db, order_id, token):
     if candidate is None or not token or not hmac.compare_digest(candidate.access_hash, digest(token)):
         raise HTTPException(404, "Order not found")
     item = listing(db, candidate.listing_id)
+    # A cancellation may have committed while we waited for the listing lock.
+    # FOR UPDATE alone does not replace an existing ORM identity-map value.
+    candidate = db.scalar(select(ProductOrder).where(
+        ProductOrder.id == order_id,
+        ProductOrder.listing_id == item.id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if candidate is None or not hmac.compare_digest(candidate.access_hash, digest(token)):
+        raise HTTPException(404, "Order not found")
     expire_orders(db, item)
     db.flush()
     return item, candidate

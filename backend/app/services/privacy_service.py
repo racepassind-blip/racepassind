@@ -23,6 +23,7 @@ from models import (
     Registration,
     RegistrationParticipant,
     User,
+    WhatsAppMessage,
 )
 
 
@@ -119,6 +120,13 @@ def redact_registration_personal_data(
             email_log.status = "skipped_disabled"
             email_log.failure_reason = "PERSONAL_DATA_ERASED"
 
+    whatsapp_logs = db.scalars(select(WhatsAppMessage).where(
+        WhatsAppMessage.registration_id.in_(registration_ids)
+    ).with_for_update()).all() if registration_ids else []
+    for message in whatsapp_logs:
+        message.recipient_phone = "redacted"
+        message.provider_error_message = None
+
     for registration in registrations:
         registration.responses = dict(REDACTED_RESPONSE)
         registration.selections = {}
@@ -162,6 +170,7 @@ def redact_registration_personal_data(
         "registrations": len(registrations),
         "participants": redacted_participants,
         "emailLogs": len(related_email_logs),
+        "whatsappLogs": len(whatsapp_logs),
     }
 
 

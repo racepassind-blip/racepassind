@@ -98,10 +98,12 @@ def create_product_cashfree_refund(order_id: UUID, payload: ProductRefundIn,
     candidate = db.get(ProductOrder, order_id)
     if candidate is not None:
         db.scalar(select(ProductListing).where(ProductListing.id == candidate.listing_id).with_for_update())
-    order = db.scalar(select(ProductOrder).where(ProductOrder.id == order_id).with_for_update())
+    order = db.scalar(select(ProductOrder).where(ProductOrder.id == order_id).with_for_update()
+                      .execution_options(populate_existing=True))
     if order is None:
         raise HTTPException(404, "Product order not found")
-    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == order.id))
+    payment = db.scalar(select(CheckoutPayment).where(CheckoutPayment.product_order_id == order.id)
+                        .with_for_update().execution_options(populate_existing=True))
     listing = db.get(ProductListing, order.listing_id)
     if payment is None or listing is None or payment.mode != "CASHFREE_PLATFORM" or payment.status != "successful":
         raise HTTPException(422, "This order does not have a verified Cashfree payment")
