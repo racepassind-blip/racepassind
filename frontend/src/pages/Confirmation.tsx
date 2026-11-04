@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Clock3, Copy, FileDown, KeyRound, LayoutDashboard, MessageCircle, QrCode, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock3, Copy, FileDown, KeyRound, LayoutDashboard, MessageCircle, QrCode, Share2, XCircle } from "lucide-react";
 
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
@@ -94,6 +94,9 @@ const Confirmation = () => {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [claimCopied, setClaimCopied] = useState(false);
+  const [registrationCopied, setRegistrationCopied] = useState(false);
+  const [pdfDownloaded, setPdfDownloaded] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<"shared" | "copied" | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -172,6 +175,8 @@ const Confirmation = () => {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(objectUrl);
+      setPdfDownloaded(true);
+      window.setTimeout(() => setPdfDownloaded(false), 1800);
     } catch (downloadError) {
       setPdfError(downloadError instanceof Error ? downloadError.message : "Could not download the ticket PDF");
     } finally {
@@ -190,20 +195,53 @@ const Confirmation = () => {
     }
   };
 
+  const copyRegistrationReference = async () => {
+    try {
+      await navigator.clipboard.writeText(confirmation.registrationReference);
+      setRegistrationCopied(true);
+      window.setTimeout(() => setRegistrationCopied(false), 1800);
+    } catch {
+      // The reference remains visible so it can be copied manually if clipboard access is unavailable.
+    }
+  };
+
+  const shareConfirmation = async () => {
+    const shareText = `${confirmation.event.name} registration: ${confirmation.registrationReference}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "SportPass registration", text: shareText });
+        setShareFeedback("shared");
+      } else {
+        await navigator.clipboard.writeText(shareText);
+        setShareFeedback("copied");
+      }
+      window.setTimeout(() => setShareFeedback(null), 1800);
+    } catch (shareError) {
+      if (shareError instanceof DOMException && shareError.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(shareText);
+        setShareFeedback("copied");
+        window.setTimeout(() => setShareFeedback(null), 1800);
+      } catch {
+        // Sharing is optional; the registration reference remains available on the page.
+      }
+    }
+  };
+
   const participantAccountLinked = confirmation.participantAccountLinked === true;
 
   return (
     <Layout>
-      <div className="mx-auto max-w-4xl px-3 py-6 text-center sm:px-4 sm:py-10">
-        <div className={`mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full sm:mb-4 sm:h-16 sm:w-16 ${confirmation.status === "rejected" || confirmation.status === "expired" ? "bg-destructive/15" : isConfirmed ? "bg-accent/15" : "bg-primary/15"}`}>
+      <div className="confirmation-page mx-auto max-w-4xl px-3 py-6 text-center sm:px-4 sm:py-10">
+        <div className={`confirmation-status mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full sm:mb-4 sm:h-16 sm:w-16 ${confirmation.status === "rejected" || confirmation.status === "expired" ? "bg-destructive/15" : isConfirmed ? "bg-accent/15" : "bg-primary/15"}`}>
           <StatusIcon className={`h-7 w-7 sm:h-8 sm:w-8 ${confirmation.status === "rejected" || confirmation.status === "expired" ? "text-destructive" : isConfirmed ? "text-accent" : "text-primary"}`} />
         </div>
 
-        <h1 className="mb-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{details.label}</h1>
-        <p className="mx-auto mb-5 max-w-2xl text-sm text-muted-foreground sm:mb-7 sm:text-base">{details.description}</p>
+        <h1 className="confirmation-title mb-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{details.label}</h1>
+        <p className="confirmation-description mx-auto mb-5 max-w-2xl text-sm text-muted-foreground sm:mb-7 sm:text-base">{details.description}</p>
 
-        <div className="overflow-hidden rounded-xl border bg-card text-left shadow-sm">
-          <div className="bg-primary px-4 py-4 sm:px-6 sm:py-5">
+        <div className="confirmation-card overflow-hidden rounded-xl border bg-card text-left shadow-sm">
+          <div className="confirmation-event-header bg-primary px-4 py-4 sm:px-6 sm:py-5">
             <p className="text-base font-bold text-primary-foreground sm:text-lg">{confirmation.event.name}</p>
             <p className="text-xs text-primary-foreground/80 sm:text-sm">{confirmation.event.date} · {confirmation.event.location}</p>
           </div>
@@ -212,7 +250,7 @@ const Confirmation = () => {
 
           {isBatch && confirmation.registrations?.some((entry) => entry.claimCode) && <div className="border-b bg-amber-50 px-6 py-5 dark:bg-amber-950/20"><div className="flex items-start gap-3"><KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" /><div><p className="font-semibold text-amber-950 dark:text-amber-100">Guest claim codes</p><p className="mt-1 text-sm text-amber-900/80 dark:text-amber-100/80">Use each code with its registration reference in your participant dashboard to link the guest entries.</p><div className="mt-3 space-y-2">{confirmation.registrations.filter((entry) => entry.claimCode).map((entry) => <div key={entry.registrationReference} className="flex flex-wrap items-center gap-2 text-sm"><code className="rounded bg-white px-2 py-1 font-mono font-bold dark:bg-slate-900">{entry.registrationReference}</code><span className="text-muted-foreground">·</span><code className="rounded bg-white px-2 py-1 font-mono font-bold tracking-wider dark:bg-slate-900">{entry.claimCode}</code></div>)}</div></div></div></div>}
 
-          {isBatch && <div className="border-b bg-primary/5 px-6 py-5"><p className="font-semibold">Download your entry tickets</p><p className="mt-1 text-sm text-muted-foreground">Each entry has one QR code. Download all {confirmation.registrations?.length ?? 0} entry tickets together in one PDF.</p>{allEntriesConfirmed ? <Button type="button" size="sm" className="mt-4 gap-2" onClick={() => void downloadTicketPdf(token, "sportpass-tickets.pdf")} disabled={downloadingPdf}><FileDown className="h-4 w-4" /> {downloadingPdf ? "Preparing tickets…" : "Download all tickets PDF"}</Button> : <p className="mt-3 text-xs text-muted-foreground">The combined PDF will be available after every entry is confirmed.</p>}{confirmation.event.whatsappGroupUrl && <Button asChild type="button" size="sm" variant="outline" className="ml-2 mt-4 gap-2"><a href={confirmation.event.whatsappGroupUrl} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4" /> Join WhatsApp group</a></Button>}{pdfError && <p className="mt-3 text-sm text-destructive">{pdfError}</p>}</div>}
+          {isBatch && <div className="border-b bg-primary/5 px-6 py-5"><p className="font-semibold">Download your entry tickets</p><p className="mt-1 text-sm text-muted-foreground">Each entry has one QR code. Download all {confirmation.registrations?.length ?? 0} entry tickets together in one PDF.</p>{allEntriesConfirmed ? <Button type="button" size="sm" className={`confirmation-action-button mt-4 gap-2 ${pdfDownloaded ? "confirmation-action-button--success" : ""}`} onClick={() => void downloadTicketPdf(token, "sportpass-tickets.pdf")} disabled={downloadingPdf}><FileDown className="h-4 w-4" /> {downloadingPdf ? "Preparing tickets…" : pdfDownloaded ? "Downloaded" : "Download all tickets PDF"}</Button> : <p className="mt-3 text-xs text-muted-foreground">The combined PDF will be available after every entry is confirmed.</p>}{confirmation.event.whatsappGroupUrl && <Button asChild type="button" size="sm" variant="outline" className="ml-2 mt-4 gap-2"><a href={confirmation.event.whatsappGroupUrl} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4" /> Join WhatsApp group</a></Button>}{pdfError && <p className="mt-3 text-sm text-destructive">{pdfError}</p>}</div>}
 
           <div className="space-y-4 p-4 sm:space-y-5 sm:p-6">
             {!isBatch && <div className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 sm:gap-x-8 sm:gap-y-5">
@@ -223,7 +261,12 @@ const Confirmation = () => {
               </div>
               <div>
                 <p className="mb-0.5 text-[11px] uppercase tracking-wide text-muted-foreground sm:mb-1 sm:text-xs">Registration reference</p>
-                <p className="font-mono font-semibold">{confirmation.registrationReference}</p>
+                <div className="confirmation-reference-row flex flex-wrap items-center gap-2">
+                  <p className="font-mono font-semibold">{confirmation.registrationReference}</p>
+                  <Button type="button" size="sm" variant="outline" className={`confirmation-copy-button h-8 gap-1.5 px-2.5 ${registrationCopied ? "confirmation-copy-button--copied" : ""}`} onClick={() => void copyRegistrationReference()} aria-label="Copy registration reference">
+                    <Copy className="h-3.5 w-3.5" /> {registrationCopied ? "Copied" : "Copy"}
+                  </Button>
+                </div>
               </div>
               <div>
                 <p className="mb-0.5 text-[11px] uppercase tracking-wide text-muted-foreground sm:mb-1 sm:text-xs">Status</p>
@@ -260,12 +303,15 @@ const Confirmation = () => {
               </div>
             </div>}
 
-            {!isBatch && isConfirmed && confirmation.ticket && <div className="border-t border-dashed pt-5 text-center">
+            {!isBatch && isConfirmed && confirmation.ticket && <div className="confirmation-ticket border-t border-dashed pt-5 text-center">
               <p className="mb-3 flex items-center justify-center gap-2 text-sm font-semibold"><QrCode className="h-4 w-4 text-accent" /> Event ticket QR</p>
-              <img src={confirmation.ticket.qrDataUrl} alt="SportPass event ticket QR" className="mx-auto h-56 w-56 rounded-lg bg-white p-2" />
+              <img src={confirmation.ticket.qrDataUrl} alt="SportPass event ticket QR" className="confirmation-ticket__qr mx-auto h-56 w-56 rounded-lg bg-white p-2" />
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button type="button" size="sm" className="gap-2" onClick={() => void downloadTicketPdf(token, `sportpass-ticket-${confirmation.registrationReference}.pdf`)} disabled={downloadingPdf}>
-                  <FileDown className="h-4 w-4" /> {downloadingPdf ? "Preparing PDF…" : "Download ticket PDF"}
+                <Button type="button" size="sm" className={`confirmation-action-button gap-2 ${pdfDownloaded ? "confirmation-action-button--success" : ""}`} onClick={() => void downloadTicketPdf(token, `sportpass-ticket-${confirmation.registrationReference}.pdf`)} disabled={downloadingPdf}>
+                  <FileDown className="h-4 w-4" /> {downloadingPdf ? "Preparing PDF…" : pdfDownloaded ? "Downloaded" : "Download ticket PDF"}
+                </Button>
+                <Button type="button" size="sm" variant="outline" className={`confirmation-action-button gap-2 ${shareFeedback ? "confirmation-action-button--success" : ""}`} onClick={() => void shareConfirmation()}>
+                  <Share2 className="h-4 w-4" /> {shareFeedback === "shared" ? "Shared" : shareFeedback === "copied" ? "Copied" : "Share"}
                 </Button>
                 {confirmation.event.whatsappGroupUrl && <Button asChild type="button" size="sm" variant="outline" className="gap-2"><a href={confirmation.event.whatsappGroupUrl} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4" /> Join WhatsApp group</a></Button>}
               </div>

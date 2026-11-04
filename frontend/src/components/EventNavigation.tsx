@@ -11,7 +11,7 @@ import type { ParticipantRegistration } from "@/hooks/useParticipantRegistration
 import { getSportConfig } from "@/data/sportConfig";
 
 /** A permanent, participant-friendly home for event updates and documents. */
-export function EventNavigation({ eventId, operationalFeatures }: { eventId: string; operationalFeatures?: { bibNumbersEnabled: boolean; resultsEnabled: boolean } }) {
+export function EventNavigation({ eventId, operationalFeatures, className }: { eventId: string; operationalFeatures?: { bibNumbersEnabled: boolean; resultsEnabled: boolean }; className?: string }) {
   const [isExpanded, setIsExpanded] = useState(() => typeof window === "undefined" || window.matchMedia("(min-width: 640px)").matches);
   const { data: announcements } = usePublicEventAnnouncements(eventId);
   const event = announcements?.event;
@@ -31,7 +31,7 @@ export function EventNavigation({ eventId, operationalFeatures }: { eventId: str
   const hubCardCount = 1 + (supportsNumbers ? 1 : 0) + (supportsResults ? 1 : 0);
   const hubGridClass = hubCardCount === 1 ? "" : hubCardCount === 2 ? "md:grid-cols-2" : "lg:grid-cols-3";
 
-  return <section aria-label="Event hub" className="mb-8 overflow-hidden rounded-2xl border bg-card shadow-sm">
+  return <section aria-label="Event hub" className={`${className ?? ""} mb-8 overflow-hidden rounded-2xl border bg-card shadow-sm`}>
     <div className="border-b px-3 py-3 sm:px-6 sm:py-5">
       <p className="hidden text-xs font-bold uppercase tracking-[0.14em] text-primary sm:block">Event hub</p>
       <button type="button" className="flex w-full items-center justify-between gap-3 text-left sm:cursor-default" aria-expanded={isExpanded} aria-controls={`event-hub-content-${eventId}`} onClick={() => { if (window.matchMedia("(max-width: 639px)").matches) setIsExpanded((expanded) => !expanded); }}>

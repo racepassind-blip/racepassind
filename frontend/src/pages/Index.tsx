@@ -1,6 +1,6 @@
 import { type PointerEvent, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Bell, Bike, Check, ClipboardList, HeartHandshake, MapPinned, Package, QrCode, Search, ShieldCheck, Trophy, WalletCards, X } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { EventCard } from "@/components/EventCard";
@@ -14,6 +14,7 @@ import { apiRequest } from "@/lib/api";
 type PublicProductListing = { id: string; name: string; description: string; catalog: { products: Array<{ name: string; image_ids: string[]; variants: Array<{ price_paise: number; stock: number }> }> }; images: Record<string, string> };
 
 const Index = () => {
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const heroRef = useRef<HTMLElement>(null);
   const handleHeroPointerMove = (event: PointerEvent<HTMLElement>) => {
@@ -53,14 +54,15 @@ const Index = () => {
         <div className="relative">
         <HeroMotion />
 
-        <div className="pointer-events-none relative z-10 mx-auto flex max-w-6xl flex-col justify-center px-6 pb-28 pt-36 sm:min-h-[610px] sm:px-6 sm:pb-24 sm:pt-20 lg:px-8">
+        <div className="hero-content-wrap pointer-events-none relative z-10 mx-auto flex max-w-6xl flex-col justify-center px-5 pb-24 pt-16 sm:min-h-[610px] sm:px-6 sm:pb-24 sm:pt-20 lg:px-8">
           <div className="hero-content max-w-xl">
             <h1 className="hero-content__headline">
               <span className="hero-content__line">Find your next</span>
               <span className="hero-content__line">way to <span className="hero-content__accent">move.</span></span>
             </h1>
             <p className="hero-content__subtitle mt-6 max-w-md text-sm leading-6 text-white/70 sm:mt-7 sm:text-base sm:leading-7">
-              Discover races, treks, tournaments, and community events across India. Choose your challenge, register in minutes, and show up ready.
+              <span className="sm:hidden">Races, rides, treks & tournaments.<br />Your next experience starts here.</span>
+              <span className="hidden sm:inline">Discover races, treks, tournaments, and community events across India. Choose your challenge, register in minutes, and show up ready.</span>
             </p>
 
             <div className="hero-content__search mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
@@ -72,11 +74,13 @@ const Index = () => {
                   className="h-14 rounded-lg border-0 bg-white pl-12 pr-9 text-base text-slate-900 placeholder:text-slate-500"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
+                  enterKeyHint="search"
+                  onKeyDown={(event) => { if (event.key === "Enter") navigate(search.trim() ? `/events?q=${encodeURIComponent(search.trim())}` : "/events"); }}
                 />
                 {search && <button type="button" aria-label="Clear event search" onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>}
               </div>
               <Button asChild size="lg" className="hero-content__cta h-14 rounded-lg bg-primary px-7 text-base font-bold text-primary-foreground hover:bg-primary/90">
-                <Link to={search.trim() ? `/events?q=${encodeURIComponent(search.trim())}` : "/events"}>Explore events <ArrowRight className="ml-2 h-4 w-4" /></Link>
+                <Link aria-label="Explore events" to={search.trim() ? `/events?q=${encodeURIComponent(search.trim())}` : "/events"}><span className="hidden sm:inline">Explore events</span><ArrowRight className="h-5 w-5 sm:ml-2 sm:h-4 sm:w-4" /></Link>
               </Button>
             </div>
 
@@ -88,7 +92,7 @@ const Index = () => {
         </div>
 
         </div>
-        <div className="relative z-10 border-t border-white/15 bg-[#101D3A]">
+        <div className="relative z-10 hidden border-t border-white/15 bg-[#101D3A] sm:block">
           <div className="mx-auto grid max-w-6xl divide-y divide-white/15 px-4 py-3 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:px-6 sm:py-5 lg:px-8">
             <div className="py-3 sm:py-0 sm:pr-4"><p className="font-bold sm:text-lg">Find your event</p><p className="mt-1 text-xs leading-5 text-white/60 sm:text-sm">Explore races, treks, and tournaments.</p></div>
             <div className="py-3 sm:px-4 sm:py-0"><p className="font-bold sm:text-lg">Register with ease</p><p className="mt-1 text-xs leading-5 text-white/60 sm:text-sm">Choose your entry and pay securely.</p></div>
@@ -97,11 +101,11 @@ const Index = () => {
         </div>
       </section>
 
-      <section id="events" className="ui-reveal mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-18" data-reveal>
-        <div className="mb-8 flex items-end justify-between gap-4">
+      <section id="events" className="ui-reveal mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-14 lg:px-8 lg:py-18" data-reveal>
+        <div className="mb-5 flex items-end justify-between gap-4 sm:mb-8">
           <div>
-            <h2 className="text-3xl font-black tracking-tight sm:text-4xl">Events worth showing up for</h2>
-            <p className="mt-2 text-muted-foreground">Find your next start line, trail, court, or finish line.</p>
+            <h2 className="text-2xl font-black tracking-tight sm:text-4xl"><span className="sm:hidden">Find your next event</span><span className="hidden sm:inline">Events worth showing up for</span></h2>
+            <p className="mt-2 hidden text-muted-foreground sm:block">Find your next start line, trail, court, or finish line.</p>
           </div>
           <Link to="/events" className="hidden items-center gap-1 text-sm font-bold text-foreground transition-colors hover:text-primary sm:flex">
             View all <ArrowRight className="h-4 w-4" />
@@ -110,6 +114,17 @@ const Index = () => {
 
         {featured.length > 0 ? <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{featured.map((event) => <EventCard key={event.id} event={event} />)}</div> : <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{isLoading ? "Loading events…" : isError ? "Failed to load events." : query ? `No events found for “${search.trim()}”.` : "No upcoming events right now. Check back soon."}</div>}
         <Button asChild variant="outline" className="mt-6 w-full sm:hidden"><Link to={query ? `/events?q=${encodeURIComponent(search.trim())}` : "/events"}>View all events <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
+      </section>
+
+      <section className="mx-4 mb-8 rounded-2xl border bg-card p-5 sm:hidden" aria-label="How SportPass works">
+        <p className="mb-4 text-sm font-bold">Your next event, made easy</p>
+        <ol className="space-y-4">
+          {[
+            ["Find your event", "Choose a race, ride, trek or tournament."],
+            ["Register with ease", "Pick your entry and add your details."],
+            ["Show up ready", "Keep your ticket handy for event day."],
+          ].map(([title, description], index) => <li key={title} className="flex gap-3"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">{index + 1}</span><div><p className="text-sm font-semibold">{title}</p><p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p></div></li>)}
+        </ol>
       </section>
 
       {productListings.length > 0 && <section className="border-y bg-card"><div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8"><div className="mb-8"><p className="mb-2 text-sm font-bold uppercase tracking-[0.18em] text-primary">Shop from organizers</p><h2 className="text-3xl font-black tracking-tight sm:text-4xl">Products for event day</h2><p className="mt-2 text-muted-foreground">Order meals, jerseys, and merchandise directly from verified organizers.</p></div><div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{productListings.map((listing) => { const product = listing.catalog.products[0]; const imageId = product?.image_ids[0]; const prices = listing.catalog.products.flatMap((item) => item.variants).filter((variant) => variant.stock > 0).map((variant) => variant.price_paise); const fromPrice = prices.length ? Math.min(...prices) : null; return <Link key={listing.id} to={`/products/${listing.id}`} className="group overflow-hidden rounded-lg border bg-background transition hover:border-primary/40">{imageId && listing.images[imageId] ? <img src={listing.images[imageId]} alt="" className="aspect-[16/9] w-full object-cover" /> : <div className="flex aspect-[16/9] items-center justify-center bg-primary/5 text-primary"><Package className="h-10 w-10" /></div>}<div className="p-5"><div className="flex items-start justify-between gap-3"><div><h3 className="font-bold group-hover:text-primary">{listing.name}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{listing.description}</p></div>{fromPrice !== null && <span className="shrink-0 text-sm font-bold text-primary">From ₹{(fromPrice / 100).toFixed(0)}</span>}</div><p className="mt-4 text-sm font-semibold text-primary">Shop products <ArrowRight className="ml-1 inline h-4 w-4" /></p></div></Link>; })}</div></div></section>}

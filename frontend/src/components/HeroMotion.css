@@ -49,13 +49,23 @@
 }
 @media (max-width: 639px) {
   .hero-motion { inset: 0; }
-  .hero-motion__photos { height: 290px; transform: none; }
-  .hero-motion__shade { background: linear-gradient(0deg, #101D3A 45%, #101d3ab3 72%, #101d3a22); }
+  .hero-motion__photos { height: 100%; transform: none; }
+  .hero-motion__shade { background: linear-gradient(0deg, #101D3A 4%, #101d3ae6 28%, #101d3a70 70%, #101d3a26); }
   .hero-motion__caption, .hero-motion__ring, .hero-motion__route { display: none; }
-  .hero-motion__controls { left: 24px; right: 24px; bottom: 22px; }
-  .hero-content__headline { font-size: clamp(43px, 10.6vw, 60px); }
-  .hero-content__search { background: transparent; padding: 0; border: none; box-shadow: none; }
-  .hero-content__search:focus-within { outline: none; }
+  .hero-motion__controls { left: 20px; right: 20px; bottom: 14px; gap: 20px; }
+  .hero-motion__choices button { min-height: 44px; padding-bottom: 12px; }
+  .hero-motion__number { display: none; }
+  .hero-motion__toggle { flex-basis: 44px; width: 44px; height: 44px; }
+  .hero-content-wrap { padding-top: 64px; padding-bottom: 80px; }
+  .hero-content__headline { font-size: clamp(38px, 10.5vw, 56px); line-height: 1.08; letter-spacing: -.055em; }
+  .hero-content__accent::after { display: none; }
+  .hero-content__subtitle { margin-top: 18px; color: #ffffffcf; font-size: 14px; line-height: 1.6; }
+  .hero-content__search { flex-direction: row; gap: 0; margin-top: 24px; background: white; padding: 5px; border: none; border-radius: 16px; box-shadow: 0 8px 24px #00000015; }
+  .hero-content__search > div { min-width: 0; }
+  .hero-content__search input { height: 48px; padding-left: 38px; }
+  .hero-content__search > div > svg { left: 10px; width: 18px; }
+  .hero-content__cta { flex: 0 0 48px; height: 48px; padding: 0; border-radius: 12px; }
+  .hero-content__trust { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sportpass-hero *, .sportpass-hero *::after { animation: none !important; transition: none !important; }

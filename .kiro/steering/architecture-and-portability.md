@@ -353,6 +353,13 @@ an order. Verified late payments for cancelled orders require payment review.
 
 ## Frontend rules
 
+- Mobile discovery and registration use the SportPass orange/navy theme,
+  compact headers, safe-area-aware bottom actions, and accessible pricing
+  drawers. Individual and team detail actions remain visible while scrolling;
+  checkout hides the marketing footer on mobile. Preserve consent and field
+  validation when adjusting these actions. Price previews must remain distinct
+  from server-confirmed payment amounts.
+
 - Use the existing React Router route structure and `ProtectedRoute` role
   boundaries. Add a route only with a matching authorization decision in the
   backend.

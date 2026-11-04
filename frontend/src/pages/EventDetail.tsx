@@ -196,14 +196,14 @@ const EventDetail = () => {
 
   return (
     <Layout raisedSupportButton={!registrationClosed}>
-      <section className="relative min-h-[390px] overflow-hidden md:h-[460px] md:min-h-0">
+      <section className="event-detail-hero relative overflow-hidden sm:min-h-[390px] md:h-[460px] md:min-h-0">
         <img
           src={event.image}
           alt={event.title}
-          className="absolute inset-0 h-full w-full object-cover"
+          className="event-detail-hero__image absolute inset-0 h-full w-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/55 to-black/30" />
-        <div className="relative mx-auto flex h-full max-w-7xl flex-col justify-between gap-8 px-3 pb-8 pt-4 sm:px-6 sm:pb-12 sm:pt-6 lg:px-8">
+        <div className="event-detail-hero__content relative mx-auto flex h-full max-w-7xl flex-col justify-between gap-4 px-3 pb-5 pt-3 sm:gap-8 sm:px-6 sm:pb-12 sm:pt-6 lg:px-8">
           <Link to="/events" className="flex w-fit items-center gap-2 rounded-full border border-white/30 bg-black/30 px-3 py-2 text-sm font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/45">
             <ArrowLeft className="h-4 w-4" /> Back to events
           </Link>
@@ -223,8 +223,8 @@ const EventDetail = () => {
         </div>
       </section>
 
-      <div className="relative mx-auto -mt-5 max-w-7xl px-3 pb-32 sm:-mt-6 sm:px-6 lg:px-8 lg:pb-14">
-        <div className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-sm sm:mb-8 sm:rounded-xl lg:grid-cols-4">
+      <div className="event-detail-body relative mx-auto -mt-5 max-w-7xl px-3 pb-32 sm:-mt-6 sm:px-6 lg:px-8 lg:pb-14">
+        <div className="event-detail-meta mb-4 hidden grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-sm sm:mb-8 sm:grid sm:rounded-xl lg:grid-cols-4">
           {details.slice(0, 4).map((item) => (
             <div key={item.label} className="flex items-start gap-2 bg-card p-3 sm:gap-3 sm:p-5">
               <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary sm:flex"><item.icon className="h-4 w-4" /></span>
@@ -233,11 +233,10 @@ const EventDetail = () => {
           ))}
         </div>
 
-        <EventNavigation eventId={event.id} operationalFeatures={event.operationalFeatures} />
-
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-          <div className="min-w-0 space-y-6 sm:space-y-8">
-            <section id="about" className="overflow-hidden rounded-xl border bg-card">
+        <div className="event-detail-content grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+          <EventNavigation className="event-detail-hub order-1 lg:order-first lg:col-span-2" eventId={event.id} operationalFeatures={event.operationalFeatures} />
+          <div className="event-detail-copy order-2 min-w-0 space-y-6 sm:space-y-8 lg:order-none">
+            <section id="about" className="event-detail-section overflow-hidden rounded-xl border bg-card">
               <div className="p-5 sm:p-6">
                 <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Event overview</p><h2 className="mt-1 text-2xl font-bold">About the event</h2></div>
                 <p className="mt-5 whitespace-pre-line leading-7 text-muted-foreground">{event.description}</p>
@@ -250,7 +249,7 @@ const EventDetail = () => {
             </section>
 
             {/* Schedule */}
-            <section>
+            <section className="event-detail-section">
               <h2 className="mb-4 flex items-center gap-2 text-xl font-bold">
                 <Clock className="h-5 w-5 text-primary" /> Event Schedule
               </h2>
@@ -266,7 +265,7 @@ const EventDetail = () => {
             </section>
 
             {/* Rules */}
-            <section>
+            <section className="event-detail-section">
               <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5 text-primary" /> Rules & Regulations
               </h2>
@@ -286,7 +285,7 @@ const EventDetail = () => {
 
             {/* Refund Policy — only shown when refund_policy_enabled */}
             {event.refundPolicyEnabled && (
-              <section>
+              <section className="event-detail-section">
                 <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
                   <ShieldCheck className="h-5 w-5 text-primary" /> Refund Policy
                 </h2>
@@ -313,12 +312,12 @@ const EventDetail = () => {
               </section>
             )}
 
-            <section className="rounded-lg border bg-card p-4 sm:p-6">
+            <section className="event-detail-section rounded-lg border bg-card p-4 sm:p-6">
               <div className="flex items-start gap-3"><Info className="mt-0.5 h-5 w-5 shrink-0 text-primary" /><div className="min-w-0 flex-1"><h2 className="text-lg font-bold">Organizer Information</h2><dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">Organized by</dt><dd className="mt-1 font-semibold">{event.organizerInfo?.name ?? event.organizer}</dd></div><div><dt className="text-muted-foreground">Payment recipient</dt><dd className="mt-1 font-semibold">{event.paymentSettings?.payeeName || event.organizerInfo?.name || event.organizer}</dd></div><div><dt className="text-muted-foreground">Refund responsibility</dt><dd className="mt-1 font-semibold">Organizer</dd></div><div><dt className="text-muted-foreground">Refund policy</dt><dd className="mt-1 font-semibold text-primary">{event.refundPolicyEnabled ? "View policy above" : "No policy published"}</dd></div></dl><button type="button" className="mt-4 text-sm font-semibold text-primary hover:underline" onClick={() => window.alert("Please contact SportPass support to report this event.")}>Report this event</button></div></div>
             </section>
 
             {/* WhatsApp Support CTA */}
-            <section>
+            <section className="event-detail-section">
               <div className="rounded-lg border border-[#25D366]/20 bg-[#25D366]/5 p-4 sm:p-5">
                 <div className="flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white">
@@ -344,11 +343,11 @@ const EventDetail = () => {
             </section>
           </div>
 
-          <aside id="registration" className="order-first min-w-0 scroll-mt-24 lg:order-none lg:sticky lg:top-24">
-            <div className="overflow-hidden rounded-xl border border-primary/15 bg-card shadow-lg shadow-primary/5">
-              <div className="border-b bg-primary/[0.025] p-5">
+          <aside id="registration" className="event-detail-registration order-first min-w-0 scroll-mt-24 lg:order-none lg:sticky lg:top-24">
+            <div className="event-detail-registration-panel overflow-hidden rounded-xl border border-primary/15 bg-card shadow-lg shadow-primary/5">
+              <div className="event-detail-registration-header border-b bg-primary/[0.025] p-5">
                 <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Registration</p><h2 className="mt-1 text-xl font-bold">Choose your entry</h2></div><span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">{event.participants.toLocaleString()} registered</span></div>
-                <p className="mt-2 text-sm text-muted-foreground">Select the ticket and number of entries you want to register.</p>
+                <p className="mt-2 hidden text-sm text-muted-foreground sm:block">Select the ticket and number of entries you want to register.</p>
                 <div className="mt-4 flex items-center gap-3 border-t pt-4">
                   {event.organizerInfo?.logoUrl ? <img src={event.organizerInfo.logoUrl} alt={`${event.organizerInfo.name} logo`} className="h-10 w-10 rounded-lg border bg-white object-contain p-1" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-primary/10 text-sm font-black text-primary">{(event.organizerInfo?.name ?? event.organizer ?? "Organizer").slice(0, 1).toUpperCase()}</span>}
                   <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Organized by</p><p className="truncate text-sm font-semibold">{event.organizerInfo?.name ?? event.organizer}</p></div>
@@ -359,13 +358,13 @@ const EventDetail = () => {
 
               <div className="space-y-4 p-4 sm:p-5">
                 {totalTickets >= MAX_TICKETS_PER_TRANSACTION && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {MAX_TICKETS_PER_TRANSACTION} tickets reached for this transaction.</p>}
-                <div className="space-y-3">
+                <div className="event-ticket-list space-y-3">
                   {event.tiers.map((tier) => {
                     const qty = quantities[tier.id] || 0;
                     const soldOut = tier.available <= 0;
-                    return <div key={tier.id} className={`rounded-lg border p-3.5 transition-colors sm:p-4 ${qty > 0 ? "border-primary bg-primary/[0.04]" : "bg-background hover:border-primary/40"}`}>
+                    return <div key={tier.id} className={`event-tier rounded-lg border p-3.5 transition-colors sm:p-4 ${qty > 0 ? "event-tier--selected border-primary bg-primary/[0.04]" : "bg-background hover:border-primary/40"}`}>
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0"><div className="flex items-center gap-2"><h3 className="font-bold leading-5">{tier.name}</h3>{qty > 0 && <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-3 w-3" /></span>}</div>{tier.description && <p className="mt-1 text-xs leading-5 text-muted-foreground">{tier.description}</p>}</div>
+                        <div className="min-w-0"><div className="flex items-center gap-2"><h3 className="font-bold leading-5">{tier.name}</h3>{qty > 0 && <span className="event-tier__check flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-3 w-3" /></span>}</div>{tier.description && <p className="mt-1 text-xs leading-5 text-muted-foreground">{tier.description}</p>}</div>
                         <span className="shrink-0 text-lg font-extrabold text-primary">{tier.price === 0 ? "Free" : formatPaise(tier.price * 100)}</span>
                       </div>
 
@@ -373,10 +372,10 @@ const EventDetail = () => {
 
                       <div className="mt-4 flex items-center justify-between gap-4">
                         <span className={`text-xs font-medium ${soldOut ? "text-destructive" : tier.available <= 10 ? "text-amber-700" : "text-muted-foreground"}`}>{soldOut ? "Sold out" : `${tier.available.toLocaleString("en-IN")} ${tier.available === 1 ? "spot" : "spots"} left`}</span>
-                        <div className="flex items-center rounded-lg border bg-card" aria-label={`Quantity for ${tier.name}`}>
-                          <button aria-label={`Remove one ${tier.name}`} onClick={() => updateQty(tier.id, -1)} disabled={registrationClosed || qty === 0} className="flex h-9 w-9 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Minus className="h-4 w-4" /></button>
-                          <span className="w-9 text-center text-sm font-bold" aria-live="polite">{qty}</span>
-                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationClosed || soldOut || qty >= tierMaxQty(tier) || totalTickets >= MAX_TICKETS_PER_TRANSACTION} className="flex h-9 w-9 items-center justify-center rounded-r-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Plus className="h-4 w-4" /></button>
+                        <div className={`event-ticket-quantity flex items-center rounded-lg border bg-card ${qty === 0 ? "event-ticket-quantity--empty" : ""}`} aria-label={`Quantity for ${tier.name}`}>
+                          {qty > 0 && <button aria-label={`Remove one ${tier.name}`} onClick={() => updateQty(tier.id, -1)} disabled={registrationClosed} className="flex h-9 w-9 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Minus className="h-4 w-4" /></button>}
+                          {qty > 0 && <span className="w-9 text-center text-sm font-bold" aria-live="polite">{qty}</span>}
+                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationClosed || soldOut || qty >= tierMaxQty(tier) || totalTickets >= MAX_TICKETS_PER_TRANSACTION} className={`flex h-9 items-center justify-center gap-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30 ${qty === 0 ? "event-ticket-quantity__add rounded-lg px-3" : "w-9 rounded-r-lg"}`}><Plus className="h-4 w-4" />{qty === 0 && <span className="text-sm font-semibold">Add</span>}</button>
                         </div>
                       </div>
                     </div>;
@@ -387,8 +386,8 @@ const EventDetail = () => {
                   {participantBearsFee && totalTickets > 0 && sportPassFeePaise > 0 ? <div className="space-y-2">
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>Registration fee</span><span>{formatPaise(baseTotalPaise)}</span></div>
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>SportPass fee</span><span>{formatPaise(sportPassFeePaise)}</span></div>
-                    <div className="flex items-center justify-between border-t pt-3"><span className="font-bold">Total</span><span className="text-xl font-extrabold">{formatPaise(participantTotalPaise)}</span></div>
-                  </div> : <div className="flex items-center justify-between"><div><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="font-bold">Total</p></div><span className="text-xl font-extrabold">{formatPaise(baseTotalPaise)}</span></div>}
+                    <div className="flex items-center justify-between border-t pt-3"><span className="font-bold">Total</span><span key={participantTotalPaise} className="event-detail-total text-xl font-extrabold">{formatPaise(participantTotalPaise)}</span></div>
+                  </div> : <div className="flex items-center justify-between"><div><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="font-bold">Total</p></div><span key={baseTotalPaise} className="event-detail-total text-xl font-extrabold">{formatPaise(baseTotalPaise)}</span></div>}
                 </div>
 
                 <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION} onClick={continueToRegistration}>
@@ -410,7 +409,7 @@ const EventDetail = () => {
           </aside>
         </div>
       </div>
-      {!registrationClosed && <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden"><div className="mx-auto flex max-w-7xl items-center gap-3"><div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="font-bold">{formatPaise(participantTotalPaise)}</p></div>{totalTickets > 0 ? <Button onClick={continueToRegistration} className="h-11 shrink-0">Continue <ArrowRight className="ml-1 h-4 w-4" /></Button> : <Button asChild variant="outline" className="h-11 shrink-0"><a href="#registration">Choose entry</a></Button>}</div></div>}
+      {!registrationClosed && <div className="event-mobile-dock fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden"><div className="mx-auto flex max-w-7xl items-center gap-3"><div className="event-mobile-dock__total min-w-0 flex-1"><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="text-lg font-bold">{formatPaise(participantTotalPaise)}</p></div>{totalTickets > 0 ? <Button onClick={continueToRegistration} className="event-mobile-dock__button h-11 shrink-0 px-5">Continue <ArrowRight className="ml-1 h-4 w-4" /></Button> : <Button asChild variant="outline" className="event-mobile-dock__button h-11 shrink-0"><a href="#registration">Choose entry</a></Button>}</div></div>}
     </Layout>
   );
 };

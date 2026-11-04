@@ -117,8 +117,8 @@ export function Navbar({ workflows = false }: { workflows?: boolean }) {
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild><Button variant="ghost" size="icon" className="ml-auto h-11 w-11 xl:hidden" aria-label="Open navigation menu"><Menu className="h-5 w-5" /></Button></SheetTrigger>
           <SheetContent side="right" className="flex w-[min(22rem,90vw)] flex-col overflow-y-auto p-5 xl:hidden">
-            <div className="flex items-center justify-between border-b pb-4">
-        <SheetTitle className="brand-lockup text-left text-xl font-extrabold tracking-[-0.035em]">SportPass <span className="text-primary">India</span></SheetTitle>
+            <div className="flex items-center justify-between border-b pb-4 pr-12">
+              <SheetTitle className="brand-lockup text-left text-xl font-extrabold tracking-[-0.035em]">SportPass <span className="text-primary">India</span></SheetTitle>
               <ThemeToggle />
             </div>
             <nav aria-label="Mobile navigation" className="flex flex-col gap-1 pt-3">

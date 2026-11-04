@@ -27,13 +27,13 @@ export function EventCard({ event }: { event: SportEvent }) {
   return (
     <Link
       to={`/event/${event.id}`}
-      className="group block overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
+      className="event-card group block overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
     >
-      <div className="relative aspect-[16/10] overflow-hidden bg-secondary">
+      <div className="event-card__image-wrap relative aspect-[16/10] overflow-hidden bg-secondary">
         <img
           src={event.image}
           alt={event.title}
-          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+          className="event-card__image h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
           loading="lazy"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/25 to-transparent opacity-70" />
@@ -42,7 +42,7 @@ export function EventCard({ event }: { event: SportEvent }) {
         </Badge>
       </div>
 
-      <div className="space-y-3 p-5">
+      <div className="event-card__body space-y-3 p-5">
         <h3 className="text-lg font-bold tracking-tight transition-colors group-hover:text-primary">
           {event.title}
         </h3>

@@ -24,6 +24,7 @@ for (const width of [320, 393, 844]) {
   test(`guest checkout details and payment at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 844 ? 390 : 844 });
     const missing = await installAuditData(page, "guest");
+    await page.route("**/api/v1/telemetry/page-view", route => route.fulfill({ status: 204 }));
     await page.route(/\/api\/v1\/registrations\/(batch|payment-reference)$/, route => route.fulfill({ json: {
       ...registration,
       confirmationToken: "audit-confirmation", registrations: [registration], amountPaise: 50000,
@@ -32,10 +33,19 @@ for (const width of [320, 393, 844]) {
     } }));
     await page.goto("/event/audit");
     await page.getByRole("button", { name: "Add one Standard entry with event kit", exact: true }).click();
-    await page.getByRole("button", { name: "Continue to registration", exact: true }).click();
+    await page.getByRole("button", { name: width < 1024 ? "Continue" : "Continue to registration", exact: true }).click();
     await expect(page).toHaveURL(/\/checkout\/audit$/);
     await page.getByRole("button", { name: "Continue as guest", exact: true }).click();
     await fits(page);
+    if (width < 640) {
+      const action = page.locator(".checkout-details-action");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(action).toBeInViewport();
+      await action.getByRole("button", { name: /View price breakdown/ }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+    }
     // Legacy field labels currently have no associated IDs; select their adjacent input.
     await page.locator("div.space-y-2").filter({ has: page.locator("label", { hasText: /^Full name/ }) }).locator("input").fill("Alex Participant");
     await page.locator("input[type=email]").fill("alex.participant@example.com");
@@ -43,9 +53,9 @@ for (const width of [320, 393, 844]) {
     await page.getByRole("button", { name: "Continue to payment", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Pay by UPI", exact: true })).toBeVisible();
     await fits(page);
-    await expect(page.getByRole("button", { name: "Submit reference / continue" })).toBeVisible();
-    await page.getByPlaceholder("Enter it after paying in your UPI app").fill("123456789012");
-    await page.getByRole("button", { name: "Submit reference / continue" }).click();
+    await expect(page.getByRole("button", { name: "Submit reference & continue" })).toBeVisible();
+    await page.getByPlaceholder("Enter your UTR / transaction reference").fill("123456789012");
+    await page.getByRole("button", { name: "Submit reference & continue" }).click();
     await expect(page).toHaveURL(/\/confirmation$/);
     await expect(page.getByText(registration.registrationReference, { exact: true }).first()).toBeVisible();
     await fits(page);
