@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type PointerEvent, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ArrowRight, Bell, Bike, Check, ClipboardList, HeartHandshake, MapPinned, Package, QrCode, Search, ShieldCheck, Trophy, WalletCards, X } from "lucide-react";
@@ -7,7 +7,7 @@ import { EventCard } from "@/components/EventCard";
 import { CategoriesSection } from "@/components/CategoriesSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import heroImg from "@/assets/hero-marathon.jpg";
+import { HeroMotion } from "@/components/HeroMotion";
 import { useEventSearch } from "@/hooks/useEvents";
 import { apiRequest } from "@/lib/api";
 
@@ -15,6 +15,19 @@ type PublicProductListing = { id: string; name: string; description: string; cat
 
 const Index = () => {
   const [search, setSearch] = useState("");
+  const heroRef = useRef<HTMLElement>(null);
+  const handleHeroPointerMove = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "mouse" || !heroRef.current || !window.matchMedia("(min-width: 1024px) and (prefers-reduced-motion: no-preference)").matches) return;
+    const bounds = heroRef.current.getBoundingClientRect();
+    const x = ((event.clientX - bounds.left) / bounds.width - 0.5) * 2;
+    const y = ((event.clientY - bounds.top) / bounds.height - 0.5) * 2;
+    heroRef.current.style.setProperty("--hero-shift-x", `${x * 9}px`);
+    heroRef.current.style.setProperty("--hero-shift-y", `${y * 6}px`);
+  };
+  const resetHeroPointer = () => {
+    heroRef.current?.style.setProperty("--hero-shift-x", "0px");
+    heroRef.current?.style.setProperty("--hero-shift-y", "0px");
+  };
   const { data, isLoading, isError } = useEventSearch({
     q: "",
     sport: "ALL",
@@ -36,49 +49,46 @@ const Index = () => {
 
   return (
     <Layout>
-      <section className="relative isolate min-h-[520px] overflow-hidden bg-[#101b35] text-white sm:min-h-[570px]">
-        <img
-          src={heroImg}
-          alt="Runners crossing a finish line"
-          className="absolute inset-0 -z-20 h-full w-full object-cover"
-        />
-        <div className="absolute inset-0 -z-10 bg-[#101b35]/80" />
-        <div className="absolute inset-x-0 top-0 -z-10 h-1 bg-primary" />
+      <section ref={heroRef} onPointerMove={handleHeroPointerMove} onPointerLeave={resetHeroPointer} className="sportpass-hero relative isolate overflow-hidden text-white">
+        <div className="relative">
+        <HeroMotion />
 
-        <div className="mx-auto flex min-h-[520px] max-w-6xl flex-col justify-center px-4 pb-24 pt-12 sm:min-h-[570px] sm:px-6 sm:pt-16 lg:px-8">
-          <div className="max-w-2xl">
-            <h1 className="max-w-3xl text-4xl font-black leading-[1.04] tracking-tight sm:text-6xl lg:text-7xl">
-              Find your next way to move.
+        <div className="pointer-events-none relative z-10 mx-auto flex max-w-6xl flex-col justify-center px-6 pb-28 pt-36 sm:min-h-[610px] sm:px-6 sm:pb-24 sm:pt-20 lg:px-8">
+          <div className="hero-content max-w-xl">
+            <h1 className="hero-content__headline">
+              <span className="hero-content__line">Find your next</span>
+              <span className="hero-content__line">way to <span className="hero-content__accent">move.</span></span>
             </h1>
-            <p className="mt-4 max-w-xl text-base leading-7 text-white/80 sm:mt-6 sm:text-xl sm:leading-8">
+            <p className="hero-content__subtitle mt-6 max-w-md text-sm leading-6 text-white/70 sm:mt-7 sm:text-base sm:leading-7">
               Discover races, treks, tournaments, and community events across India. Choose your challenge, register in minutes, and show up ready.
             </p>
 
-            <div className="mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
+            <div className="hero-content__search mt-7 flex max-w-2xl flex-col gap-3 sm:flex-row">
               <div className="relative flex-1">
                 <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search events or cities…"
                   aria-label="Search events or cities"
-                  className="h-14 rounded-lg border-0 bg-white pl-12 pr-4 text-base text-foreground"
+                  className="h-14 rounded-lg border-0 bg-white pl-12 pr-9 text-base text-slate-900 placeholder:text-slate-500"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
                 {search && <button type="button" aria-label="Clear event search" onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>}
               </div>
-              <Button asChild size="lg" className="h-14 rounded-lg bg-primary px-7 text-base font-bold text-primary-foreground hover:bg-primary/90">
+              <Button asChild size="lg" className="hero-content__cta h-14 rounded-lg bg-primary px-7 text-base font-bold text-primary-foreground hover:bg-primary/90">
                 <Link to={search.trim() ? `/events?q=${encodeURIComponent(search.trim())}` : "/events"}>Explore events <ArrowRight className="ml-2 h-4 w-4" /></Link>
               </Button>
             </div>
 
-            <div className="mt-7 flex flex-wrap gap-x-6 gap-y-3 text-sm text-white/75">
+            <div className="hero-content__trust mt-7 flex flex-wrap gap-x-6 gap-y-3 text-sm text-white/75">
               <span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" /> Secure registration</span>
               <span className="flex items-center gap-2"><HeartHandshake className="h-4 w-4 text-[#138808]" /> Built for Indian sports</span>
             </div>
           </div>
         </div>
 
-        <div className="relative border-t border-white/15 bg-[#101b35]/95 sm:absolute sm:inset-x-0 sm:bottom-0">
+        </div>
+        <div className="relative z-10 border-t border-white/15 bg-[#101D3A]">
           <div className="mx-auto grid max-w-6xl divide-y divide-white/15 px-4 py-3 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:px-6 sm:py-5 lg:px-8">
             <div className="py-3 sm:py-0 sm:pr-4"><p className="font-bold sm:text-lg">Find your event</p><p className="mt-1 text-xs leading-5 text-white/60 sm:text-sm">Explore races, treks, and tournaments.</p></div>
             <div className="py-3 sm:px-4 sm:py-0"><p className="font-bold sm:text-lg">Register with ease</p><p className="mt-1 text-xs leading-5 text-white/60 sm:text-sm">Choose your entry and pay securely.</p></div>
