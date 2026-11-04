@@ -1,7 +1,7 @@
 import { MAX_TICKETS_PER_TRANSACTION } from "@/lib/registration-limits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, Download, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, Download, Minus, Plus, RefreshCw, Shield, Smartphone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Layout } from "@/components/Layout";
@@ -345,6 +345,30 @@ const Checkout = () => {
     return (tier?.price ?? 0) * 100 + addonTotal;
   }), [addons, entryGroups, event]);
   const totalPaise = useMemo(() => offer?.waivePayment ? 0 : entryBasePaise.reduce((sum, value) => sum + value, 0), [entryBasePaise, offer?.waivePayment]);
+
+  const selectedAddonLines = useMemo(() => {
+    const lines = new Map<string, { key: string; label: string; quantity: number; amountPaise: number }>();
+    entryGroups.forEach((group) => {
+      const entry = group[0];
+      addons.forEach((addon) => {
+        const selection = entry?.selections[addon.id];
+        if (!selection) return;
+        const quantity = addon.type === "quantity" ? (selection.qty ?? 0) : selection.selected ? 1 : 0;
+        const amountPaise = addon.price_paise * quantity;
+        if (quantity <= 0 || amountPaise <= 0) return;
+        const optionLabel = selection.selected ? ` · ${selection.selected}` : "";
+        const key = `${addon.id}:${selection.selected ?? ""}`;
+        const current = lines.get(key);
+        if (current) {
+          current.quantity += quantity;
+          current.amountPaise += amountPaise;
+        } else {
+          lines.set(key, { key, label: `${addon.name}${optionLabel}`, quantity, amountPaise });
+        }
+      });
+    });
+    return [...lines.values()];
+  }, [addons, entryGroups]);
 
   // SportPass fee preview (one entry = one paid registration).
   const feeConfig = {
@@ -1235,7 +1259,11 @@ const Checkout = () => {
                             <p className="text-sm text-muted-foreground">Add-ons are optional and saved once for this entry. Leave the quantity at 0 if you do not need one.</p>
                           </div>
                           <div className="grid gap-4 sm:grid-cols-2">
-                            {addons.map((addon) => (
+                            {addons.map((addon) => {
+                              const addonQuantity = activeRider.selections[addon.id]?.qty ?? 0;
+                              const minQuantity = addon.required ? 1 : 0;
+                              const maxQuantity = addon.max_qty ?? Number.POSITIVE_INFINITY;
+                              return (
                               <div key={addon.id} className="space-y-2">
                                 <Label>
                                   {addon.name}
@@ -1244,14 +1272,31 @@ const Checkout = () => {
                                 </Label>
                                 {addon.description && <p className="text-xs leading-5 text-muted-foreground">{addon.description}</p>}
                                 {addon.type === "quantity" ? (
-                                  <Input
-                                    type="number"
-                                    min={addon.required ? 1 : 0}
-                                    max={addon.max_qty ?? undefined}
-                                    value={activeRider.selections[addon.id]?.qty ?? 0}
-                                    onChange={(e) => updateAddon(activeRider.key, addon, e.target.value)}
-                                    placeholder="0"
-                                  />
+                                  <div className="flex h-11 w-fit items-center rounded-lg border bg-background">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-10 w-10 rounded-r-none"
+                                      aria-label={`Remove one ${addon.name}`}
+                                      disabled={addonQuantity <= minQuantity}
+                                      onClick={() => updateAddon(activeRider.key, addon, String(addonQuantity - 1))}
+                                    >
+                                      <Minus className="h-4 w-4" />
+                                    </Button>
+                                    <span aria-live="polite" className="w-10 text-center text-sm font-semibold tabular-nums">{addonQuantity}</span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-10 w-10 rounded-l-none"
+                                      aria-label={`Add one ${addon.name}`}
+                                      disabled={addonQuantity >= maxQuantity}
+                                      onClick={() => updateAddon(activeRider.key, addon, String(addonQuantity + 1))}
+                                    >
+                                      <Plus className="h-4 w-4" />
+                                    </Button>
+                                  </div>
                                 ) : (
                                   <Select value={activeRider.selections[addon.id]?.selected ?? ""} onValueChange={(value) => updateAddon(activeRider.key, addon, value)}>
                                     <SelectTrigger>
@@ -1267,7 +1312,8 @@ const Checkout = () => {
                                   </Select>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </section>
                       )}
@@ -1353,11 +1399,11 @@ const Checkout = () => {
               </section>
             )}
             {currentStep === 2 && registration && registration.paymentCollectionMethod !== "CASHFREE_MANAGED" && (
-              <section className="space-y-4">
-                {registrationName && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"><p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Registration for</p><p className="mt-1 text-base font-bold">{registrationName}</p><p className="mt-1 text-xs text-orange-800">Check this name before you pay.</p></div>}
-                <div className="flex items-center justify-between gap-4 rounded-xl border-l-4 border-primary bg-muted/30 px-4 py-3"><p className="text-sm text-muted-foreground">One payment covers all entries. Confirmation follows organizer verification.</p><p className="shrink-0 text-lg font-extrabold tabular-nums text-primary">{formatPaise(chargedPaise)}</p></div>
-                <details className="rounded-xl border bg-card p-3">
-                  <summary className="cursor-pointer text-sm font-semibold">Amount & references</summary>
+              <section className="space-y-5">
+                {registrationName && <div className="flex items-start gap-3 rounded-2xl border border-primary/20 bg-gradient-to-r from-primary/[0.08] via-white to-amber-50/60 px-4 py-4 text-sm text-foreground shadow-sm sm:px-5"><span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><CheckCircle2 className="h-4 w-4" /></span><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Registration for</p><p className="mt-1 text-lg font-bold text-foreground">{registrationName}</p><p className="mt-0.5 text-xs text-muted-foreground">Check this name before you pay.</p></div></div>}
+                <div className="flex flex-col gap-3 rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-white to-white px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-orange-700">Amount to pay</p><p className="mt-1 text-sm text-muted-foreground">One payment covers all entries. Confirmation follows organizer verification.</p></div><p className="text-3xl font-extrabold tabular-nums text-primary">{formatPaise(chargedPaise)}</p></div>
+                <details className="rounded-xl border bg-card p-4">
+                  <summary className="cursor-pointer text-sm font-semibold">View amount breakdown</summary>
                   <div className="mt-3 space-y-2 text-sm">
                     <p className="break-words text-xs text-muted-foreground">{registration.registrations.map((child) => child.registrationReference).join(" · ")}</p>
                     {registration.platformFeeBearer === "PARTICIPANT" && (registration.platformFeePaise ?? 0) > 0 && <>
@@ -1367,20 +1413,18 @@ const Checkout = () => {
                     <div className="flex justify-between gap-3 border-t pt-2 font-bold"><span>Total to pay</span><span>{formatPaise(chargedPaise)}</span></div>
                   </div>
                 </details>
-                {registration.paymentSettings && <div className="overflow-hidden rounded-xl border bg-primary/5">
-                  <div className="border-b border-primary/15 px-4 py-3"><p className="text-sm font-bold">Pay by UPI</p><p className="mt-0.5 text-xs text-muted-foreground">Use the QR or payment ID, then submit your UTR below.</p></div>
-                  <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_220px] lg:items-start">
-                    <div className="space-y-3">
-                      <div className="rounded-lg border border-primary/20 bg-card p-3"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">SportPass ID for the payment message</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><p className="font-mono font-bold">SportPass {registration.registrations[0]?.registrationReference ?? registration.registrationReference}</p><Button type="button" variant="outline" size="sm" onClick={() => void copySportPassId()}><Copy className="mr-2 h-4 w-4" /> Copy ID</Button></div><p className="mt-2 text-xs leading-5 text-muted-foreground">This ID is included in the QR. If your UPI app leaves the message blank, paste it before paying.</p></div>
-                      <p className="text-sm text-muted-foreground">{registration.paymentSettings.instructions}</p>
-                      <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-950">Payment goes directly to the organizer. Your registration is confirmed after the organizer verifies it.</p>
+                {registration.paymentSettings && <div className="overflow-hidden rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50/80 via-white to-white shadow-sm">
+                  <div className="border-b border-orange-100 px-5 py-4 sm:px-6"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-orange-100 text-sm font-bold text-orange-700">1</span><div><p className="font-bold text-slate-950">Pay by UPI</p><p className="mt-0.5 text-sm text-muted-foreground">Copy the ID or scan the QR, pay the exact amount, then submit your reference.</p></div></div></div>
+                  <div className="grid gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-start">
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-orange-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment ID</p><p className="mt-1 break-all font-mono text-base font-bold text-slate-950">SportPass {registration.registrations[0]?.registrationReference ?? registration.registrationReference}</p></div><Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => void copySportPassId()}><Copy className="mr-2 h-4 w-4" /> Copy ID</Button></div><p className="mt-3 text-xs leading-5 text-muted-foreground">This ID is included in the QR. If your UPI app leaves the message blank, paste it before paying.</p></div>
+                      <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment instructions</p><p className="mt-2 text-sm leading-6 text-slate-700">{registration.paymentSettings.instructions}</p><p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-950">Payment goes directly to the organizer. Your registration is confirmed after the organizer verifies it.</p></div>
                     </div>
-                    <div className="flex flex-col items-center gap-2 rounded-lg bg-white p-3"><img src={registration.paymentSettings.qrDataUrl} alt="SportPass UPI payment QR" className="h-44 w-44" /><p className="text-center text-xs text-muted-foreground">Scan to pay {formatPaise(chargedPaise)} with your SportPass ID.</p><Button type="button" variant="outline" size="sm" className="gap-2 border-blue-300 bg-white text-blue-900 hover:bg-blue-50 dark:border-blue-800 dark:bg-transparent dark:text-blue-100" onClick={() => void downloadQrAsPng(registration.paymentSettings!.qrDataUrl, `sportpass-payment-qr-${registration.registrations[0]?.registrationReference ?? "order"}.png`).then(() => setQrDownloaded(true)).catch(() => toast.error("Could not download QR image"))}><Download className="h-4 w-4" /> Download QR</Button>{qrDownloaded && <p className="flex items-center gap-1 text-center text-xs font-medium text-green-700 dark:text-green-400"><CheckCircle2 className="h-4 w-4 shrink-0" /> QR saved</p>}</div>
+                    <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-white p-4"><p className="self-stretch text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pay using your UPI app</p><Button asChild size="sm" className="w-full gap-2"><a href={registration.paymentSettings.upiUri}><Smartphone className="h-4 w-4" /> Pay by UPI app</a></Button><p className="text-center text-xs text-muted-foreground">Opens GPay, PhonePe, Paytm or another compatible UPI app with the payment details filled in.</p><div className="flex w-full items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"><span className="h-px flex-1 bg-border" /> or scan QR <span className="h-px flex-1 bg-border" /></div><img src={registration.paymentSettings.qrDataUrl} alt="SportPass UPI payment QR" className="h-44 w-44" /><p className="text-center text-sm text-slate-600">Scan to pay <span className="font-bold text-slate-950">{formatPaise(chargedPaise)}</span> with your SportPass ID.</p><Button type="button" variant="outline" size="sm" className="w-full gap-2 border-blue-300 bg-white text-blue-900 hover:bg-blue-50 dark:border-blue-800 dark:bg-transparent dark:text-blue-100" onClick={() => void downloadQrAsPng(registration.paymentSettings!.qrDataUrl, `sportpass-payment-qr-${registration.registrations[0]?.registrationReference ?? "order"}.png`).then(() => setQrDownloaded(true)).catch(() => toast.error("Could not download QR image"))}><Download className="h-4 w-4" /> Download QR</Button>{qrDownloaded && <p className="flex items-center gap-1 text-center text-xs font-medium text-green-700 dark:text-green-400"><CheckCircle2 className="h-4 w-4 shrink-0" /> QR saved</p>}</div>
                   </div>
+                  <div className="border-t border-orange-100 bg-white/70 p-4 sm:p-5"><Label className="text-sm font-semibold">2. Submit payment reference <span className="font-normal text-muted-foreground">(optional, but helps verification)</span></Label><div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]"><Input className="h-11 bg-white" value={utrReference} onChange={(e) => setUtrReference(e.target.value)} placeholder="Enter your UTR / transaction reference" /><Button onClick={submitUtr} disabled={loading} size="lg" className="h-11 sm:min-w-56">{loading ? "Saving…" : "Submit reference & continue"}<ArrowRight className="ml-2 h-4 w-4" /></Button></div><p className="mt-2 text-xs leading-5 text-muted-foreground">One reference will be submitted for the complete {participantLabel.toLowerCase()} group.</p></div>
                 </div>}
-                <div className="space-y-2"><Label>UTR / transaction reference <span className="font-normal text-muted-foreground">(optional)</span></Label><Input value={utrReference} onChange={(e) => setUtrReference(e.target.value)} placeholder="Enter it after paying in your UPI app" /><p className="text-xs text-muted-foreground">One reference will be submitted for the complete {participantLabel.toLowerCase()} group.</p></div>
-                <Button onClick={submitUtr} disabled={loading} size="lg" className="h-12 w-full">{loading ? "Saving…" : "Submit reference / continue"}</Button>
-                <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground"><Shield className="h-3 w-3" /> Do not enter card details on SportPass.</p>
+                <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground"><Shield className="h-3.5 w-3.5 text-primary" /> Do not enter card details on SportPass.</p>
               </section>
             )}
           </main>
@@ -1399,10 +1443,8 @@ const Checkout = () => {
                     const quantity = cart.find((line) => line.ticketId === tier.id)?.quantity ?? 0;
                     return <div key={tier.id} className="flex items-start justify-between gap-3 text-sm"><span>{tier.name} × {quantity}</span><span className="shrink-0 font-semibold">{formatPaise(tier.price * quantity * 100)}</span></div>;
                   })}
-                  {participantBearsFee && sportPassFeePaise > 0 && <>
-                    <div className="flex justify-between text-sm text-muted-foreground"><span>Registration Fee</span><span>{formatPaise(totalPaise)}</span></div>
-                    <div className="flex justify-between text-sm text-muted-foreground"><span>SportPass Fee</span><span>{formatPaise(sportPassFeePaise)}</span></div>
-                  </>}
+                  {selectedAddonLines.map((addon) => <div key={addon.key} className="flex justify-between text-sm text-muted-foreground"><span>{addon.label} × {addon.quantity}</span><span>{formatPaise(addon.amountPaise)}</span></div>)}
+                  {participantBearsFee && sportPassFeePaise > 0 && <div className="flex justify-between text-sm text-muted-foreground"><span>SportPass Fee</span><span>{formatPaise(sportPassFeePaise)}</span></div>}
                 </div>
               </details>
               {currentStep === 1 && usesParticipantWizard && <div className="hidden border-t pt-4 lg:block">{participantNavigator()}</div>}
