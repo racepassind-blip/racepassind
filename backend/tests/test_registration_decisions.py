@@ -32,7 +32,7 @@ class RegistrationDecisionTests(unittest.TestCase):
         cls.engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
         Base.metadata.create_all(cls.engine)
 
-    def _create_registration(self, db: Session, *, user: User, organization: Organization, expired: bool = False):
+    def _create_registration(self, db: Session, *, user: User, organization: Organization, expired: bool = False, approval_required: bool = False, price_paise: int = 10000):
         event = Event(
             organization=organization,
             name="Test 10K",
@@ -45,6 +45,7 @@ class RegistrationDecisionTests(unittest.TestCase):
             distance="10 km",
             participants=0,
             rules=[],
+            approval_required=approval_required,
         )
         db.add(event)
         db.flush()
@@ -52,7 +53,7 @@ class RegistrationDecisionTests(unittest.TestCase):
             event_id=event.id,
             name="Regular",
             description="Race entry",
-            price=10000,
+            price=price_paise,
             currency="INR",
             quantity_total=10,
             quantity_sold=0,
@@ -66,31 +67,32 @@ class RegistrationDecisionTests(unittest.TestCase):
             event_id=event.id,
             participant_id=participant.id,
             ticket_id=ticket.id,
-            status="pending_verification",
-            payment_status="pending_verification",
+            status="pending_approval" if approval_required else "pending_verification",
+            payment_status="pending" if approval_required else "pending_verification",
             quantity=1,
-            unit_price_paise=10000,
-            total_amount_paise=10000,
+            unit_price_paise=price_paise,
+            total_amount_paise=price_paise,
             registration_reference=f"RP-{uuid.uuid4().hex[:8].upper()}",
+            confirmation_token_hash=uuid.uuid4().hex,
             reserved_until=dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1) if expired else dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=20),
         )
         db.add(registration)
         db.flush()
-        order = Order(total_amount=100, total_amount_paise=10000, currency="INR", status="pending")
+        order = Order(total_amount=price_paise / 100, total_amount_paise=price_paise, currency="INR", status="pending")
         db.add(order)
         db.flush()
-        db.add(OrderItem(order_id=order.id, registration_id=registration.id, price=100))
+        db.add(OrderItem(order_id=order.id, registration_id=registration.id, price=price_paise / 100))
         db.add(
             Payment(
                 order_id=order.id,
                 registration_id=registration.id,
-                amount=100,
-                expected_amount_paise=10000,
-                method="manual_upi",
+                amount=price_paise / 100,
+                expected_amount_paise=price_paise,
+                method="free" if price_paise == 0 else "manual_upi",
                 currency="INR",
-                payment_gateway="manual_upi",
-                status="reference_submitted",
-                utr_reference="UTR123456",
+                payment_gateway="free" if price_paise == 0 else "manual_upi",
+                status="not_required" if price_paise == 0 else ("pending" if approval_required else "reference_submitted"),
+                utr_reference=None if approval_required else "UTR123456",
             )
         )
         db.commit()
@@ -199,6 +201,35 @@ class RegistrationDecisionTests(unittest.TestCase):
             self.assertEqual(ticket.quantity_reserved, 0)
             self.assertEqual(ticket.quantity_sold, 1)
             self.assertEqual(registration.status, "confirmed")
+
+    def test_approval_mode_confirms_free_registration_and_sells_once(self) -> None:
+        with Session(self.engine) as db:
+            user, organization = self._create_user_and_org(db, "ApprovalOwner")
+            registration_id, ticket_id, event_id = self._create_registration(
+                db, user=user, organization=organization, approval_required=True, price_paise=0
+            )
+
+            decide_registration_payment(db, user, event_id, registration_id, decision="approve")
+            registration = db.get(Registration, registration_id)
+            ticket = db.get(Ticket, ticket_id)
+            self.assertEqual(registration.status, "confirmed")
+            self.assertEqual(registration.payment_status, "not_required")
+            self.assertEqual(ticket.quantity_reserved, 0)
+            self.assertEqual(ticket.quantity_sold, 1)
+
+    def test_approval_mode_rejection_releases_reserved_inventory(self) -> None:
+        with Session(self.engine) as db:
+            user, organization = self._create_user_and_org(db, "ApprovalRejectOwner")
+            registration_id, ticket_id, event_id = self._create_registration(
+                db, user=user, organization=organization, approval_required=True, price_paise=0
+            )
+
+            decide_registration_payment(db, user, event_id, registration_id, decision="reject", reason="Not eligible")
+            registration = db.get(Registration, registration_id)
+            ticket = db.get(Ticket, ticket_id)
+            self.assertEqual(registration.status, "rejected")
+            self.assertEqual(ticket.quantity_reserved, 0)
+            self.assertEqual(ticket.quantity_sold, 0)
 
 
 if __name__ == "__main__":

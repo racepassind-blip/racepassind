@@ -23,6 +23,7 @@ def build_organizer_event_dashboard(db: Session, user, event: Event, visibility:
         select(
             func.count(Registration.id).label("total"),
             func.sum(case((Registration.status == "awaiting_payment", 1), else_=0)).label("awaiting_payment"),
+            func.sum(case((Registration.status == "pending_approval", 1), else_=0)).label("pending_approval"),
             func.sum(case((Registration.status == "pending_verification", 1), else_=0)).label("pending_verification"),
             func.sum(case((Registration.status.in_(confirmed_statuses), 1), else_=0)).label("confirmed"),
             func.sum(case((checked_in_condition, 1), else_=0)).label("checked_in"),
@@ -61,7 +62,7 @@ def build_organizer_event_dashboard(db: Session, user, event: Event, visibility:
         select(
             Registration.ticket_id,
             func.sum(case((Registration.status.in_(confirmed_statuses), Registration.quantity), else_=0)).label("confirmed_quantity"),
-            func.sum(case((Registration.status.in_(("awaiting_payment", "pending_verification")), Registration.quantity), else_=0)).label("pending_quantity"),
+            func.sum(case((Registration.status.in_(("pending_approval", "awaiting_payment", "pending_verification")), Registration.quantity), else_=0)).label("pending_quantity"),
             func.sum(case((checked_in_condition, Registration.quantity), else_=0)).label("checked_in_quantity"),
         )
         .where(Registration.event_id == event.id)
@@ -112,7 +113,7 @@ def build_organizer_event_dashboard(db: Session, user, event: Event, visibility:
             func.count(Registration.id).label("registration_count"),
             func.sum(Registration.quantity).label("total_quantity"),
             func.sum(case((Registration.status.in_(confirmed_statuses), Registration.quantity), else_=0)).label("confirmed_quantity"),
-            func.sum(case((Registration.status.in_(("awaiting_payment", "pending_verification")), Registration.quantity), else_=0)).label("pending_quantity"),
+            func.sum(case((Registration.status.in_(("pending_approval", "awaiting_payment", "pending_verification")), Registration.quantity), else_=0)).label("pending_quantity"),
             func.sum(case((checked_in_condition, Registration.quantity), else_=0)).label("checked_in_quantity"),
         )
         .where(Registration.event_id == event.id)
@@ -331,6 +332,7 @@ def build_organizer_event_dashboard(db: Session, user, event: Event, visibility:
         "registrations": {
             "total": visible_total_records,
             "awaitingPayment": _number(registration_totals.awaiting_payment),
+            "pendingApproval": _number(registration_totals.pending_approval),
             "pendingVerification": _number(registration_totals.pending_verification),
             "confirmed": visibility["visibleConfirmedRecords"],
             "checkedIn": visibility["visibleCheckedInRecords"],

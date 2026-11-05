@@ -356,6 +356,8 @@ def start_worker(session_factory, engine):
                         from app.services.cancellation_notifications import recover_notifications
                         recover_once(session_factory)
                         recover_notifications(session_factory)
+                        from app.services.approval_notifications import recover_notifications as recover_approval_notifications
+                        recover_approval_notifications(session_factory)
             except Exception as exc:
                 logger.warning("waitlist_worker_failed error=%s", type(exc).__name__)
             wake.wait(30)

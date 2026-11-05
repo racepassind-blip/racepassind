@@ -364,6 +364,7 @@ const EventDetail = () => {
               </div>
 
               {registrationClosed && <div className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"><p className="font-semibold">Registration is closed</p><p className="mt-1 leading-5">The organizer is no longer accepting new registrations.</p></div>}
+              {event.approvalRequired && !registrationClosed && <div className="border-b border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-950"><p className="font-semibold">Approval required</p><p className="mt-1 leading-5">Submit your details for review. This is a free event, so no payment is taken. If approved, your ticket and QR code will be emailed to you.</p></div>}
               {allTiersSoldOut && !registrationClosed && <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-3.5 text-sm text-amber-950"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm"><Bell className="h-4 w-4" /></span><div><p className="font-semibold">Registration is full</p><p className="mt-0.5 leading-5 text-amber-950/75">{waitlistAvailable ? "Join the waitlist below and we’ll let you know if a place opens." : "No entries are currently available."}</p></div></div></div>}
 
               <div className="space-y-4 p-4 sm:p-5">

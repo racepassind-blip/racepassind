@@ -161,7 +161,7 @@ const OrganizerEventDashboard = () => {
   const eventOptions = organizerEvents.filter((option) => !option.isArchived);
   const checkInRecordsRate = registrations.confirmed > 0 ? Math.round((registrations.checkedIn / registrations.confirmed) * 100) : 0;
   const salesPercent = inventory.total > 0 ? Math.round((inventory.sold / inventory.total) * 100) : 0;
-  const pendingReviewCount = registrations.pendingVerification;
+  const pendingReviewCount = registrations.pendingApproval + registrations.pendingVerification;
   const awaitingPaymentCount = registrations.awaitingPayment;
   const isPastEvent = new Date(`${event.eventEndDate || event.eventDate}T23:59:59`).getTime() < Date.now();
 
@@ -223,8 +223,8 @@ const OrganizerEventDashboard = () => {
 
         {pendingReviewCount > 0 && (
           <section className="flex flex-col gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-100">
-            <div className="flex items-start gap-3"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><div><p className="font-semibold">{pendingReviewCount} payment {pendingReviewCount === 1 ? "reference needs" : "references need"} review</p><p className="mt-1 text-sm text-amber-900/75 dark:text-amber-100/75">Review submitted UTR details before confirming these registrations.</p></div></div>
-            <Button variant="outline" className="w-fit shrink-0 border-amber-300 bg-white text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-transparent dark:text-amber-100" onClick={() => navigate(`/organizer/registrations?event_id=${event.id}&status=pending_verification`)}>Review payments</Button>
+            <div className="flex items-start gap-3"><AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><div><p className="font-semibold">{pendingReviewCount} registration {pendingReviewCount === 1 ? "needs" : "need"} review</p><p className="mt-1 text-sm text-amber-900/75 dark:text-amber-100/75">Approve registration requests or review submitted payment references.</p></div></div>
+            <Button variant="outline" className="w-fit shrink-0 border-amber-300 bg-white text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-transparent dark:text-amber-100" onClick={() => navigate(`/organizer/registrations?event_id=${event.id}&status=pending`)}>Review registrations</Button>
           </section>
         )}
 
@@ -236,7 +236,7 @@ const OrganizerEventDashboard = () => {
         )}
 
         <section className="hidden gap-3 rounded-xl border bg-card p-3 shadow-sm sm:grid sm:grid-cols-3 sm:rounded-2xl sm:p-5">
-          <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Next priority</p><p className="mt-1 font-semibold">{pendingReviewCount > 0 ? "Review payment references" : registrations.confirmed === 0 ? "Get your first registrations" : isPastEvent ? "Publish final results" : "Prepare event day"}</p></div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Next priority</p><p className="mt-1 font-semibold">{pendingReviewCount > 0 ? "Review registrations" : registrations.confirmed === 0 ? "Get your first registrations" : isPastEvent ? "Publish final results" : "Prepare event day"}</p></div>
           <div className="flex items-center gap-3"><div className="min-w-0 flex-1"><div className="flex justify-between text-xs"><span className="text-muted-foreground">Registration capacity</span><span className="font-semibold">{salesPercent}%</span></div><Progress className="mt-2" value={salesPercent} /></div></div>
           <div className="flex items-center justify-between gap-3 sm:justify-end"><span className="text-sm text-muted-foreground">{registrations.checkedIn} of {registrations.confirmed} checked in</span><Button size="sm" variant="outline" onClick={() => navigate(`/organizer/events/${event.id}/check-in`)}>Open check-in</Button></div>
         </section>
@@ -263,7 +263,7 @@ const OrganizerEventDashboard = () => {
 
           <Card>
             <CardHeader><CardTitle>Inventory snapshot</CardTitle><CardDescription>Ticket quantities currently recorded by the event.</CardDescription></CardHeader>
-            <CardContent className="space-y-5"><div><div className="mb-2 flex justify-between text-sm"><span>Tickets sold</span><span className="font-semibold">{inventory.sold.toLocaleString()} / {inventory.total.toLocaleString()}</span></div><Progress value={salesPercent} /></div><div className="grid grid-cols-3 gap-3"><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.sold.toLocaleString()}</p><p className="text-xs text-muted-foreground">Sold</p></div><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.reserved.toLocaleString()}</p><p className="text-xs text-muted-foreground">Reserved</p></div><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.available.toLocaleString()}</p><p className="text-xs text-muted-foreground">Available</p></div></div><div className="rounded-lg border p-3 text-sm"><div className="flex justify-between"><span className="text-muted-foreground">Confirmed records</span><span className="font-semibold">{registrations.confirmed.toLocaleString()}</span></div><div className="mt-2 flex justify-between"><span className="text-muted-foreground">Pending review</span><span className="font-semibold">{registrations.awaitingPayment + registrations.pendingVerification}</span></div><div className="mt-2 flex justify-between"><span className="text-muted-foreground">Checked in</span><span className="font-semibold">{registrations.checkedIn.toLocaleString()} ({checkInRecordsRate}%)</span></div></div></CardContent>
+          <CardContent className="space-y-5"><div><div className="mb-2 flex justify-between text-sm"><span>Tickets sold</span><span className="font-semibold">{inventory.sold.toLocaleString()} / {inventory.total.toLocaleString()}</span></div><Progress value={salesPercent} /></div><div className="grid grid-cols-3 gap-3"><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.sold.toLocaleString()}</p><p className="text-xs text-muted-foreground">Sold</p></div><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.reserved.toLocaleString()}</p><p className="text-xs text-muted-foreground">Reserved</p></div><div className="rounded-lg bg-muted/50 p-3"><p className="text-2xl font-black">{inventory.available.toLocaleString()}</p><p className="text-xs text-muted-foreground">Available</p></div></div><div className="rounded-lg border p-3 text-sm"><div className="flex justify-between"><span className="text-muted-foreground">Confirmed records</span><span className="font-semibold">{registrations.confirmed.toLocaleString()}</span></div><div className="mt-2 flex justify-between"><span className="text-muted-foreground">Pending review</span><span className="font-semibold">{registrations.pendingApproval + registrations.awaitingPayment + registrations.pendingVerification}</span></div><div className="mt-2 flex justify-between"><span className="text-muted-foreground">Checked in</span><span className="font-semibold">{registrations.checkedIn.toLocaleString()} ({checkInRecordsRate}%)</span></div></div></CardContent>
           </Card>
         </div>
 

@@ -45,7 +45,7 @@ from app.schemas.registrations import (
     RegistrationCreateIn,
     WaitlistCreateIn,
 )
-from app.services.email_service import send_registration_confirmation
+from app.services.email_service import send_registration_confirmation, send_registration_pending_approval
 from db import get_db
 from models import Event, User, Registration
 
@@ -176,6 +176,30 @@ def _send_confirmation_email_background(registration_id, event_id) -> None:
         db.close()
 
 
+def _send_pending_approval_email_background(registration_id, event_id) -> None:
+    """Send the pending-review email after the registration response returns."""
+    from db import SessionLocal
+    db = SessionLocal()
+    try:
+        from models import Registration as _Registration
+        registration = db.get(_Registration, registration_id)
+        if registration is not None:
+            send_registration_pending_approval(db, registration)
+        else:
+            logger.warning("Pending approval email skipped: registration_id=%s not found", registration_id)
+    except Exception as exc:
+        logger.error(
+            "Pending approval email background task failed registration_id=%s event_id=%s error_type=%s",
+            registration_id, event_id, type(exc).__name__,
+        )
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
 def _combine_email_statuses(statuses: list[str]) -> str:
     """Combine per-registration email statuses into one overall status.
 
@@ -234,6 +258,7 @@ def _confirmation_response(
         "description": event.description,
         "rules": event.rules,
         "organizer": event.organization.name,
+        "approvalRequired": bool(event.approval_required),
         "organizerInfo": {
             "name": event.organization.name,
             "website": event.organization.website,
@@ -252,7 +277,7 @@ def _confirmation_response(
     result["ticket"] = ticket
     result["event"]["whatsappGroupUrl"] = event.whatsapp_group_url if ticket is not None else None
     payment_settings = None
-    if event.payment_collection_method == "DIRECT_UPI" and event.payment_settings is not None:
+    if registration.status != "pending_approval" and event.payment_collection_method == "DIRECT_UPI" and event.payment_settings is not None:
         try:
             payment_settings = build_upi_payment_details(
                 event.payment_settings,
@@ -297,7 +322,7 @@ def _batch_confirmation_response(
         )
         for index, registration in enumerate(registrations)
     ]
-    primary_index = next((index for index, registration in enumerate(registrations) if registration.status in {"awaiting_payment", "pending_verification"}), 0)
+    primary_index = next((index for index, registration in enumerate(registrations) if registration.status in {"pending_approval", "awaiting_payment", "pending_verification"}), 0)
     primary = registrations[primary_index]
     result = _confirmation_response(
         db,
@@ -398,7 +423,9 @@ def create_registration(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     # Queue email after response — participant doesn't wait for SMTP.
-    if not registration.payment or registration.payment.payment_gateway != "cashfree":
+    if registration.status == "pending_approval":
+        background_tasks.add_task(_send_pending_approval_email_background, registration.id, registration.event_id)
+    elif not registration.payment or registration.payment.payment_gateway != "cashfree":
         background_tasks.add_task(_send_confirmation_email_background, registration.id, registration.event_id)
 
     response = _confirmation_response(db, registration, confirmation_token=confirmation_token or None, claim_code=claim_code or None)
@@ -478,7 +505,9 @@ def create_batch_registration(
 
     # Queue one email per registration — fires after response is sent, never blocks the participant.
     for reg in registrations:
-        if not reg.payment or reg.payment.payment_gateway != "cashfree":
+        if reg.status == "pending_approval":
+            background_tasks.add_task(_send_pending_approval_email_background, reg.id, reg.event_id)
+        elif not reg.payment or reg.payment.payment_gateway != "cashfree":
             background_tasks.add_task(_send_confirmation_email_background, reg.id, reg.event_id)
 
     try:

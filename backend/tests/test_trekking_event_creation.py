@@ -62,6 +62,19 @@ def test_trekking_uses_one_event_level_route_without_category_distance():
     assert model.categories[0].distance is None
 
 
+def test_approval_mode_accepts_only_free_event_pricing():
+    payload = _create_payload("trekking")
+    payload["approval_required"] = True
+    model = OrganizerEventCreateV1.model_validate(payload)
+    assert model.approval_required is True
+
+    paid_payload = _create_payload("trekking")
+    paid_payload["approval_required"] = True
+    paid_payload["categories"][0]["tickets"][0]["price_rupees"] = "100"
+    with pytest.raises(ValueError, match="fully free events"):
+        OrganizerEventCreateV1.model_validate(paid_payload)
+
+
 # --- Trekking editing ------------------------------------------------------
 
 def test_edit_trekking_event_keeps_sport_trekking():

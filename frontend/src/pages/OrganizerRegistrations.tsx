@@ -68,6 +68,7 @@ interface EventPickupConfig {
 interface OrganizerEventDetail {
   sport?: string;
   waitlistEnabled?: boolean;
+  approvalRequired?: boolean;
   pickupPoints?: EventPickupConfig;
 }
 
@@ -78,7 +79,7 @@ interface PickupSummaryResponse {
   unassignedParticipants: number;
 }
 
-type RegistrationStatus = "awaiting_payment" | "pending_verification" | "AWAITING_SPORTPASS_CREDITS" | "confirmed" | "rejected" | "expired" | "checked_in";
+type RegistrationStatus = "pending_approval" | "awaiting_payment" | "pending_verification" | "AWAITING_SPORTPASS_CREDITS" | "confirmed" | "rejected" | "expired" | "checked_in";
 type Decision = "approve" | "reject";
 type FilterKey = "eventId" | "categoryId" | "ticketId" | "status" | "paymentStatus" | "checkInStatus" | "search" | "participant" | "email" | "phone" | "registrationReference";
 
@@ -715,6 +716,7 @@ const OrganizerRegistrations = () => {
   // to resolve id -> name and drive the client-side column/filter/summary.
   const [pickupConfig, setPickupConfig] = useState<EventPickupConfig | null>(null);
   const [eventWaitlistEnabled, setEventWaitlistEnabled] = useState(false);
+
   const [pickupSummaryData, setPickupSummaryData] = useState<PickupSummaryResponse | null>(null);
   const [pickupFilter, setPickupFilter] = useState("all");
 
@@ -779,6 +781,7 @@ const OrganizerRegistrations = () => {
     void apiRequest<OrganizerEventDetail>(`/organizer/events/${filters.eventId}`, { signal: controller.signal })
       .then((event) => {
         setEventWaitlistEnabled(Boolean(event.waitlistEnabled));
+
         setPickupConfig(event.pickupPoints ? { ...event.pickupPoints, sport: event.sport } : null);
       })
       .catch(() => {
@@ -844,7 +847,7 @@ const OrganizerRegistrations = () => {
   };
   const displayedRegistrations = registrations;
   const registrationsInView = displayedRegistrations.length;
-  const needsReviewCount = displayedRegistrations.filter((registration) => ["awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status)).length;
+  const needsReviewCount = displayedRegistrations.filter((registration) => ["pending_approval", "awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status)).length;
   const confirmedCount = displayedRegistrations.filter((registration) => ["confirmed", "checked_in"].includes(registration.status)).length;
   const checkedInCount = displayedRegistrations.filter((registration) => registration.checkInStatus === "checked_in").length;
   const amountInViewPaise = displayedRegistrations.reduce((total, registration) => total + registration.amountPaise, 0);
@@ -979,7 +982,7 @@ const OrganizerRegistrations = () => {
 
   const decide = async (registration: OrganizerRegistration, decision: Decision) => {
     if (decision === "reject" && !reason.trim()) {
-      toast.error("Add a reason before rejecting a payment.");
+      toast.error(`Add a reason before rejecting ${registration.status === "pending_approval" ? "the registration request" : "the payment"}.`);
       return;
     }
     setActionId(registration.id);
@@ -994,10 +997,12 @@ const OrganizerRegistrations = () => {
           description: "Payment was not approved. Top up Credits, then retry. No ticket or confirmation was issued.",
           action: { label: "Top up Credits", onClick: () => navigate("/organizer/credits") },
         });
-      } else if (decision === "approve" && updated.status === "confirmed" && updated.paymentStatus === "approved") {
-        toast.success("Payment approved and registration confirmed.");
+      } else if (decision === "approve" && updated.status === "confirmed") {
+        toast.success(registration.status === "pending_approval" ? "Registration approved and confirmed." : "Payment approved and registration confirmed.");
+      } else if (decision === "approve" && updated.status === "awaiting_payment") {
+        toast.success("Registration approved. Payment is now due.");
       } else if (decision === "reject" && updated.status === "rejected") {
-        toast.success("Payment rejected.");
+        toast.success(registration.status === "pending_approval" ? "Registration request rejected." : "Payment rejected.");
       } else {
         toast.warning("Payment decision did not complete. Reload the registration before retrying.");
       }
@@ -1071,7 +1076,7 @@ const OrganizerRegistrations = () => {
   };
 
   const reviewActions = (registration: OrganizerRegistration) => {
-    const isReviewable = ["awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status);
+    const isReviewable = ["pending_approval", "awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"].includes(registration.status);
     if (!isReviewable) return null;
     return <>
       <Button variant="outline" size="icon" className="h-8 w-8 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800" onClick={() => { setDecisionTarget({ id: registration.id, decision: "approve" }); setReason(""); }} disabled={actionId !== null} aria-label="Approve registration" title="Approve registration"><Check className="h-4 w-4" /></Button>
@@ -1132,6 +1137,7 @@ const OrganizerRegistrations = () => {
             {[
               { value: "pending", label: "Needs review" },
               { value: "all", label: "All" },
+              { value: "pending_approval", label: "Awaiting approval" },
               { value: "awaiting_payment", label: "Awaiting payment" },
               { value: "pending_verification", label: "UTR submitted" },
               { value: "confirmed", label: "Confirmed" },
@@ -1160,7 +1166,7 @@ const OrganizerRegistrations = () => {
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
               <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Category</label><Select value={filters.categoryId || "all"} onValueChange={(value) => handleCategoryChange(value === "all" ? "" : value)} disabled={!selectedEvent}><SelectTrigger><SelectValue placeholder="All categories" /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Tier</label><Select value={filters.ticketId || "all"} onValueChange={(value) => updateFilter("ticketId", value === "all" ? "" : value)} disabled={!selectedEvent || visibleTickets.length === 0}><SelectTrigger><SelectValue placeholder="All tiers" /></SelectTrigger><SelectContent><SelectItem value="all">All tiers</SelectItem>{filters.categoryId ? visibleTickets.map((ticket) => <SelectItem key={ticket.id} value={ticket.id}>{ticket.name}</SelectItem>) : categories.map((category) => { const categoryTickets = visibleTickets.filter((ticket) => ticket.categoryId === category.id); if (categoryTickets.length === 0) return null; return <SelectGroup key={category.id}><SelectLabel>{category.name}</SelectLabel>{categoryTickets.map((ticket) => <SelectItem key={ticket.id} value={ticket.id}>{ticket.name}</SelectItem>)}</SelectGroup>; })}</SelectContent></Select></div>
-              <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Registration status</label><Select value={filters.status} onValueChange={(value) => updateFilter("status", value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pending">Needs review</SelectItem><SelectItem value="all">All registrations</SelectItem><SelectItem value="awaiting_payment">Awaiting payment</SelectItem><SelectItem value="pending_verification">UTR submitted</SelectItem><SelectItem value="AWAITING_SPORTPASS_CREDITS">Awaiting Credits</SelectItem><SelectItem value="confirmed">Confirmed</SelectItem><SelectItem value="checked_in">Checked in</SelectItem><SelectItem value="rejected">Rejected</SelectItem><SelectItem value="expired">Expired</SelectItem></SelectContent></Select></div>
+              <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Registration status</label><Select value={filters.status} onValueChange={(value) => updateFilter("status", value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="pending">Needs review</SelectItem><SelectItem value="all">All registrations</SelectItem><SelectItem value="pending_approval">Awaiting organizer approval</SelectItem><SelectItem value="awaiting_payment">Awaiting payment</SelectItem><SelectItem value="pending_verification">UTR submitted</SelectItem><SelectItem value="AWAITING_SPORTPASS_CREDITS">Awaiting Credits</SelectItem><SelectItem value="confirmed">Confirmed</SelectItem><SelectItem value="checked_in">Checked in</SelectItem><SelectItem value="rejected">Rejected</SelectItem><SelectItem value="expired">Expired</SelectItem></SelectContent></Select></div>
               <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Payment</label><Select value={filters.paymentStatus} onValueChange={(value) => updateFilter("paymentStatus", value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All payment states</SelectItem><SelectItem value="pending">Pending</SelectItem><SelectItem value="reference_submitted">Reference submitted</SelectItem><SelectItem value="approved">Approved</SelectItem><SelectItem value="rejected">Rejected</SelectItem><SelectItem value="expired">Expired</SelectItem></SelectContent></Select></div>
               <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">Check-in</label><Select value={filters.checkInStatus} onValueChange={(value) => updateFilter("checkInStatus", value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All check-in states</SelectItem><SelectItem value="not_checked_in">Not checked in</SelectItem><SelectItem value="checked_in">Checked in</SelectItem></SelectContent></Select></div>
               {pickupEnabled && pickupPoints.length > 0 && <div className="space-y-1"><label className="text-xs font-medium text-muted-foreground">{meetingLabel}</label><Select value={pickupFilter} onValueChange={(value) => { setPickupFilter(value); setCursor(null); setCursorHistory([]); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All {meetingLabel.toLowerCase()}s</SelectItem>{pickupPoints.map((point) => <SelectItem key={point.id} value={point.id}>{point.name}</SelectItem>)}</SelectContent></Select></div>}
@@ -1184,14 +1190,14 @@ const OrganizerRegistrations = () => {
             <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border bg-card shadow-2xl animate-in fade-in zoom-in duration-200">
               <div className="p-6">
                 <h3 className="text-lg font-bold">
-                  {decisionTarget.decision === "reject" 
-                    ? "Reject this payment" 
-                    : "Approve this payment"}
+                  {registrations.find((item) => item.id === decisionTarget.id)?.status === "pending_approval"
+                    ? decisionTarget.decision === "reject" ? "Reject this registration request" : "Approve this registration request"
+                    : decisionTarget.decision === "reject" ? "Reject this payment" : "Approve this payment"}
                 </h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {decisionTarget.decision === "reject" 
-                    ? "Let the participant know what to fix or contact you about. This message will be visible to them." 
-                    : "This verifies the submitted payment and continues the registration confirmation flow."}
+                  {registrations.find((item) => item.id === decisionTarget.id)?.status === "pending_approval"
+                    ? decisionTarget.decision === "reject" ? "The reservation will be released and the participant will be notified through the registration status." : "Free entries will be confirmed. Paid entries will receive payment instructions after approval."
+                    : decisionTarget.decision === "reject" ? "Let the participant know what to fix or contact you about. This message will be visible to them." : "This verifies the submitted payment and continues the registration confirmation flow."}
                 </p>
                 {decisionTarget.decision === "reject" && <div className="mt-4">
                   <Textarea 
@@ -1226,8 +1232,8 @@ const OrganizerRegistrations = () => {
                     {actionId === decisionTarget.id 
                       ? "Processing…" 
                       : decisionTarget.decision === "reject" 
-                        ? "Reject payment" 
-                        : "Approve payment"}
+                      ? registrations.find((item) => item.id === decisionTarget.id)?.status === "pending_approval" ? "Reject request" : "Reject payment"
+                        : registrations.find((item) => item.id === decisionTarget.id)?.status === "pending_approval" ? "Approve request" : "Approve payment"}
                   </Button>
                 </div>
               </div>
@@ -1288,7 +1294,7 @@ const OrganizerRegistrations = () => {
             <div className="hidden overflow-x-auto md:block"><Table>
             <TableHeader><TableRow><TableHead className="min-w-60">Participant</TableHead>{!eventScoped && <TableHead>Event</TableHead>}<TableHead>Category / tier</TableHead>{pickupEnabled && <TableHead>{meetingLabel}</TableHead>}<TableHead>Amount</TableHead><TableHead>Payment</TableHead><TableHead className="min-w-[178px]">Registration</TableHead><TableHead>UTR/reference</TableHead><TableHead className="w-[104px] text-right">Action</TableHead></TableRow></TableHeader>
             <TableBody>{displayedRegistrations.map((registration) => {
-              const isReviewable = registration.status === "awaiting_payment" || registration.status === "pending_verification" || registration.status === "AWAITING_SPORTPASS_CREDITS";
+              const isReviewable = registration.status === "pending_approval" || registration.status === "awaiting_payment" || registration.status === "pending_verification" || registration.status === "AWAITING_SPORTPASS_CREDITS";
               return <TableRow
                 key={registration.id}
                 className="cursor-pointer hover:bg-muted/50 transition-colors"

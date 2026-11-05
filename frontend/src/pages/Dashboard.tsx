@@ -21,7 +21,7 @@ const Dashboard = () => {
   const errorMessage = error instanceof Error ? error.message : "Failed to load your registrations.";
   const confirmedCount = registrations.filter((registration) => ["confirmed", "checked_in"].includes(registration.status)).length;
   const checkedInCount = registrations.filter((registration) => registration.checkInStatus === "checked_in").length;
-  const pendingCount = registrations.filter((registration) => ["awaiting_payment", "pending_verification"].includes(registration.status)).length;
+  const pendingCount = registrations.filter((registration) => ["pending_approval", "awaiting_payment", "pending_verification"].includes(registration.status)).length;
   const firstName = user?.name?.split(" ")[0] ?? "there";
   const today = new Date();
   today.setHours(0, 0, 0, 0);

@@ -101,6 +101,7 @@ class OrganizerEventCreateV1(BaseModel):
     max_participants: int = Field(gt=0, le=1000000)
     waitlist_enabled: bool = False
     waitlist_offer_window: Literal["30", "60", "until_close"] = "30"
+    approval_required: bool = False
     # Child eligibility is an explicit event setting; never infer it from the
     # event name or category label.
     allow_under_18: bool = False
@@ -144,6 +145,22 @@ class OrganizerEventCreateV1(BaseModel):
         self.sport_config = adapter.normalize_event_config(self.sport_config)
         for category in self.categories:
             category.distance = adapter.category_distance(category.distance)
+        return self
+
+    @model_validator(mode="after")
+    def validate_approval_mode(self):
+        if self.approval_required:
+            has_paid_ticket = any(
+                ticket.price_rupees > 0
+                for category in self.categories
+                for ticket in category.tickets
+            )
+            has_paid_addon = any(
+                int(addon.get("price_paise", 0)) > 0
+                for addon in self.addon_config.get("addons", [])
+            )
+            if has_paid_ticket or has_paid_addon or self.platform_fee_bearer == "PARTICIPANT":
+                raise ValueError("Organizer approval is currently available only for fully free events")
         return self
 
     @model_validator(mode="after")
@@ -245,6 +262,7 @@ class OrganizerEventUpdateV1(BaseModel):
     max_participants: int = Field(gt=0, le=1000000)
     waitlist_enabled: bool | None = None
     waitlist_offer_window: Literal["30", "60", "until_close"] | None = None
+    approval_required: bool | None = None
     allow_under_18: bool | None = None
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
@@ -289,6 +307,22 @@ class OrganizerEventUpdateV1(BaseModel):
             self.sport_config = adapter.normalize_event_config(self.sport_config)
         for category in self.categories:
             category.distance = adapter.category_distance(category.distance)
+        return self
+
+    @model_validator(mode="after")
+    def validate_approval_mode(self):
+        if self.approval_required:
+            has_paid_ticket = any(
+                ticket.price_rupees > 0
+                for category in self.categories
+                for ticket in category.tickets
+            )
+            has_paid_addon = any(
+                int(addon.get("price_paise", 0)) > 0
+                for addon in self.addon_config.get("addons", [])
+            )
+            if has_paid_ticket or has_paid_addon or self.platform_fee_bearer == "PARTICIPANT":
+                raise ValueError("Organizer approval is currently available only for fully free events")
         return self
 
     @model_validator(mode="after")

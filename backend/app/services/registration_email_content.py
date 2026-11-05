@@ -80,11 +80,14 @@ def build_registration_confirmation_content(
 
     is_confirmed = registration.status in {"confirmed", "checked_in"}
 
-    subject = f"Your ticket for {event_name}" if is_confirmed else f"Registration received — {event_name}"
+    approval_confirmed = is_confirmed and bool((registration.computed_total or {}).get("organizerApprovalRequired"))
+    subject = f"Registration approved — your ticket for {event_name}" if approval_confirmed else (f"Your ticket for {event_name}" if is_confirmed else f"Registration received — {event_name}")
 
     # Plain-text body
     if is_confirmed:
         intro = f"Your registration for {event_name} is confirmed. Your ticket is attached as a PDF."
+        if approval_confirmed:
+            intro = f"The organizer has approved your registration for {event_name}. Your free ticket and QR code are attached as a PDF."
         qr_note = "Please carry the QR code in the attached PDF for check-in at the event."
     else:
         intro = f"We've received your registration for {event_name}. Your payment is being reviewed — you'll receive your ticket PDF with QR code once your payment is confirmed."
@@ -124,6 +127,8 @@ def build_registration_confirmation_content(
     category_html = f" ({category})" if category else ""
     if is_confirmed:
         status_para = "<p>Your registration is <strong>confirmed</strong>. Your ticket is attached as a PDF with your QR code for check-in.</p>"
+        if approval_confirmed:
+            status_para = "<p>The organizer has <strong>approved your registration</strong>. Your free ticket is attached as a PDF with your QR code for check-in.</p>"
         qr_para = '<p style="color:#666;font-size:13px;margin-top:16px;">Please carry the QR code in the attached PDF for check-in.</p>'
     else:
         status_para = "<p>We've received your registration. Your <strong>payment is under review</strong> — once confirmed, you'll receive a follow-up email with your ticket PDF and QR code.</p>"
@@ -185,6 +190,67 @@ def build_registration_confirmation_content(
         "attachments": attachments,
         "event": event,
     }
+
+
+def build_registration_pending_approval_content(
+    db: Session,
+    registration: Registration,
+) -> dict:
+    """Build the no-payment email sent while a free registration is under review."""
+    responses = registration.responses or {}
+    recipient = responses.get("email")
+    if not recipient and registration.participant is not None:
+        recipient = registration.participant.email
+    if not recipient:
+        return {"recipient": None}
+
+    participant_name = responses.get("full_name") or "Participant"
+    event = db.scalar(
+        select(Event).where(Event.id == registration.event_id)
+    )
+    event_name = event.name if event is not None else "the event"
+    start = _format_datetime(event.start_date) if event is not None else "To be announced"
+    location = _event_location(event) if event is not None else "To be announced"
+    reference = registration.registration_reference or str(registration.id)
+    subject = f"Registration pending organizer approval — {event_name}"
+    body = "\n".join([
+        f"Hi {participant_name},",
+        "",
+        f"We received your registration request for {event_name}.",
+        "The organizer will review your details before confirming your free ticket.",
+        "No payment has been taken.",
+        "",
+        "REGISTRATION DETAILS",
+        f"  Reference: {reference}",
+        f"  Event: {event_name}",
+        f"  When: {start}",
+        f"  Where: {location}",
+        "",
+        "You will receive another email with your ticket and QR code if your request is approved.",
+        "",
+        "SportPass India",
+    ])
+    safe_name = escape(str(participant_name))
+    safe_event = escape(str(event_name))
+    safe_reference = escape(str(reference))
+    safe_start = escape(str(start))
+    safe_location = escape(str(location))
+    html_body = f"""<div style=\"font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#111;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;line-height:1.6;\">
+  <p style=\"color:#f97316;font-size:20px;font-weight:bold;margin:0;\">SportPass India</p>
+  <p style=\"color:#1d4ed8;font-size:12px;font-weight:bold;letter-spacing:1px;\">REGISTRATION PENDING APPROVAL</p>
+  <h2 style=\"color:#111;\">Registration received — {safe_event}</h2>
+  <p>Hi {safe_name},</p>
+  <p>We received your registration request. The organizer will review your details before confirming your free ticket.</p>
+  <p><strong>No payment has been taken.</strong></p>
+  <table style=\"width:100%;border-collapse:collapse;margin:16px 0;\">
+    <tr><td style=\"padding:6px 0;color:#666;\">Reference</td><td style=\"padding:6px 0;font-weight:bold;\">{safe_reference}</td></tr>
+    <tr><td style=\"padding:6px 0;color:#666;\">Event</td><td style=\"padding:6px 0;\">{safe_event}</td></tr>
+    <tr><td style=\"padding:6px 0;color:#666;\">When</td><td style=\"padding:6px 0;\">{safe_start}</td></tr>
+    <tr><td style=\"padding:6px 0;color:#666;\">Where</td><td style=\"padding:6px 0;\">{safe_location}</td></tr>
+  </table>
+  <p>You will receive another email with your ticket and QR code if your request is approved.</p>
+</div>"""
+    return {"recipient": recipient, "subject": subject, "body": body, "html_body": html_body, "attachments": []}
 
 
 def cashfree_booking_registrations(db: Session, order_id, recipient: str):

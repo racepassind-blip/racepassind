@@ -44,6 +44,7 @@ class EventOut(BaseModel):
     waitlistEnabled: bool = False
     waitlistOfferWindow: str = "30"
     waitlistOpen: bool = False
+    approvalRequired: bool = False
     organizer: str
     organizerInfo: OrganizerInfoOut
     rules: list[str]

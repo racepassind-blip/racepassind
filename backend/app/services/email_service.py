@@ -11,6 +11,7 @@ Email limits:
 
 Email types:
 - REGISTRATION_CONFIRMATION
+- REGISTRATION_PENDING_APPROVAL
 - TICKET
 - PAYMENT_CONFIRMATION
 - ADMIN_LIMIT_WARNING
@@ -44,6 +45,7 @@ EMAIL_RETRY_ENABLED = False
 
 # Email types
 EMAIL_TYPE_REGISTRATION_CONFIRMATION = "REGISTRATION_CONFIRMATION"
+EMAIL_TYPE_REGISTRATION_PENDING_APPROVAL = "REGISTRATION_PENDING_APPROVAL"
 EMAIL_TYPE_TICKET = "TICKET"
 EMAIL_TYPE_PAYMENT_CONFIRMATION = "PAYMENT_CONFIRMATION"
 EMAIL_TYPE_ADMIN_LIMIT_WARNING = "ADMIN_LIMIT_WARNING"
@@ -457,6 +459,8 @@ def _deliver_existing_log(db: Session, email_log: EmailLog) -> SendEmailResult:
         return SendEmailResult(False, "SKIPPED", "Email already processed", email_log)
     if config is None or not config.enabled:
         return SendEmailResult(False, "SKIPPED_DISABLED", "Email disabled", email_log)
+    if not check_email_capacity(db)[0]:
+        return SendEmailResult(False, "PENDING_LIMIT", "Daily email limit reached", email_log)
 
     config_data = config.configuration or {}
     sender_name = config_data.get("sender_name", "")
@@ -582,9 +586,24 @@ def _deliver_existing_log(db: Session, email_log: EmailLog) -> SendEmailResult:
                 registration = db.get(Registration, UUID(str(email_log.reference_id)))
                 if registration is None:
                     raise ValueError("Registration unavailable")
+                if email_log.email_type in {EMAIL_TYPE_REGISTRATION_PENDING_APPROVAL, "REGISTRATION_APPROVED"}:
+                    recipient = (registration.responses or {}).get("email") or (registration.participant.email if registration.participant else None)
+                    expected_states = {"pending_approval"} if email_log.email_type == EMAIL_TYPE_REGISTRATION_PENDING_APPROVAL else {"confirmed", "checked_in"}
+                    if registration.status not in expected_states or not recipient or recipient.strip().lower() != email_log.recipient.strip().lower():
+                        email_log.status = "skipped_disabled"
+                        db.commit()
+                        return SendEmailResult(False, "SKIPPED", "Approval notification no longer applicable", email_log)
                 if registration.payment and registration.payment.payment_gateway == "cashfree" and registration.status not in {"confirmed", "checked_in"}:
                     raise ValueError("Cashfree payment is not confirmed")
-                content = build_registration_confirmation_content(db, registration)
+                if email_log.email_type == EMAIL_TYPE_REGISTRATION_PENDING_APPROVAL:
+                    if registration.status != "pending_approval":
+                        email_log.status = "skipped_disabled"
+                        db.commit()
+                        return SendEmailResult(False, "SKIPPED", "Approval status has changed", email_log)
+                    from app.services.registration_email_content import build_registration_pending_approval_content
+                    content = build_registration_pending_approval_content(db, registration)
+                else:
+                    content = build_registration_confirmation_content(db, registration)
             alternative = MIMEMultipart("alternative")
             alternative.attach(MIMEText(content["body"], "plain", "utf-8"))
             alternative.attach(MIMEText(content["html_body"], "html", "utf-8"))
@@ -644,6 +663,12 @@ def send_registration_confirmation(
     """
     from app.services.registration_email_content import build_registration_confirmation_content
 
+    if registration.status == "pending_approval":
+        return send_registration_pending_approval(db, registration)
+    if not is_resend and (registration.computed_total or {}).get("organizerApprovalRequired"):
+        from app.services.approval_notifications import deliver_notification
+        return deliver_notification(db, registration, approved=True)
+
     if (registration.payment and registration.payment.payment_gateway == "cashfree"
             and registration.status not in {"confirmed", "checked_in"}):
         return SendEmailResult(False, "SKIPPED", "Cashfree payment is not confirmed")
@@ -689,6 +714,50 @@ def send_registration_confirmation(
     else:
         registration.email_status = "FAILED"
 
+    db.commit()
+    return result
+
+
+def send_registration_pending_approval(db: Session, registration) -> SendEmailResult:
+    """Notify a participant that a free registration is awaiting review."""
+    from app.services.registration_email_content import build_registration_pending_approval_content
+
+    if registration.status != "pending_approval":
+        return SendEmailResult(False, "SKIPPED", "Registration is no longer pending approval")
+
+    if (registration.computed_total or {}).get("organizerApprovalRequired"):
+        from app.services.approval_notifications import deliver_notification
+        return deliver_notification(db, registration)
+
+    try:
+        content = build_registration_pending_approval_content(db, registration)
+    except (RuntimeError, ValueError) as exc:
+        return SendEmailResult(False, "FAILED", str(exc))
+
+    if content["recipient"] is None:
+        return SendEmailResult(False, "FAILED", "No recipient email address")
+
+    result = send_email(
+        db,
+        recipient=content["recipient"],
+        subject=content["subject"],
+        body=content["body"],
+        html_body=content["html_body"],
+        attachments=content.get("attachments", []),
+        email_type=EMAIL_TYPE_REGISTRATION_PENDING_APPROVAL,
+        reference_type=REFERENCE_TYPE_REGISTRATION,
+        reference_id=str(registration.id),
+        event_id=registration.event_id,
+        dedupe=True,
+    )
+    if result.status == "SENT":
+        registration.email_status = "SENT"
+    elif result.status == "PENDING_LIMIT":
+        registration.email_status = "PENDING_LIMIT"
+    elif result.status == "SKIPPED_DISABLED":
+        registration.email_status = None
+    else:
+        registration.email_status = "FAILED"
     db.commit()
     return result
 

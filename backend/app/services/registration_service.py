@@ -41,7 +41,7 @@ def waitlist_enabled(event: Event) -> bool:
 def _capacity_used(db: Session, event_id) -> int:
     registrations = int(db.scalar(select(func.coalesce(func.sum(Registration.participant_count), 0)).where(
         Registration.event_id == event_id,
-        Registration.status.in_(("awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS", "confirmed", "checked_in")),
+        Registration.status.in_(("pending_approval", "awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS", "confirmed", "checked_in")),
     )) or 0)
     offers = int(db.scalar(select(func.count()).select_from(WaitlistEntry).where(WaitlistEntry.event_id == event_id, WaitlistEntry.status == "offered")) or 0)
     return registrations + offers
@@ -481,6 +481,8 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
 
     get_adapter(event.category).validate_registration(ticket.category, 1)
     field_config, addon_config = normalize_event_configs(event.field_config, event.addon_config)
+    if event.approval_required and not any(field["id"] == "email" for field in field_config.get("fields", [])):
+        field_config["fields"].append({"id": "email", "label": "Email", "type": "email", "required": True, "predefined": True, "order": 10000})
     minor_fields = _minor_extra_fields(event)
     try:
         responses, selections, computed_total = calculate_registration_total(
@@ -496,6 +498,12 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         raise
     minor_indexes = _validate_minor_requirements(event, [responses], user_id=user_id)
     amount_paise = computed_total["totalPaise"]
+    if event.approval_required and not responses.get("email"):
+        raise ValueError("Email is required for organizer approval and ticket notifications")
+    if event.approval_required:
+        computed_total["organizerApprovalRequired"] = True
+    if event.approval_required and amount_paise > 0:
+        raise ValueError("Organizer approval is currently available only for fully free events")
     managed_payment = event.payment_collection_method == "CASHFREE_MANAGED" and amount_paise > 0
     if managed_payment and not get_settings().cashfree_ready:
         raise ValueError("Online payments are not available yet")
@@ -515,6 +523,8 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
     pricing = compute_participant_pricing(db, base_amount_paise=amount_paise, fee_bearer=event.platform_fee_bearer, organization=event.organization)
     platform_fee_paise = pricing["platformFeePaise"]
     participant_total_paise = pricing["participantTotalPaise"]
+    if event.approval_required and participant_total_paise > 0:
+        raise ValueError("Organizer approval is currently available only for fully free events")
     computed_total["platformFeePaise"] = platform_fee_paise
     computed_total["platformFeeBearer"] = pricing["platformFeeBearer"]
     computed_total["participantTotalPaise"] = participant_total_paise
@@ -550,7 +560,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         user_id=user_id,
         ticket_id=ticket.id,
         category_id=ticket.category_id,
-        status="confirmed" if is_free else "awaiting_payment",
+        status="pending_approval" if event.approval_required else ("confirmed" if is_free else "awaiting_payment"),
         payment_status="not_required" if is_free else "pending",
         quantity=1,
         unit_price_paise=amount_paise,
@@ -579,7 +589,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
     ))
     db.flush()
     _record_guardian_consents(db, registration, [participant], [responses], minor_indexes, user_id=user_id, request_ip=request_ip)
-    if is_free:
+    if is_free and not event.approval_required:
         _release_reservation(ticket, 1)
         ticket.quantity_sold += registration.quantity
         event.participants += registration.quantity
@@ -590,7 +600,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         total_amount=Decimal(participant_total_paise) / Decimal(100),
         total_amount_paise=participant_total_paise,
         currency="INR",
-        status="paid" if is_free else "pending",
+        status="paid" if is_free and not event.approval_required else "pending",
         idempotency_key=idempotency_key,
         request_fingerprint=fingerprint,
     )
@@ -607,12 +617,16 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
             payment_gateway="free" if is_free else ("cashfree" if managed_payment else "manual_upi"),
             method="free" if is_free else ("cashfree" if managed_payment else "manual_upi"),
             status="not_required" if is_free else "pending",
-            paid_at=now if is_free else None,
+            paid_at=now if is_free and not event.approval_required else None,
         )
     )
     record_audit(db, actor_user_id=user_id, action="registration_created", resource_type="registration", resource_id=registration.id)
+    if event.approval_required:
+        from app.services.approval_notifications import queue_notification
+        queue_notification(db, registration)
     if managed_payment:
-        ensure_payment(db, plan=PaymentPlan(PaymentMode.CASHFREE_PLATFORM, participant_total_paise, platform_fee_paise), event_order_id=order.id)
+        if not event.approval_required:
+            ensure_payment(db, plan=PaymentPlan(PaymentMode.CASHFREE_PLATFORM, participant_total_paise, platform_fee_paise), event_order_id=order.id)
     else:
         sync_event_payment(db, order)
     db.commit()
@@ -685,7 +699,7 @@ def update_payment_reference(db: Session, confirmation_token: str, utr_reference
     return db.scalar(registration_query().where(Registration.id == registration.id))
 
 
-_REVIEWABLE_REGISTRATION_STATES = {"awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"}
+_REVIEWABLE_REGISTRATION_STATES = {"pending_approval", "awaiting_payment", "pending_verification", "AWAITING_SPORTPASS_CREDITS"}
 _REVIEWABLE_PAYMENT_STATES = {"pending", "reference_submitted"}
 _LISTABLE_STATES = _REVIEWABLE_REGISTRATION_STATES | {"confirmed", "rejected", "expired", "checked_in"}
 _PAYMENT_STATUS_FILTERS = _REVIEWABLE_PAYMENT_STATES | {"approved", "not_required", "rejected", "expired"}
@@ -1449,6 +1463,89 @@ def decide_registration_payment(
         tickets[child.id] = ticket
     now = utc_now()
 
+    # Approval mode is currently limited to fully free events. Keep the
+    # reservation while the organizer reviews the submitted details.
+    if any(child.status == "pending_approval" for child in batch):
+        if any(child.status != "pending_approval" for child in batch):
+            raise ValueError("A registration in this order is in a different review state")
+        event = db.get(Event, event_id)
+        if event is None:
+            raise ValueError("Registration not found")
+        if any((child.total_amount_paise or 0) > 0 or (child.participant_total_paise or 0) > 0 for child in batch):
+            raise ValueError("Organizer approval is currently available only for fully free events")
+        required_by_ticket = {}
+        for child in batch:
+            required_by_ticket[child.ticket_id] = required_by_ticket.get(child.ticket_id, 0) + child.quantity
+        if any(tickets[child.id].quantity_reserved < required_by_ticket[child.ticket_id] for child in batch):
+            raise ValueError("A registration reservation is no longer available")
+        if decision == "reject":
+            for child in batch:
+                payment = payments[child.id]
+                ticket = tickets[child.id]
+                _release_reservation(ticket, child.quantity)
+                child.reserved_until = None
+                child.status = "rejected"
+                child.payment_status = "rejected"
+                payment.status = "rejected"
+                payment.reviewed_by = user.id
+                payment.reviewed_at = now
+                payment.decision_reason = reason
+                record_audit(
+                    db,
+                    actor_user_id=user.id,
+                    action="registration_rejected",
+                    resource_type="registration",
+                    resource_id=child.id,
+                    metadata={"decision": decision, "approvalMode": True, "batchSize": len(batch)},
+                )
+            order.status = "cancelled"
+            if not any(payment.payment_gateway == "cashfree" for payment in payments.values()):
+                sync_event_payment(db, order)
+            db.commit()
+            return _reload_organizer_registration(db, registration.id)
+
+        for child in batch:
+            payment = payments[child.id]
+            child.reserved_until = None
+            payment.reviewed_by = user.id
+            payment.reviewed_at = now
+            payment.decision_reason = reason
+            ticket = tickets[child.id]
+            _release_reservation(ticket, child.quantity)
+            ticket.quantity_sold += child.quantity
+            event.participants += child.quantity
+            child.status = "confirmed"
+            child.payment_status = "not_required"
+            payment.status = "not_required"
+            payment.paid_at = now
+            child.ticket_token_hash = hash_opaque_token(ticket_token_for_registration(child))
+            from app.services.approval_notifications import queue_notification
+            queue_notification(db, child, approved=True)
+            record_audit(
+                db,
+                actor_user_id=user.id,
+                action="registration_approved",
+                resource_type="registration",
+                resource_id=child.id,
+                metadata={"decision": decision, "approvalMode": True, "paymentRequired": False, "batchSize": len(batch)},
+            )
+        order.status = "paid"
+        sync_event_payment(db, order)
+        db.commit()
+        reloaded = _reload_organizer_registration(db, registration.id)
+        if send_confirmation_emails:
+            from app.services.email_service import send_registration_confirmation
+            for child in batch:
+                try:
+                    child_reg = db.scalar(registration_query().where(Registration.id == child.id))
+                    if child_reg is not None:
+                        send_registration_confirmation(db, child_reg)
+                except Exception:
+                    pass
+        if confirmation_registration_ids is not None:
+            confirmation_registration_ids.extend(child.id for child in batch)
+        return reloaded
+
     if all(
         (child.status == "confirmed" and payments[child.id].status == "approved")
         if decision == "approve"
@@ -1898,6 +1995,8 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
             raise ValueError("Only one team can be registered per order")
 
     field_config, addon_config = normalize_event_configs(event.field_config, event.addon_config)
+    if event.approval_required and not any(field["id"] == "email" for field in field_config.get("fields", [])):
+        field_config["fields"].append({"id": "email", "label": "Email", "type": "email", "required": True, "predefined": True, "order": 10000})
     waiver_extra_fields = _waiver_extra_fields(event)
     pickup_extra_fields = _pickup_extra_fields(event)
     minor_extra_fields = _minor_extra_fields(event)
@@ -1939,17 +2038,25 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         computed_total["addonConfig"] = addon_config
         _snapshot_registration_terms(computed_total, event)
         amount_paise = computed_total["totalPaise"]
+        if event.approval_required and not member_responses[0].get("email"):
+            raise ValueError("Email is required for organizer approval and ticket notifications")
+        if event.approval_required:
+            computed_total["organizerApprovalRequired"] = True
         if invitation is not None and invitation.waive_payment:
             computed_total["waivedOriginalTotalPaise"] = amount_paise
             computed_total["totalPaise"] = 0
             computed_total["waitlistPaymentWaived"] = True
             amount_paise = 0
+        if event.approval_required and amount_paise > 0:
+            raise ValueError("Organizer approval is currently available only for fully free events")
         if amount_paise > 0 and event.payment_collection_method == "DIRECT_UPI" and event.payment_settings is None:
             raise ValueError("Manual UPI payment settings are not configured")
         pricing = compute_participant_pricing(db, base_amount_paise=amount_paise, fee_bearer=event.platform_fee_bearer, organization=event.organization, participant_count=len(member_responses))
         computed_total["platformFeePaise"] = pricing["platformFeePaise"]
         computed_total["platformFeeBearer"] = pricing["platformFeeBearer"]
         computed_total["participantTotalPaise"] = pricing["participantTotalPaise"]
+        if event.approval_required and pricing["participantTotalPaise"] > 0:
+            raise ValueError("Organizer approval is currently available only for fully free events")
         prepared.append({
             "entry": entry,
             "member_responses": member_responses,
@@ -1995,7 +2102,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
             user_id=user_id,
             ticket_id=ticket.id,
             category_id=ticket.category_id,
-            status="confirmed" if is_free else "awaiting_payment",
+            status="pending_approval" if event.approval_required else ("confirmed" if is_free else "awaiting_payment"),
             payment_status="not_required" if is_free else "pending",
             quantity=1,
             unit_price_paise=amount_paise,
@@ -2023,7 +2130,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         db.flush()
         _attach_registration_members(db, registration, participants, item["member_responses"])
         _record_guardian_consents(db, registration, participants, item["member_responses"], item["minor_indexes"], user_id=user_id, request_ip=request_ip)
-        if is_free:
+        if is_free and not event.approval_required:
             _release_reservation(ticket, 1)
             ticket.quantity_sold += 1
             event.participants += 1
@@ -2035,7 +2142,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         total_amount=Decimal(total_amount_paise) / Decimal(100),
         total_amount_paise=total_amount_paise,
         currency="INR",
-        status="paid" if total_amount_paise == 0 else "pending",
+        status="paid" if total_amount_paise == 0 and not event.approval_required else "pending",
         idempotency_key=idempotency_key,
         request_fingerprint=fingerprint,
     )
@@ -2055,12 +2162,16 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
             payment_gateway="free" if base_paise == 0 else ("cashfree" if managed_payment else "manual_upi"),
             method="free" if base_paise == 0 else ("cashfree" if managed_payment else "manual_upi"),
             status="not_required" if base_paise == 0 else "pending",
-            paid_at=now if base_paise == 0 else None,
+            paid_at=now if base_paise == 0 and not event.approval_required else None,
         ))
         record_audit(db, actor_user_id=user_id, action="registration_created", resource_type="registration", resource_id=registration.id)
+        if event.approval_required:
+            from app.services.approval_notifications import queue_notification
+            queue_notification(db, registration)
     if managed_payment:
-        ensure_payment(db, plan=PaymentPlan(PaymentMode.CASHFREE_PLATFORM, total_amount_paise,
-            sum(reg.platform_fee_paise or 0 for reg in registrations)), event_order_id=order.id)
+        if not event.approval_required:
+            ensure_payment(db, plan=PaymentPlan(PaymentMode.CASHFREE_PLATFORM, total_amount_paise,
+                sum(reg.platform_fee_paise or 0 for reg in registrations)), event_order_id=order.id)
     else:
         sync_event_payment(db, order)
     if invitation is not None:

@@ -81,8 +81,25 @@ Keep these capabilities compatible when changing shared models or APIs:
   registration eligibility.
 - Guest and authenticated checkout, batch/team registration, resume/claim
   flows, manual organizer-created registrations, payment references, approval
-  or rejection, category transfer, confirmation emails, PDF ticket bundles,
+  or rejection, optional free-event organizer-approval registration mode,
+  category transfer, confirmation emails, PDF ticket bundles,
   signed ticket access, and participant registration history.
+- Approval-based registration is event-scoped. Public submissions are stored as
+  `pending_approval` while holding the reserved inventory; organizer approval
+  confirms the free entry and sends an approved email with the PDF ticket.
+  Enabling or disabling approval applies to new submissions only; existing
+  confirmed tickets and pending review requests retain their lifecycle.
+  Approval requests require email. Delayed pending notices are suppressed
+  once review finishes. Paid-event
+  payment/review flows remain unchanged until approval mode is explicitly
+  enabled for paid events. Rejection releases the reservation. It must not bypass minor/guardian
+  validation, payment-provider verification, tenant isolation, or inventory
+  locking.
+- Pending and approved email intents are saved in EmailLog in the same
+  transaction as the approval lifecycle transition. Immediate delivery and
+  the elected recovery worker share locked delivery; safe failures retry after
+  five minutes, while ambiguous provider attempts require manual review.
+  Stale pending notices and notices whose recipient was erased are suppressed.
 - Under-18 registration requires the configured guardian consent/declaration
   flow. Do not weaken consent requirements when adding new registration paths.
 - Capacity and allocation changes must remain race-safe. Enforce uniqueness and
@@ -345,7 +362,7 @@ an order. Verified late payments for cancelled orders require payment review.
    `PORT`. Production migrations run as an explicit release step with
    `AUTO_MIGRATE=false`; application startup must not create demo data, default
    admins, or silently repair/downgrade the database.
-   The current repository migration head is `0103_registration_guards`;
+   The current repository migration head is `0104_registration_approval`;
    migration references in feature specs are historical feature revisions unless
    they explicitly identify the current head.
 6. Health and readiness semantics are stable: `/health` is a cheap process

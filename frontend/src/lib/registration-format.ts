@@ -8,6 +8,7 @@ export interface RegistrationStatusDetails {
 }
 
 export const registrationStatusDetails: Record<string, RegistrationStatusDetails> = {
+  pending_approval: { label: "Awaiting organizer approval", variant: "secondary", icon: Clock3 },
   awaiting_payment: { label: "Awaiting payment", variant: "secondary", icon: Clock3 },
   pending_verification: { label: "Pending verification", variant: "secondary", icon: Clock3 },
   confirmed: { label: "Confirmed", variant: "default", icon: CheckCircle2 },

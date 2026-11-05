@@ -80,6 +80,7 @@ def _public_event(event: Event, storage=None, *, fee_percentage_basis_points: in
         "locationDetails": event.locationDetails,
         "category": event.category,
         "waitlistEnabled": enabled(event),
+        "approvalRequired": bool(event.approval_required),
         "waitlistOpen": enabled(event) and accepting(event) and bool(object_session(event)) and is_full(object_session(event), event),
         "image": resolve_media_url(event.banner_url, storage, get_settings().storage_signed_url_ttl_seconds) or "/placeholder.svg",
         "description": event.description,

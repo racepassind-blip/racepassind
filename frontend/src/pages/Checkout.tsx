@@ -62,6 +62,7 @@ type RegistrationResponse = {
   participantTotalPaise?: number;
   quantity?: number;
   status: string;
+  approvalRequired?: boolean;
   paymentStatus: string;
   participant?: { name: string; email?: string | null; phone?: string | null } | null;
   ticket?: { name?: string | null; category?: string | null } | null;
@@ -301,8 +302,13 @@ const Checkout = () => {
   const checkoutReturnPath = `${location.pathname}${location.search}`;
   const effectiveRegistrationMode = isParticipant ? "account" : registrationMode;
   const fields = useMemo(() => {
-    const configured = event?.fieldConfig?.fields?.length
+    let configured = event?.fieldConfig?.fields?.length
       ? [...event.fieldConfig.fields].sort((a, b) => a.order - b.order) : FALLBACK_FIELDS;
+    if (event?.approvalRequired) {
+      configured = configured.some((field) => field.id === "email")
+        ? configured.map((field) => field.id === "email" ? { ...field, required: true } : field)
+        : [...configured, { id: "email", label: "Email", type: "email", required: true, predefined: true, order: configured.length + 1 }];
+    }
     const withDateOfBirth = requireDateOfBirthField(configured, Boolean(event?.allowUnder18));
     if (event?.paymentCollectionMethod !== "CASHFREE_MANAGED") return withDateOfBirth;
     if (withDateOfBirth.some((field) => field.id === "phone")) {
@@ -747,6 +753,12 @@ const Checkout = () => {
       }
       if (result.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, result.confirmationToken);
       const allFree = result.registrations.every((child) => child.paymentStatus === "not_required");
+      const awaitingApproval = result.registrations.every((child) => child.status === "pending_approval");
+      if (awaitingApproval) {
+        toast.success("Registration request submitted for organizer approval.");
+        navigate("/confirmation", { state: result });
+        return;
+      }
       if (allFree) {
         toast.success(`All ${participantLabel.toLowerCase()} registrations confirmed.`);
         navigate("/confirmation", { state: result });
@@ -1085,6 +1097,7 @@ const Checkout = () => {
     <Layout hideSupportButton focusedCheckout>
       <div className={`checkout-page mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-7 lg:px-10 ${currentStep === 0 ? "checkout-page--review" : ""}`}>
         <button onClick={() => (currentStep === 1 && usesParticipantWizard && activeRiderIndex > 0 ? setActiveRiderIndex(activeRiderIndex - 1) : currentStep > 0 && !registration ? setCurrentStep(currentStep - 1) : navigate(`/event/${event.id}`))} className="mb-3 flex min-h-10 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground sm:mb-4"><ArrowLeft className="h-4 w-4" /> {currentStep > 0 && !registration ? "Previous step" : "Back to event"}</button>
+        {event.approvalRequired && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950"><p className="font-semibold">Your registration needs organizer approval</p><p>Submit your details for review. No payment is required. We’ll email your ticket and QR code after the organizer approves your request.</p></div>}
         <header className="checkout-header mb-3">
           <p className="text-xs font-semibold text-primary">Step {Math.min(currentStep + 1, progressLabels.length)} of {progressLabels.length}</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{stepHeading}</h1>
@@ -1181,7 +1194,7 @@ const Checkout = () => {
                         <ArrowLeft className="mr-2 h-4 w-4" /> Previous
                       </Button>
                       <Button type="button" onClick={createRegistration} disabled={!participantReady || loading || waiverBlocksContinue || guardianConsentBlocksContinue}>
-                        {loading ? "Creating registrations…" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}
+                        {loading ? "Submitting…" : event.approvalRequired ? "Submit for organizer approval" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}
                         <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
                     </div>
@@ -1376,7 +1389,7 @@ const Checkout = () => {
                   <div className="checkout-details-action sticky bottom-0 z-20 -mx-3 flex flex-col-reverse gap-2 bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
                     <button type="button" className="checkout-details-total flex w-full items-center justify-between gap-4 border-t pt-2 text-left sm:hidden" onClick={() => setPriceSheetOpen(true)} aria-label={`View price breakdown for ${formatPaise(participantTotalPreviewPaise)}`}><div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Total</p><p className="text-lg font-extrabold tabular-nums text-primary">{formatPaise(participantTotalPreviewPaise)}</p></div><span className="text-xs font-medium text-primary">View breakdown</span></button>
                     <Button type="button" className="hidden sm:inline-flex" variant="outline" onClick={() => activeRiderIndex > 0 ? setActiveRiderIndex(activeRiderIndex - 1) : setCurrentStep(0)}><ArrowLeft className="mr-2 h-4 w-4" /> Previous</Button>
-                    {activeRiderIndex < totalParticipants - 1 ? <Button type="button" onClick={() => { if (!riderReady(activeRider)) { toast.error(`Complete the required ${participantLabel.toLowerCase()} fields for this ${participantLabel.toLowerCase()}.`); return; } setActiveRiderIndex(activeRiderIndex + 1); }}>Save {participantLabel.toLowerCase()} & continue<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Button type="button" className="sm:min-w-52" onClick={createRegistration} disabled={!participantReady || loading || (totalPaise > 0 && !responsibilityAcknowledged) || waiverBlocksContinue || guardianConsentBlocksContinue}>{loading ? "Creating registrations…" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+                    {activeRiderIndex < totalParticipants - 1 ? <Button type="button" onClick={() => { if (!riderReady(activeRider)) { toast.error(`Complete the required ${participantLabel.toLowerCase()} fields for this ${participantLabel.toLowerCase()}.`); return; } setActiveRiderIndex(activeRiderIndex + 1); }}>Save {participantLabel.toLowerCase()} & continue<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Button type="button" className="sm:min-w-52" onClick={createRegistration} disabled={!participantReady || loading || (totalPaise > 0 && !responsibilityAcknowledged) || waiverBlocksContinue || guardianConsentBlocksContinue}>{loading ? "Creating registrations…" : event.approvalRequired ? "Submit for organizer approval" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
                   </div>
                   {!participantReady && activeRiderIndex === totalParticipants - 1 && (
                     <p className="text-right text-sm text-muted-foreground">Complete the required {participantLabel.toLowerCase()} fields for every {participantLabel.toLowerCase()} before continuing.</p>

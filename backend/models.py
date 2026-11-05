@@ -255,6 +255,9 @@ class Event(Base):
     registration_open: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     registration_close: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     registration_status: Mapped[str] = mapped_column(String, nullable=False, default="open", server_default="open")
+    # When enabled, public submissions wait for organizer approval before a
+    # paid participant is asked to pay or a free registration is confirmed.
+    approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"), default=False)
     max_participants: Mapped[int] = mapped_column(Integer, nullable=False)
     waitlist_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"), default=False)
     waitlist_offer_window: Mapped[str] = mapped_column(String(20), nullable=False, server_default="30", default="30")

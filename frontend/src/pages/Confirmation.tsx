@@ -65,6 +65,10 @@ const statusDetails: Record<string, { label: string; description: string }> = {
     label: "Pending organizer verification",
     description: "Your payment reference was recorded. The organizer will verify the payment manually.",
   },
+  pending_approval: {
+    label: "Awaiting organizer approval",
+    description: "Your registration request is saved. No payment has been taken. You’ll receive your ticket and QR code by email if the organizer approves it.",
+  },
   rejected: {
     label: "Payment not approved",
     description: "The organizer did not approve this payment. Contact the organizer if you think this is incorrect.",
@@ -138,7 +142,7 @@ const Confirmation = () => {
   if (loading || !confirmation) return <Layout><div className="py-20 text-center text-muted-foreground">Loading your registration…</div></Layout>;
   if (error) return <Layout><div className="mx-auto max-w-xl px-4 py-20 text-center"><h1 className="mb-3 text-2xl font-bold">Could not load registration</h1><p className="mb-6 text-muted-foreground">{error}</p><Button onClick={() => navigate("/")}>Return to Explore</Button></div></Layout>;
 
-  const details = statusDetails[confirmation.status] ?? {
+  const details = (confirmation.status === "rejected" && confirmation.amountPaise === 0 ? { label: "Registration request not approved", description: "The organizer did not approve your registration request. No payment was taken. Contact the organizer if you need help." } : statusDetails[confirmation.status]) ?? {
     label: confirmation.status,
     description: "Your registration status is being processed.",
   };
@@ -292,7 +296,7 @@ const Confirmation = () => {
 
             {!isBatch && confirmation.claimCode ? <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/20"><KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" /><div className="min-w-0 flex-1"><p className="font-semibold text-amber-950 dark:text-amber-100">Save your guest claim code</p><p className="mt-1 text-sm text-amber-900/80 dark:text-amber-100/80">Use this code with your registration reference in your participant dashboard to link this guest registration to your account.</p><div className="mt-3 flex flex-wrap items-center gap-2"><code className="rounded-md bg-white px-3 py-2 font-mono text-sm font-bold tracking-wider text-foreground shadow-sm dark:bg-slate-900">{confirmation.claimCode}</code><Button type="button" size="sm" variant="outline" className="gap-2" onClick={() => void copyClaimCode()}><Copy className="h-3.5 w-3.5" /> {claimCopied ? "Copied" : "Copy code"}</Button></div><p className="mt-2 text-xs text-amber-900/70 dark:text-amber-100/70">The code expires after 7 days and can be used once.</p></div></div> : !isBatch && participantAccountLinked ? <div className="flex items-start gap-3 rounded-xl border border-accent/30 bg-accent/5 p-4"><CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-accent" /><div><p className="font-semibold">Saved to your participant account</p><p className="mt-1 text-sm text-muted-foreground">You can access this registration, ticket, and results from your dashboard. No claim code is needed.</p></div></div> : !isBatch && <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 dark:border-sky-900/60 dark:bg-sky-950/20"><CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-sky-700 dark:text-sky-300" /><div><p className="font-semibold text-sky-950 dark:text-sky-100">Registration saved</p><p className="mt-1 text-sm text-sky-900/80 dark:text-sky-100/80">Keep this confirmation page and your registration reference. Sign in later to link this registration to your participant account.</p></div></div>}
 
-            {!isConfirmed && confirmation.paymentSettings && <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+            {["awaiting_payment", "pending_verification"].includes(confirmation.status) && confirmation.paymentSettings && <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
               <div className="flex items-start gap-3">
                 <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Clock3 className="h-4 w-4" /></span>
                 <div className="min-w-0">

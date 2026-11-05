@@ -25,6 +25,7 @@ export async function installAuditData(page: Page, role: "guest" | "participant"
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
     const currentEvent = { ...event, sport };
     let body: unknown;
+    if (path === "/telemetry/page-view") { await route.fulfill({ status: 204 }); return; }
     if (path === "/auth/me") {
       if (role === "guest") { await route.fulfill({ status: 401, json: { detail: "Not signed in" } }); return; }
       body = { user: { id: "user", name: "Alex Participant", email: "alex.participant@example.com", role, mfaEnabled: false, mfaRequired: false } };

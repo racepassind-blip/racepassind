@@ -264,6 +264,7 @@ def _event_response(event: Event, storage: StorageService | None = None, signed_
         "maxParticipants": event.max_participants,
         "waitlistEnabled": bool(event.waitlist_enabled),
         "waitlistOfferWindow": event.waitlist_offer_window,
+        "approvalRequired": bool(event.approval_required),
         "allowUnder18": bool(event.allow_under_18),
         "rules": event.rules,
         "schedule": event.schedule or [],
@@ -360,6 +361,23 @@ def _legacy_event_distance(payload: OrganizerEventCreateV1 | OrganizerEventUpdat
     return distances[0] if distances else get_adapter(payload.sport).key
 
 
+def _validate_free_approval_event(payload: OrganizerEventCreateV1 | OrganizerEventUpdateV1, *, approval_required: bool) -> None:
+    """Keep approval mode fail-closed at the API boundary as well as in schemas."""
+    if not approval_required:
+        return
+    has_paid_ticket = any(
+        rupees_to_paise(ticket.price_rupees) > 0
+        for category in payload.categories
+        for ticket in category.tickets
+    )
+    has_paid_addon = any(
+        int(addon.get("price_paise", 0)) > 0
+        for addon in payload.addon_config.get("addons", [])
+    )
+    if has_paid_ticket or has_paid_addon or payload.platform_fee_bearer == "PARTICIPANT":
+        raise HTTPException(status_code=422, detail="Organizer approval is currently available only for fully free events")
+
+
 @router.get("/events")
 def list_my_events(
     user: User = Depends(require_roles("organizer", "admin")),
@@ -409,6 +427,7 @@ def create_event(
     storage: StorageService = Depends(get_storage_service),
 ) -> dict:
     _validate_registration_window(payload)
+    _validate_free_approval_event(payload, approval_required=payload.approval_required)
     organization = get_authorized_organization(db, user, payload.organization_id)
 
     # Drafts can be prepared before payment access is approved. Publishing enforces readiness.
@@ -440,6 +459,7 @@ def create_event(
         max_participants=payload.max_participants,
         waitlist_enabled=payload.waitlist_enabled,
         waitlist_offer_window=payload.waitlist_offer_window,
+        approval_required=payload.approval_required,
         allow_under_18=payload.allow_under_18,
         latitude=payload.latitude,
         longitude=payload.longitude,
@@ -745,6 +765,10 @@ def update_event(
         .execution_options(populate_existing=True)
     )
     _validate_registration_window(payload)
+    _validate_free_approval_event(
+        payload,
+        approval_required=event.approval_required if payload.approval_required is None else payload.approval_required,
+    )
     field_config, addon_config = normalize_event_configs(
         payload.field_config,
         payload.addon_config,
@@ -818,6 +842,8 @@ def update_event(
         event.waitlist_enabled = payload.waitlist_enabled
     if payload.waitlist_offer_window is not None:
         event.waitlist_offer_window = payload.waitlist_offer_window
+    if payload.approval_required is not None:
+        event.approval_required = payload.approval_required
     if payload.allow_under_18 is not None:
         event.allow_under_18 = payload.allow_under_18
     event.latitude = payload.latitude

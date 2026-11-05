@@ -172,6 +172,7 @@ interface OrganizerEventResponse {
   whatsappGroupUrl: string | null;
   maxParticipants: number;
   waitlistEnabled: boolean;
+  approvalRequired?: boolean;
   allowUnder18?: boolean;
   rules: string[];
   schedule: ScheduleItem[];
@@ -310,6 +311,7 @@ const OrganizerEventCreate = () => {
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [maxParticipants, setMaxParticipants] = useState("1000");
   const [waitlistEnabled, setWaitlistEnabled] = useState(false);
+  const [approvalRequired, setApprovalRequired] = useState(false);
   const [allowUnder18, setAllowUnder18] = useState(false);
   const [waitlistOfferWindow, setWaitlistOfferWindow] = useState<"30" | "60" | "until_close">("30");
   const [upiId, setUpiId] = useState("");
@@ -637,6 +639,7 @@ const OrganizerEventCreate = () => {
         })));
         setMaxParticipants(String(event.maxParticipants));
         setWaitlistEnabled(Boolean(event.waitlistEnabled));
+        setApprovalRequired(Boolean(event.approvalRequired));
         setAllowUnder18(Boolean(event.allowUnder18));
         setWaitlistOfferWindow((event.waitlistOfferWindow as "30" | "60" | "until_close") ?? "30");
         setUpiId(event.paymentSettings?.upiId ?? "");
@@ -1044,6 +1047,10 @@ const OrganizerEventCreate = () => {
       toast.error(`Missing: ${missingFields.join(", ")}.`);
       return;
     }
+    if (approvalRequired && (hasPaidTickets || hasPaidAddons)) {
+      toast.error("Organizer approval is currently available only for fully free events.");
+      return;
+    }
     if (!paidPricingAvailable && (hasPaidTickets || hasPaidAddons)) {
       toast.error("This organizer has no enabled payment method. Set all tickets and extras to ₹0, or ask SportPass to enable payments.");
       return;
@@ -1152,6 +1159,7 @@ const OrganizerEventCreate = () => {
         max_participants: participantLimit,
         waitlist_enabled: waitlistEnabled,
         waitlist_offer_window: waitlistOfferWindow,
+        approval_required: approvalRequired,
         allow_under_18: allowUnder18,
         rules: normalizedRules,
         schedule: normalizedSchedule,
@@ -1350,6 +1358,7 @@ const OrganizerEventCreate = () => {
               <div className="space-y-2 sm:col-span-2"><div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="event-description">Event description *</Label><Button type="button" variant="outline" size="sm" onClick={() => void handleRewriteDescription()} disabled={rewritingDescription || description.trim().length < 3} className="gap-2 border-primary/30 text-primary hover:bg-primary/5"><Sparkles className="h-4 w-4" />{rewritingDescription ? "AI is working…" : "Rewrite with AI"}</Button></div><Textarea id="event-description" value={description} onChange={(e) => { descriptionRevisionRef.current += 1; setDescription(e.target.value); setDescriptionSuggestion(null); setDescriptionSuggestionUsedOriginal(false); }} placeholder="Write the event details in your own words. AI will only use the information you provide." />{rewritingDescription ? <div className="rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 via-background to-sky-50 p-4 shadow-sm dark:border-violet-500/30 dark:from-violet-950/30 dark:to-sky-950/20" role="status" aria-live="polite"><div className="flex items-center gap-2 text-sm font-semibold text-violet-700 dark:text-violet-300"><span className="rounded-full bg-violet-600 p-1 text-white"><Sparkles className="h-3.5 w-3.5" /></span><Loader2 className="h-4 w-4 animate-spin" />{AI_REWRITE_STAGES[rewriteStage]}</div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-violet-200/70 dark:bg-violet-900/70"><div className="h-full w-1/3 animate-pulse rounded-full bg-gradient-to-r from-violet-500 to-sky-500" /></div><div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />Working for {rewriteElapsedSeconds}s</div></div> : <p className="text-xs text-muted-foreground">AI improves clarity using only the details you provide. Review every fact before applying.</p>}{descriptionSuggestion && <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-background to-sky-50 p-4 shadow-sm dark:border-emerald-500/30 dark:from-emerald-950/30 dark:to-sky-950/20"><div className="flex items-center gap-2"><span className="rounded-full bg-emerald-600 p-1 text-white"><Sparkles className="h-3.5 w-3.5" /></span><p className="text-sm font-semibold text-emerald-800 dark:text-emerald-200">{descriptionSuggestionUsedOriginal ? "Original text kept" : "AI suggestion ready"}</p>{!descriptionSuggestionUsedOriginal && <span className="rounded-full border border-amber-300/70 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-300">Beta</span>}</div><p className="mt-2 text-xs leading-5 text-muted-foreground">{descriptionSuggestionUsedOriginal ? "The AI could not safely improve this text without changing its facts. Please edit the wording and try again." : "Please check names, dates, prices and locations before using it."}</p><p className="mt-3 whitespace-pre-wrap rounded-lg border border-emerald-100 bg-background/80 p-3 text-sm leading-6 text-foreground dark:border-emerald-900/60">{descriptionSuggestion}</p><div className="mt-4 flex flex-wrap gap-2">{!descriptionSuggestionUsedOriginal && <Button type="button" size="sm" className="gap-2 bg-emerald-600 hover:bg-emerald-700" onClick={() => { setDescription(descriptionSuggestion); setDescriptionSuggestion(null); }}><Check className="h-4 w-4" />Use suggestion</Button>}<Button type="button" size="sm" variant="outline" onClick={() => { setDescriptionSuggestion(null); setDescriptionSuggestionUsedOriginal(false); }}>Keep my text</Button></div></div>}</div>
               <div className="space-y-2"><Label>Sport *</Label><Select value={sport} onValueChange={handleSportChange}><SelectTrigger><SelectValue placeholder="Select sport" /></SelectTrigger><SelectContent>{sports.map((sportOption) => <SelectItem key={sportOption.value} value={sportOption.value}>{sportOption.label}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-3 rounded-xl border bg-muted/20 p-4 text-sm sm:col-span-2"><div className="flex items-start justify-between gap-3"><label className="flex items-start gap-3"><input aria-label="Enable waiting list" type="checkbox" className="mt-1" checked={waitlistEnabled} onChange={(event) => setWaitlistEnabled(event.target.checked)} /><span><strong>Enable waiting list</strong><span className="block text-xs leading-5 text-muted-foreground">Let people join a queue when the event or a selected ticket is full.</span></span></label><span className="rounded-full border bg-background px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Optional</span></div>{waitlistEnabled && <label className="block max-w-sm space-y-1.5 pl-7"><span className="text-xs font-semibold">Invitation hold time</span><select aria-label="Invitation hold time" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={waitlistOfferWindow} onChange={(event) => setWaitlistOfferWindow(event.target.value as typeof waitlistOfferWindow)}><option value="30">30 minutes</option><option value="60">1 hour</option><option value="until_close">Until registration closes</option></select><span className="block text-xs leading-5 text-muted-foreground">If an invitation expires, you can send a fresh invitation from the registrations page.</span></label>}</div>
+              <div className="space-y-2 rounded-xl border border-primary/20 bg-primary/[0.03] p-4 text-sm sm:col-span-2"><label className="flex items-start gap-3"><input aria-label="Require organizer approval before registration" type="checkbox" className="mt-1" checked={approvalRequired} disabled={!approvalRequired && (hasPaidTickets || hasPaidAddons)} onChange={(event) => setApprovalRequired(event.target.checked)} /><span><strong>Require organizer approval before registration</strong><span className="block text-xs leading-5 text-muted-foreground">Free events only: new registrations need your approval. Participants receive a pending email, then their QR ticket after approval. Existing confirmed tickets stay valid. No payment is taken.</span>{(hasPaidTickets || hasPaidAddons) && <span className="block pt-1 text-xs font-medium text-amber-700">Set all ticket and add-on prices to ₹0 to enable this option, or turn approval off.</span>}</span></label></div>
               <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/[0.035] p-4 text-sm sm:col-span-2">
                 <label className="flex items-start gap-3">
                   <input aria-label="Allow participants under 18" type="checkbox" className="mt-1" checked={allowUnder18} onChange={(event) => setAllowUnder18(event.target.checked)} />

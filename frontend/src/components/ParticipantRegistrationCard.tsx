@@ -253,6 +253,7 @@ export function ParticipantRegistrationCard({
       </CardHeader>
 
       <CardContent className="space-y-3 p-4 sm:space-y-5 sm:p-6">
+        {registration.status === "pending_approval" && <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950">Your registration is awaiting organizer approval. No payment is required. We’ll email your ticket and QR code once approved.</p>}
         {registration.paymentStatus === "refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Fully refunded. This ticket is no longer valid for check-in.</p>}
         {registration.paymentStatus === "partially_refunded" && <p className="rounded-lg bg-muted p-3 text-sm">Part of your payment has been refunded. Your registration remains active.</p>}
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-y bg-muted/20 p-3 text-sm [&_p]:break-words sm:gap-4 sm:border sm:rounded-lg sm:p-4">

@@ -77,6 +77,7 @@ export interface SportEvent {
   waitlistEnabled?: boolean;
   waitlistOfferWindow?: "30" | "60" | "until_close";
   waitlistOpen?: boolean;
+  approvalRequired?: boolean;
   image: string;
   description: string;
   distance: string;

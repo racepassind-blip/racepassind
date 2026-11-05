@@ -274,6 +274,7 @@ export interface OrganizerEventDashboard {
   registrations: {
     total: number;
     awaitingPayment: number;
+    pendingApproval: number;
     pendingVerification: number;
     confirmed: number;
     checkedIn: number;
