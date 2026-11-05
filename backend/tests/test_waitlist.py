@@ -1,8 +1,9 @@
 import datetime as dt
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from uuid import uuid4
+from threading import Event as ThreadEvent
 
 import pytest
 from fastapi import FastAPI
@@ -45,6 +46,25 @@ def queued(db, event, number=1):
                 name=f"Walker {number}", email=f"walker{number}@example.test"))
 
 
+def test_join_wakeup_runs_sender_without_waiting_for_poll_interval():
+    from app.services.waitlist_service import start_worker
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    ran = ThreadEvent()
+    with patch("app.services.waitlist_service.recover_once", side_effect=lambda _: ran.set()), patch("app.services.cancellation_notifications.recover_notifications"):
+        stop, worker, wake = start_worker(None, engine)
+        try:
+            assert ran.wait(2), "Initial recovery did not run"
+            ran.clear()
+            wake.set()
+            assert ran.wait(2), "Join wakeup did not trigger immediate recovery"
+        finally:
+            stop.set()
+            wake.set()
+            worker.join(timeout=2)
+            engine.dispose()
+        assert not worker.is_alive()
+
+
 def open_place(db, event, registered):
     registered.status = "cancelled"
     event.tickets[0].quantity_sold -= 1
@@ -71,15 +91,27 @@ def test_http_join_public_flags_and_organizer_invitation(context):
     app.dependency_overrides[get_optional_current_user] = lambda: None
     app.dependency_overrides[get_storage_service] = lambda: None
     client = TestClient(app)
+    wake = Mock()
+    app.state.waitlist_worker = (None, None, wake)
     response = client.get(f"/events/{event.id}")
     assert response.status_code == 200
     assert response.json()["waitlistEnabled"] and response.json()["waitlistOpen"]
     response = client.post("/waitlist", json={"event_id": str(event.id), "name": "Walker", "email": "walker@example.test", "ticket_id": str(event.tickets[0].id)})
     assert response.status_code == 201
+    wake.set.assert_called_once_with()
     entry_id = response.json()["id"]
+    response = client.get(f"/organizer/events/{event.id}/waitlist")
+    assert response.status_code == 200
+    assert response.json()["items"][0]["ticketName"] == "Regular"
+    assert response.json()["items"][0]["ticketPricePaise"] == 0
     open_place(db, event, registered)
     response = client.post(f"/organizer/waitlist/{entry_id}/promote", json={"waive_payment": True})
     assert response.status_code == 200 and response.json()["status"] == "offered"
+    assert response.json()["emailStatus"] == "sending"
+    assert wake.set.call_count == 2
+    response = client.post(f"/organizer/waitlist/{entry_id}/resend")
+    assert response.status_code == 200 and response.json()["emailStatus"] == "sending"
+    assert wake.set.call_count == 3
     entry = db.scalar(select(WaitlistEntry))
     token = token_for(entry)
     assert client.post("/waitlist/offer", json={"token": token}).json()["waivePayment"]
@@ -106,6 +138,57 @@ def test_public_event_response_includes_the_organization_logo(context):
         "name": "Isolation test",
         "logoUrl": "https://cdn.example.test/club-logo.png",
     }
+
+
+@pytest.mark.parametrize("ticket_places,hard_limit", [(5, 8), (10, 8)])
+def test_free_event_capacity_to_waitlist_and_free_invitation(context, ticket_places, hard_limit):
+    db, event, user, registered = context
+    ticket = event.tickets[0]
+    ticket.quantity_total = ticket_places
+    event.max_participants = hard_limit
+    db.commit()
+    limit = min(ticket_places, hard_limit)
+
+    def payload(count=1):
+        return BatchRegistrationCreateIn(event_id=event.id, entries=[{
+            "ticket_id": ticket.id, "email": "guest@example.test",
+            "participants": [{"responses": {"full_name": f"Guest {i}"}} for i in range(count)],
+        }])
+
+    # A batch cannot cross either limit, even if some places remain.
+    with pytest.raises(ValueError):
+        create_guest_batch_registration(db, payload(limit), idempotency_key="oversized")
+    db.rollback()
+    assert _capacity_used(db, event.id) == 1
+    assert not public_events._public_event(event)["waitlistOpen"]
+    for i in range(limit - 1):
+        rows, _, _ = create_guest_batch_registration(db, payload(), idempotency_key=f"free-{i}")
+        assert rows[0].status == "confirmed"
+        assert rows[0].participant_total_paise == 0
+
+    public = public_events._public_event(event)
+    assert public["tiers"][0]["available"] == 0
+    assert public["waitlistOpen"]
+    with pytest.raises(ValueError):
+        create_guest_batch_registration(db, payload(), idempotency_key="over-limit")
+    db.rollback()
+    assert _capacity_used(db, event.id) == limit
+    entry = queued(db, event)
+    assert queued(db, event).id == entry.id
+    with pytest.raises(ValueError):
+        promote(db, user, entry.id)
+    db.rollback()
+    open_place(db, event, registered)
+    promote(db, user, entry.id)  # Free tickets need no payment waiver.
+    assert _capacity_used(db, event.id) == limit
+    with pytest.raises(ValueError):
+        create_guest_batch_registration(db, payload(), idempotency_key="steal-hold")
+    db.rollback()
+    rows, _, _ = create_guest_batch_registration(db, checkout(entry), idempotency_key="free-invite")
+    assert rows[0].status == "confirmed"
+    assert rows[0].participant_total_paise == 0
+    assert ticket.quantity_reserved == 0
+    assert _capacity_used(db, event.id) == limit
 
 
 def test_disabled_closed_invalid_and_duplicates(context):
@@ -231,7 +314,15 @@ def test_email_failure_retry_secure_link_and_no_duplicate_success(context):
     with patch("app.services.email_service.send_email", return_value=SimpleNamespace(success=True)) as sent:
         send_notifications(db, entry)
         assert len(sent.call_args_list) == 2
-        assert "#waitlist=" in sent.call_args_list[-1].kwargs["body"]
+        joined_body = sent.call_args_list[0].kwargs["body"]
+        offer = sent.call_args_list[-1].kwargs
+        offer_body = offer["body"]
+        assert "#waitlist=" in offer_body
+        assert "Your ticket is free" in offer_body
+        assert "normal ticket price" not in offer_body
+        assert "No payment has been taken" in joined_body
+        assert 'href="' in offer["html_body"] and "#waitlist=" in offer["html_body"]
+        assert ">Complete registration<" in offer["html_body"]
         send_notifications(db, entry)
         assert sent.call_count == 2
     with pytest.raises(ValueError, match="Invalid"):

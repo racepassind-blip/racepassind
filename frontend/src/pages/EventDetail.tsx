@@ -77,6 +77,8 @@ const EventDetail = () => {
   const [waitlistEmail, setWaitlistEmail] = useState("");
   const [waitlistTicket, setWaitlistTicket] = useState("");
   const [waitlistMessage, setWaitlistMessage] = useState("");
+  const [waitlistError, setWaitlistError] = useState(false);
+  const [waitlistResult, setWaitlistResult] = useState<{ position: number; status: string } | null>(null);
   const [joiningWaitlist, setJoiningWaitlist] = useState(false);
   const eventSportConfig = getSportConfig(event?.category);
   const publicNumbers = usePublicNumberList(id ?? "", Boolean(event) && eventSportConfig.numberEnabled && Boolean(event?.operationalFeatures?.bibNumbersEnabled));
@@ -105,6 +107,8 @@ const EventDetail = () => {
   }
 
   const registrationClosed = event.registrationStatus === "closed";
+  const allTiersSoldOut = event.tiers.length > 0 && event.tiers.every((tier) => tier.available <= 0);
+  const waitlistAvailable = event.waitlistEnabled && event.waitlistOpen && !registrationClosed;
   // Team categories: only one team entry can be registered at a time.
   const tierMaxQty = (tier?: { entryType?: string; available: number }) =>
     tier?.entryType === "team" ? Math.min(tier.available, 1) : Math.min(tier?.available ?? 0, 10);
@@ -125,16 +129,21 @@ const EventDetail = () => {
   );
   const totalTickets = Object.values(quantities).reduce((a, b) => a + b, 0);
   const joinWaitlist = async () => {
-    if (!waitlistName.trim() || !waitlistEmail.trim()) return;
+    if (joiningWaitlist || !waitlistName.trim() || !waitlistEmail.trim()) return;
     setJoiningWaitlist(true);
     setWaitlistMessage("");
+    setWaitlistError(false);
     try {
       const result = await apiRequest<{ position: number; status: string }>("/waitlist", {
         method: "POST",
         body: JSON.stringify({ event_id: event.id, ticket_id: waitlistTicket || event.tiers[0]?.id, name: waitlistName.trim(), email: waitlistEmail.trim() }),
       });
-      setWaitlistMessage(`Your waiting list number is #${result.position}. Status: ${result.status}. No payment has been collected. ${result.status === "waiting" ? "Your confirmation email is queued." : "Check your email for any invitation."}`);
+      setWaitlistResult(result);
+      setWaitlistName("");
+      setWaitlistEmail("");
+      setWaitlistTicket("");
     } catch (error) {
+      setWaitlistError(true);
       setWaitlistMessage(error instanceof Error ? error.message : "Unable to join the waiting list.");
     } finally {
       setJoiningWaitlist(false);
@@ -211,7 +220,7 @@ const EventDetail = () => {
             <div className="mb-3 flex flex-wrap items-center gap-2 sm:mb-4">
               <Badge className="border-0 bg-white text-foreground hover:bg-white capitalize">{event.category}</Badge>
               <span className={`rounded-full px-3 py-1 text-xs font-bold ${registrationClosed ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-950"}`}>
-                {registrationClosed ? "Registration closed" : "Registration open"}
+                {registrationClosed ? "Registration closed" : waitlistAvailable && allTiersSoldOut ? "Waitlist open" : allTiersSoldOut ? "Sold out" : "Registration open"}
               </span>
             </div>
             <h1 className="max-w-3xl break-words text-2xl font-extrabold leading-tight tracking-tight text-white drop-shadow-sm sm:text-4xl md:text-5xl">{event.title}</h1>
@@ -355,6 +364,7 @@ const EventDetail = () => {
               </div>
 
               {registrationClosed && <div className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"><p className="font-semibold">Registration is closed</p><p className="mt-1 leading-5">The organizer is no longer accepting new registrations.</p></div>}
+              {allTiersSoldOut && !registrationClosed && <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-3.5 text-sm text-amber-950"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm"><Bell className="h-4 w-4" /></span><div><p className="font-semibold">Registration is full</p><p className="mt-0.5 leading-5 text-amber-950/75">{waitlistAvailable ? "Join the waitlist below and we’ll let you know if a place opens." : "No entries are currently available."}</p></div></div></div>}
 
               <div className="space-y-4 p-4 sm:p-5">
                 {totalTickets >= MAX_TICKETS_PER_TRANSACTION && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {MAX_TICKETS_PER_TRANSACTION} tickets reached for this transaction.</p>}
@@ -383,33 +393,71 @@ const EventDetail = () => {
                 </div>
 
                 <div className="rounded-lg bg-muted/45 p-4">
-                  {participantBearsFee && totalTickets > 0 && sportPassFeePaise > 0 ? <div className="space-y-2">
+                  {allTiersSoldOut ? <div className="flex items-center justify-between"><div><p className="text-xs text-muted-foreground">No entries available</p><p className="font-bold">Total</p></div><span className="text-xl font-extrabold">{formatPaise(0)}</span></div> : participantBearsFee && totalTickets > 0 && sportPassFeePaise > 0 ? <div className="space-y-2">
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>Registration fee</span><span>{formatPaise(baseTotalPaise)}</span></div>
                     <div className="flex items-center justify-between text-sm text-muted-foreground"><span>SportPass fee</span><span>{formatPaise(sportPassFeePaise)}</span></div>
                     <div className="flex items-center justify-between border-t pt-3"><span className="font-bold">Total</span><span key={participantTotalPaise} className="event-detail-total text-xl font-extrabold">{formatPaise(participantTotalPaise)}</span></div>
                   </div> : <div className="flex items-center justify-between"><div><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="font-bold">Total</p></div><span key={baseTotalPaise} className="event-detail-total text-xl font-extrabold">{formatPaise(baseTotalPaise)}</span></div>}
                 </div>
 
-                <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION} onClick={continueToRegistration}>
-                  {registrationClosed ? "Registration closed" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
-                </Button>
-                {event.waitlistEnabled && event.waitlistOpen && !registrationClosed && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-                  <p className="font-semibold">This event is full</p><p className="mt-1">Join the waiting list and we’ll contact you if a place opens.</p>
-                  <form className="mt-3 grid gap-2" onSubmit={(e) => { e.preventDefault(); void joinWaitlist(); }}>
-                    <label>Ticket<select className="block w-full rounded-md border px-3 py-2" value={waitlistTicket || event.tiers[0]?.id} onChange={(e) => setWaitlistTicket(e.target.value)}>{event.tiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
-                    <label>Full name<input required minLength={2} maxLength={160} className="block w-full rounded-md border px-3 py-2" value={waitlistName} onChange={(e) => setWaitlistName(e.target.value)} /></label>
-                    <label>Email address<input required maxLength={320} className="block w-full rounded-md border px-3 py-2" type="email" value={waitlistEmail} onChange={(e) => setWaitlistEmail(e.target.value)} /></label>
-                    <Button type="submit" variant="outline" disabled={joiningWaitlist}>{joiningWaitlist ? "Joining…" : "Join waiting list"}</Button>{waitlistMessage && <p role="status" className="text-xs">{waitlistMessage}</p>}
+                {allTiersSoldOut && waitlistAvailable ? <Button asChild className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg"><a href="#waitlist-form">{waitlistResult ? "View waiting-list details" : "Join the waiting list"} <ArrowRight className="h-4 w-4" /></a></Button> : <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION || allTiersSoldOut} onClick={continueToRegistration}>
+                  {registrationClosed ? "Registration closed" : allTiersSoldOut ? "No entries available" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
+                </Button>}
+                {waitlistAvailable && <div id="waitlist-form" className="scroll-mt-28 rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50 via-amber-50 to-orange-50 p-4 text-amber-950 shadow-sm sm:p-5">
+                  {waitlistResult ? <>
+                    <div role="status" className="space-y-4">
+                      <Check className="h-10 w-10 rounded-full bg-emerald-100 p-2 text-emerald-800" aria-hidden="true" />
+                      <div><h3 className="text-lg font-bold">{waitlistResult.status === "waiting" ? "You’re on the waiting list!" : "Your waiting-list entry"}</h3><p className="mt-1 text-sm">Waiting-list number <strong>#{waitlistResult.position}</strong></p></div>
+                      <div className="space-y-3 rounded-lg border border-amber-200 bg-white p-4 text-sm leading-6 text-amber-950">
+                        <h4 className="font-bold">What happens next?</h4>
+                        {waitlistResult.status === "waiting" ? <>
+                          <p>If a place becomes available and you’re invited, we’ll <strong>email you a link</strong> to complete your registration.</p>
+                          <p>Follow the link before the deadline in your invitation to secure your place. Check your inbox and spam folder.</p>
+                          <p><strong>Your place isn’t confirmed yet.</strong> Joining the waiting list doesn’t guarantee entry.</p>
+                        </> : <p>Your entry’s current status is <strong>{waitlistResult.status}</strong>. Check your email for any invitation or registration confirmation. If you have an invitation, follow its deadline.</p>}
+                        <p>No payment was taken by this waiting-list submission.</p>
+                      </div>
+                    </div>
+                    <Button type="button" variant="link" className="mt-3 h-auto whitespace-normal p-0 text-sm" onClick={() => { setWaitlistResult(null); setWaitlistMessage(""); }}>Join for another person</Button>
+                  </> : <>
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm ring-4 ring-amber-100/80" aria-hidden="true"><Bell className="h-5 w-5" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-amber-700">Waitlist open</p>
+                      <h3 className="mt-1 text-base font-bold">This event is full</h3>
+                      <p className="mt-1 text-sm leading-5 text-amber-950/75">Join the waiting list and we’ll contact you if a place opens.</p>
+                    </div>
+                  </div>
+
+                  <form className="mt-4 grid gap-3 rounded-lg border border-amber-200/80 bg-white/80 p-3.5 sm:p-4" onSubmit={(e) => { e.preventDefault(); void joinWaitlist(); }}>
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-amber-800">Tell us where to reach you</p>
+                    <label htmlFor="waitlist-ticket" className="grid gap-1.5 text-xs font-semibold text-amber-950">Ticket<select id="waitlist-ticket" className="block h-10 w-full rounded-md border border-amber-200 bg-white px-3 text-sm font-normal text-foreground shadow-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15" value={waitlistTicket || event.tiers[0]?.id} onChange={(e) => setWaitlistTicket(e.target.value)}>{event.tiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}</select></label>
+                    <label htmlFor="waitlist-name" className="grid gap-1.5 text-xs font-semibold text-amber-950">Full name<input id="waitlist-name" required minLength={2} maxLength={160} className="block h-10 w-full rounded-md border border-amber-200 bg-white px-3 text-sm font-normal text-foreground shadow-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/15" value={waitlistName} onChange={(e) => setWaitlistName(e.target.value)} /></label>
+                    <label htmlFor="waitlist-email" className="grid gap-1.5 text-xs font-semibold text-amber-950">Email address<input id="waitlist-email" required maxLength={320} className="block h-10 w-full rounded-md border border-amber-200 bg-white px-3 text-sm font-normal text-foreground shadow-sm outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/15" type="email" value={waitlistEmail} onChange={(e) => setWaitlistEmail(e.target.value)} /></label>
+                    <Button type="submit" disabled={joiningWaitlist} className="mt-1 h-11 w-full font-semibold shadow-sm">{joiningWaitlist ? "Joining…" : "Join the waiting list"}</Button>
+                    {waitlistMessage && <p role={waitlistError ? "alert" : "status"} className={`rounded-md border px-3 py-2 text-xs leading-5 ${waitlistError ? "border-red-200 bg-red-50 text-red-900" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}>{waitlistMessage}</p>}
                   </form>
+                  <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-amber-900/75"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />No payment is taken to join. We’ll email you if a place becomes available.</p>
+                  </>}
                 </div>}
-                {!registrationClosed && <p className="text-center text-xs leading-5 text-muted-foreground">You can review participant details and the final amount before payment.</p>}
+                {!registrationClosed && !allTiersSoldOut && <p className="text-center text-xs leading-5 text-muted-foreground">You can review participant details and the final amount before payment.</p>}
 
               </div>
             </div>
           </aside>
         </div>
       </div>
-      {!registrationClosed && <div className="event-mobile-dock fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden"><div className="mx-auto flex max-w-7xl items-center gap-3"><div className="event-mobile-dock__total min-w-0 flex-1"><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="text-lg font-bold">{formatPaise(participantTotalPaise)}</p></div>{totalTickets > 0 ? <Button onClick={continueToRegistration} className="event-mobile-dock__button h-11 shrink-0 px-5">Continue <ArrowRight className="ml-1 h-4 w-4" /></Button> : <Button asChild variant="outline" className="event-mobile-dock__button h-11 shrink-0"><a href="#registration">Choose entry</a></Button>}</div></div>}
+      {!registrationClosed && <div className="event-mobile-dock fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden">
+        <div className="mx-auto flex max-w-7xl items-center gap-3">
+          {waitlistResult ? <div className="flex items-center gap-3 py-1"><Check className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" /><div><p className="text-sm font-bold">{waitlistResult.status === "waiting" ? "You’re on the waiting list" : "Waiting-list entry"} · #{waitlistResult.position}</p><a href="#waitlist-form" className="text-xs text-primary underline underline-offset-4">View next steps</a></div></div> : allTiersSoldOut ? <>
+            <div className="min-w-0 flex-1"><p className="text-sm font-bold">{waitlistAvailable ? "Waitlist open" : "Sold out"}</p><p className="text-xs text-muted-foreground">{waitlistAvailable ? "Get notified if a place opens" : "No entries available"}</p></div>
+            {waitlistAvailable && <Button asChild className="event-mobile-dock__button h-11 shrink-0 px-4"><a href="#waitlist-form">Join waitlist <ArrowRight className="ml-1 h-4 w-4" aria-hidden="true" /></a></Button>}
+          </> : <>
+            <div className="event-mobile-dock__total min-w-0 flex-1"><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="text-lg font-bold">{formatPaise(participantTotalPaise)}</p></div>
+            {totalTickets > 0 ? <Button onClick={continueToRegistration} className="event-mobile-dock__button h-11 shrink-0 px-5">Continue <ArrowRight className="ml-1 h-4 w-4" /></Button> : <Button asChild variant="outline" className="event-mobile-dock__button h-11 shrink-0"><a href="#registration">Choose entry</a></Button>}
+          </>}
+        </div>
+      </div>}
     </Layout>
   );
 };

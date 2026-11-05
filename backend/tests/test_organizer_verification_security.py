@@ -1,12 +1,14 @@
 import datetime as dt
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from db import Base
-from models import Event, EventPaymentSettings, Organization, OrganizationPaymentDestination, ProductListing, User
+from models import AuditLog, Event, EventPaymentSettings, Organization, OrganizationMember, OrganizationPaymentDestination, ProductListing, User
+from app.api.v1.admin import OrganizerContactUpdateIn, update_organizer_contact
 from app.api.v1.organizer import PaidVerificationIn, get_paid_verification_status
 from app.services.organizer_payment_security import (
     assert_paid_event_available,
@@ -76,6 +78,37 @@ def test_paid_verification_status_returns_the_latest_payment_destination(db):
     assert response["requestedPaymentMethods"] == ["DIRECT_UPI"]
     assert response["upiId"] == "secure@upi"
     assert response["directUpiDestinationStatus"] == "UNDER_REVIEW"
+
+
+def test_admin_can_update_the_primary_organizer_contact_with_audited_unique_values(db):
+    admin = User(name="Admin", email="admin@example.test", normalized_email="admin@example.test", password_hash="hash", role="admin")
+    organizer = User(name="Organizer", email="before@example.test", normalized_email="before@example.test", phone="9876543210", normalized_phone="919876543210", email_verified_at=dt.datetime.now(dt.timezone.utc), phone_verified_at=dt.datetime.now(dt.timezone.utc), password_hash="hash", role="organizer")
+    other = User(name="Other", email="other@example.test", normalized_email="other@example.test", phone="9123456789", normalized_phone="919123456789", password_hash="hash", role="organizer")
+    organization = Organization(name="Contact Club", status="active")
+    db.add_all([admin, organizer, other, organization])
+    db.flush()
+    db.add(OrganizationMember(organization_id=organization.id, user_id=organizer.id, member_role="organizer"))
+    db.commit()
+
+    updated = update_organizer_contact(
+        organization.id,
+        OrganizerContactUpdateIn(email="updated@example.test", phone="9988776655"),
+        admin,
+        None,
+        db,
+    )
+    db.refresh(organizer)
+    assert updated["email"] == "updated@example.test"
+    assert organizer.normalized_phone == "919988776655"
+    assert organizer.email_verified_at is None and organizer.phone_verified_at is None
+    audit = db.scalar(select(AuditLog).where(AuditLog.resource_type == "organization", AuditLog.resource_id == str(organization.id), AuditLog.action == "organizer_contact_updated"))
+    assert audit is not None and audit.metadata_json["fields"] == ["email", "phone"]
+
+    with pytest.raises(HTTPException, match="already linked"):
+        update_organizer_contact(organization.id, OrganizerContactUpdateIn(email="other@example.test", phone="9988776655"), admin, None, db)
+    db.rollback()
+    db.refresh(organizer)
+    assert organizer.email == "updated@example.test"
 
 
 def test_cashfree_managed_event_does_not_require_direct_upi_access_or_destination(db):

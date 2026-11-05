@@ -67,7 +67,8 @@ Keep these capabilities compatible when changing shared models or APIs:
 ### Events and registration
 
 - Organization onboarding, organizer applications, approval/rejection/change
-  requests, organization profiles, verification documents, payment-method
+  requests, organization profiles, admin-correctable primary organizer email
+  and phone contact details, verification documents, payment-method
   requests, and paid-verification review/suspension.
 - Event creation/editing, publication, archival/recovery, multi-day schedules,
   location and map data, rules, banners, WhatsApp links, registration windows,
@@ -118,7 +119,9 @@ form:
 - Promotion reserves one ticket and creates a private signed invitation. The
   configured claim window is 30 minutes, 60 minutes, or until registration
   close. The organizer may explicitly waive the ticket and selected extras;
-  otherwise the normal checkout price applies.
+  otherwise the normal checkout price applies. A free ticket must not show a
+  payment-waiver decision; its invitation explains that the registration link
+  still collects required details but the ticket itself has no payment.
 - The invitation reuses normal checkout validation, participant fields,
   waivers, minor/guardian requirements, add-ons, and payment verification. It is
   bound to the event, ticket, recipient email, and one participant. The private
@@ -129,7 +132,9 @@ form:
   a timer because money may already have been transferred; Cashfree recovery is
   authoritative for managed payment attempts.
 - Joined/invitation emails have persisted sent flags and five-minute retry
-  scheduling. The in-process recovery worker runs every 30 seconds and uses a
+  scheduling. A successful public waitlist join wakes the existing sender
+  immediately after commit; delivery does not block the HTTP response. The
+  in-process recovery worker also runs every 30 seconds and uses a
   PostgreSQL advisory lock so multiple replicas do not issue duplicate offers.
   Correctness must remain recoverable from persisted state after a restart.
 

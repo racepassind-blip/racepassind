@@ -322,6 +322,7 @@ const Checkout = () => {
   );
   const addons = useMemo(() => event?.addonConfig?.addons ?? [], [event]);
   const selectedTiers = useMemo(() => (event?.tiers ?? []).filter((tier) => cart.some((line) => line.ticketId === tier.id)), [cart, event]);
+  const freeWaitlistTicket = Boolean(offer && !offer.waivePayment && selectedTiers.length === 1 && selectedTiers[0]?.price === 0);
   const tierById = useMemo(() => new Map((event?.tiers ?? []).map((tier) => [tier.id, tier])), [event]);
   const isTeamTier = (ticketId: string | undefined) => ticketId != null && tierById.get(ticketId)?.entryType === "team";
   // For a given rider, resolve the field list to render (team-aware)
@@ -656,7 +657,7 @@ const Checkout = () => {
       </main>
     </Layout>
   );
-  if (isLoading || offerLoading || paymentLinkLoading) return <Layout><div className="py-20 text-center text-muted-foreground">Loading payment link…</div></Layout>;
+  if (isLoading || offerLoading || paymentLinkLoading) return <Layout><div className="py-20 text-center text-muted-foreground">Loading {paymentLinkToken ? "payment link" : "registration"}…</div></Layout>;
   if (isError || !event || (selectedTiers.length === 0 && !registration)) return <Layout><div className="py-20 text-center text-muted-foreground">Event or ticket selection not found.</div></Layout>;
   if (event.registrationStatus === "closed" && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Registration is closed</h1><p className="mt-3 text-muted-foreground">The organizer is not accepting new responses for {event.title}.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
 
@@ -1099,7 +1100,7 @@ const Checkout = () => {
             </div>
             <div className="grid gap-3 px-4 py-3.5 text-sm sm:grid-cols-2 sm:px-5 sm:py-4">
               <div><p className="text-xs font-semibold uppercase tracking-wide text-orange-900/60">Reservation expires</p><p className="mt-1 font-bold text-orange-950">{new Date(offer.expiresAt).toLocaleString()}</p></div>
-              <div><p className="text-xs font-semibold uppercase tracking-wide text-orange-900/60">Payment</p><p className="mt-1 font-bold text-orange-950">{offer.waivePayment ? "Waived by the organizer" : "Pay after details are submitted"}</p></div>
+              <div><p className="text-xs font-semibold uppercase tracking-wide text-orange-900/60">Payment</p><p className="mt-1 font-bold text-orange-950">{offer.waivePayment ? "Waived by the organizer" : freeWaitlistTicket ? "No ticket payment needed" : "Pay after details are submitted"}</p></div>
             </div>
           </div>}
           <details className={currentStep === 0 ? "hidden" : "mt-2 hidden text-sm sm:block"}>

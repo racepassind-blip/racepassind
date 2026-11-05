@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -1136,6 +1137,87 @@ def organizers_overview(
     if verification_status and verification_status not in {"NOT_SUBMITTED", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"}:
         raise HTTPException(status_code=422, detail="Unsupported verification status")
     return get_admin_organizers_overview(db, page=page, page_size=page_size, search=q, verification_status=verification_status, organization_id=organization_id)
+
+
+class OrganizerContactUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=320)
+    phone: str = Field(min_length=1, max_length=32)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        email = normalize_email(value)
+        if not re.fullmatch(r"[^\s@<>]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}", email):
+            raise ValueError("Enter a valid email address")
+        return email
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str) -> str:
+        return validate_required_phone(value)
+
+
+@router.put("/organizations/{organization_id}/organizer-contact")
+def update_organizer_contact(
+    organization_id: UUID,
+    payload: OrganizerContactUpdateIn,
+    admin: User = Depends(require_roles("admin")),
+    _: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    organization = db.scalar(select(Organization).where(Organization.id == organization_id).with_for_update())
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    organizer = db.scalar(
+        select(User)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .where(OrganizationMember.organization_id == organization.id, OrganizationMember.member_role == "organizer")
+        .order_by(OrganizationMember.created_at.asc(), OrganizationMember.user_id.asc())
+        .limit(1)
+        .with_for_update()
+    )
+    if organizer is None and organization.created_by:
+        organizer = db.scalar(select(User).where(User.id == organization.created_by).with_for_update())
+    if organizer is None:
+        raise HTTPException(status_code=409, detail="This organization has no organizer contact to update")
+
+    normalized_phone = normalize_phone(payload.phone)
+    email_owner = db.scalar(select(User).where(User.normalized_email == payload.email, User.id != organizer.id))
+    if email_owner is not None:
+        raise HTTPException(status_code=409, detail="This email address is already linked to another SportPass account")
+    phone_owner = db.scalar(select(User).where(User.normalized_phone == normalized_phone, User.id != organizer.id)) if normalized_phone else None
+    if phone_owner is not None:
+        raise HTTPException(status_code=409, detail="This phone number is already linked to another SportPass account")
+
+    changed_fields = []
+    if organizer.email != payload.email:
+        organizer.email = payload.email
+        organizer.normalized_email = payload.email
+        organizer.email_verified_at = None
+        changed_fields.append("email")
+    if organizer.phone != payload.phone or organizer.normalized_phone != normalized_phone:
+        organizer.phone = payload.phone
+        organizer.normalized_phone = normalized_phone
+        organizer.phone_verified_at = None
+        changed_fields.append("phone")
+    if changed_fields:
+        record_audit(
+            db,
+            actor_user_id=admin.id,
+            action="organizer_contact_updated",
+            resource_type="organization",
+            resource_id=organization.id,
+            metadata={"fields": changed_fields, "organizerUserId": str(organizer.id)},
+        )
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This contact information is already linked to another SportPass account") from exc
+
+    return {"organizationId": str(organization.id), "responsiblePerson": organizer.name, "email": organizer.email, "phone": organizer.phone}
 
 
 class DirectUpiAccessIn(BaseModel):

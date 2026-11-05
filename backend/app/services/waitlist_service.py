@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import hmac
 import logging
+from html import escape
 from threading import Event as StopEvent, Thread
 from uuid import UUID
 
@@ -14,6 +15,34 @@ from app.services.audit_service import record_audit
 from models import Event, Ticket, WaitlistEntry, Registration, EmailLog
 
 logger = logging.getLogger(__name__)
+
+
+def _waitlist_email_html(*, title: str, greeting: str, paragraphs: list[str], details: list[tuple[str, str]], action_url: str | None = None) -> str:
+    """Render a compact, escaped waitlist email with an optional action button."""
+    details_html = "".join(
+        f'<tr><td style="padding:2px 12px 2px 0;color:#667085">{escape(label)}</td><td style="padding:2px 0;font-weight:600">{escape(value)}</td></tr>'
+        for label, value in details
+    )
+    action_html = ""
+    if action_url:
+        safe_url = escape(action_url, quote=True)
+        action_html = (
+            f'<p style="margin:24px 0"><a href="{safe_url}" style="display:inline-block;background:#f97316;color:#ffffff;'
+            'padding:12px 20px;border-radius:8px;font-weight:700;text-decoration:none">Complete registration</a></p>'
+            '<p style="margin:0;color:#667085;font-size:12px;line-height:18px">This private link is for your registration only. Do not forward it.</p>'
+        )
+    paragraphs_html = "".join(f'<p style="margin:0 0 14px">{escape(paragraph)}</p>' for paragraph in paragraphs)
+    return (
+        '<!doctype html><html><body style="margin:0;background:#f6f7f9;padding:24px;font-family:Arial,sans-serif;color:#182230">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border:1px solid #e4e7ec;border-radius:12px;overflow:hidden">'
+        '<tr><td style="height:4px;background:#f97316"></td></tr><tr><td style="padding:28px">'
+        f'<p style="margin:0 0 8px;color:#f97316;font-size:13px;font-weight:700;letter-spacing:.08em">SPORTPASS INDIA</p><h1 style="margin:0 0 20px;font-size:24px;line-height:30px">{escape(title)}</h1>'
+        f'<p style="margin:0 0 18px">Hi {escape(greeting)},</p>{paragraphs_html}'
+        f'<table role="presentation" cellspacing="0" cellpadding="0" style="margin:18px 0;font-size:14px;line-height:20px">{details_html}</table>{action_html}'
+        '<p style="margin:24px 0 0;color:#667085;font-size:13px">SportPass India</p>'
+        '</td></tr></table></td></tr></table></body></html>'
+    )
 
 
 def aware(value):
@@ -224,16 +253,17 @@ def send_notifications(db, entry):
         event_date = event.start_date.strftime("%d %B %Y") if event.start_date else "To be announced"
         location = ", ".join(value for value in (event.location_name, event.city, event.state) if value) or "To be announced"
         body = (
-            f"Dear {entry.name},\n\n"
-            f"Thank you for your interest in {event.name}. We have added you to the waiting list.\n\n"
-            f"Event: {event.name}\n"
-            f"Date: {event_date}\n"
-            f"Location: {location}\n"
-            f"Waiting list number: #{entry.position}\n\n"
-            "All places are currently filled. No payment has been collected, and joining the waiting list does not guarantee a place. "
-            "If a place becomes available, we will send you a separate email with instructions and a limited time to complete registration.\n\n"
-            "Please do not make any payment unless you receive an official invitation from SportPass India.\n\n"
-            "Regards,\nSportPass India\n"
+            f"Hi {entry.name},\n\n"
+            f"You are #{entry.position} on the waiting list for {event.name}.\n"
+            f"{event_date} · {location}\n\n"
+            "No payment has been taken. A waitlist place does not guarantee entry; if a place opens, we will email you a private registration link.\n\n"
+            "SportPass India"
+        )
+        html_body = _waitlist_email_html(
+            title="You’re on the waiting list",
+            greeting=entry.name,
+            paragraphs=["We’ll email you a private registration link if a place opens. No payment has been taken."],
+            details=[("Event", event.name), ("Date", event_date), ("Location", location), ("Your position", f"#{entry.position}")],
         )
         if kind == "offer":
             url = f"{get_settings().frontend_origins[0].rstrip('/')}/checkout/{event.id}#waitlist={token_for(entry)}"
@@ -241,24 +271,32 @@ def send_notifications(db, entry):
             event_date = event.start_date.strftime("%d %B %Y") if event.start_date else "To be announced"
             location = ", ".join(value for value in (event.location_name, event.city, event.state) if value) or "To be announced"
             expiry = aware(entry.payment_due_at).strftime("%d %B %Y at %H:%M UTC")
-            payment = "Payment has been waived by the organizer, including add-ons." if entry.waive_payment else "Complete the required details, then pay the normal ticket price and any selected extras. Free tickets do not require payment."
+            ticket = db.get(Ticket, entry.ticket_id) if entry.ticket_id else None
+            if ticket and ticket.price == 0:
+                next_step = "Your ticket is free. Complete your details to confirm your place. Optional paid extras, if selected, are shown before payment."
+            elif entry.waive_payment:
+                next_step = "Payment is waived by the organizer. Complete your details to confirm your place."
+            else:
+                next_step = "Complete your details and payment to confirm your place."
             body = (
-                f"Dear {entry.name},\n\n"
-                f"Good news — a place has become available for you at {event.name}.\n\n"
-                f"Event: {event.name}\n"
-                f"Date: {event_date}\n"
-                f"Location: {location}\n"
-                f"Invitation expires: {expiry}\n\n"
-                "Complete your registration using the secure link below:\n"
-                f"{url}\n\n"
-                f"{payment}\n"
-                "Your place will be confirmed only after checkout is completed and any required payment is verified.\n\n"
-                "IMPORTANT: This invitation link is private and can be used only for your registration. Do not forward, share, or publish it. "
-                "If someone else uses the link first, your reserved place may be lost.\n\n"
-                "Regards,\nSportPass India\n"
+                f"Hi {entry.name},\n\n"
+                f"A place is available for {event.name}.\n"
+                f"{event_date} · {location}\n"
+                f"Claim by: {expiry}\n\n"
+                f"{next_step}\n\n"
+                f"Complete registration: {url}\n\n"
+                "This private link is for your registration only. Do not forward it.\n\n"
+                "SportPass India"
+            )
+            html_body = _waitlist_email_html(
+                title="Your place is available",
+                greeting=entry.name,
+                paragraphs=[next_step],
+                details=[("Event", event.name), ("Date", event_date), ("Location", location), ("Claim by", expiry)],
+                action_url=url,
             )
         result = send_email(db, recipient=entry.email, subject=subject, body=body, email_type=f"WAITLIST_{kind.upper()}",
-                            reference_type=reference, reference_id=str(entry.id), event_id=event.id)
+                            reference_type=reference, reference_id=str(entry.id), event_id=event.id, html_body=html_body)
         if result.success:
             setattr(entry, flag, True)
             entry.email_retry_after = None
@@ -307,18 +345,20 @@ def recover_once(session_factory):
 
 def start_worker(session_factory, engine):
     stop = StopEvent()
+    wake = StopEvent()
     def run():
         while not stop.is_set():
+            wake.clear()
             try:
                 with engine.connect() as lock:
                     acquired = engine.dialect.name != "postgresql" or lock.scalar(text("SELECT pg_try_advisory_xact_lock(734019825)"))
                     if acquired:
                         from app.services.cancellation_notifications import recover_notifications
-                        recover_notifications(session_factory)
                         recover_once(session_factory)
+                        recover_notifications(session_factory)
             except Exception as exc:
                 logger.warning("waitlist_worker_failed error=%s", type(exc).__name__)
-            stop.wait(30)
+            wake.wait(30)
     worker = Thread(target=run, name="waitlist-recovery", daemon=True)
     worker.start()
-    return stop, worker
+    return stop, worker, wake

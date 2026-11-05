@@ -82,6 +82,11 @@ def create_waitlist_entry(
         enforce_race_registration_limit(db, event_id=str(payload.event_id), ticket_id="waitlist", client_ip=get_client_ip(request))
         db.commit()
         entry = join_waitlist(db, payload)
+        # Wake the existing serialized sender only after the entry is committed.
+        # Persisted recovery remains the fallback if this process restarts.
+        worker = getattr(request.app.state, "waitlist_worker", None)
+        if worker is not None:
+            worker[2].set()
     except RateLimitExceeded as exc:
         db.rollback()
         raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc

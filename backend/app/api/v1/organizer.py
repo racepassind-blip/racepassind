@@ -57,7 +57,7 @@ from app.services.media_service import resolve_media_url, upload_media
 from app.services.storage_service import StorageError, StorageMetadata
 from app.services.audit_service import record_audit
 from db import get_db
-from models import CreditTopupRequest, CreditTransaction, EmailLog, Event, Organization, OrganizationMember, OrganizationPaymentDestination, OrganizationVerificationDocument, OrganizationVerificationSubmission, Refund, Registration, User, WaitlistEntry
+from models import CreditTopupRequest, CreditTransaction, EmailLog, Event, Organization, OrganizationMember, OrganizationPaymentDestination, OrganizationVerificationDocument, OrganizationVerificationSubmission, Refund, Registration, Ticket, User, WaitlistEntry
 
 router = APIRouter()
 
@@ -66,8 +66,10 @@ router = APIRouter()
 def organizer_waitlist(event_id: UUID, user: User = Depends(require_roles("organizer", "admin")), db: Session = Depends(get_db)) -> dict:
     entries = list_waitlist(db, user, event_id)
     ids = [str(item.id) for item in entries]
+    ticket_ids = {item.ticket_id for item in entries if item.ticket_id}
+    tickets = {ticket.id: ticket for ticket in db.scalars(select(Ticket).where(Ticket.id.in_(ticket_ids))).all()} if ticket_ids else {}
     sent_refs = set(db.scalars(select(EmailLog.reference_id).where(EmailLog.reference_type.in_(("waitlist_joined", "waitlist_offer")), EmailLog.reference_id.in_(ids), EmailLog.status == "sent")).all()) if ids else set()
-    return {"items": [{"id": str(item.id), "name": item.name, "email": item.email, "phone": item.phone, "position": item.position, "status": item.status, "registrationId": str(item.registration_id) if item.registration_id else None, "promotedAt": item.promoted_at, "paymentDueAt": item.payment_due_at, "waivePayment": item.waive_payment, "emailSent": str(item.id) in sent_refs or (item.offer_email_sent if item.status == "offered" else item.joined_email_sent)} for item in entries]}
+    return {"items": [{"id": str(item.id), "name": item.name, "email": item.email, "phone": item.phone, "position": item.position, "status": item.status, "ticketName": tickets[item.ticket_id].name if item.ticket_id in tickets else None, "ticketPricePaise": tickets[item.ticket_id].price if item.ticket_id in tickets else None, "registrationId": str(item.registration_id) if item.registration_id else None, "promotedAt": item.promoted_at, "paymentDueAt": item.payment_due_at, "waivePayment": item.waive_payment, "emailSent": str(item.id) in sent_refs or (item.offer_email_sent if item.status == "offered" else item.joined_email_sent)} for item in entries]}
 
 
 class WaitlistPromotionIn(BaseModel):
@@ -149,23 +151,29 @@ def organizer_cancel_waitlist(entry_id: UUID, user: User = Depends(require_roles
 
 
 @router.post("/waitlist/{entry_id}/promote")
-def organizer_promote_waitlist(entry_id: UUID, payload: WaitlistPromotionIn, user: User = Depends(require_roles("organizer", "admin")), _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
+def organizer_promote_waitlist(entry_id: UUID, payload: WaitlistPromotionIn, request: Request, user: User = Depends(require_roles("organizer", "admin")), _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
     try:
         entry = promote_waitlist_entry(db, user, entry_id, waive_payment=payload.waive_payment)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    return {"waitlistEntryId": str(entry.id), "status": entry.status, "expiresAt": entry.payment_due_at, "waivePayment": entry.waive_payment, "emailStatus": "queued"}
+    worker = getattr(request.app.state, "waitlist_worker", None)
+    if worker is not None:
+        worker[2].set()
+    return {"waitlistEntryId": str(entry.id), "status": entry.status, "expiresAt": entry.payment_due_at, "waivePayment": entry.waive_payment, "emailStatus": "sending" if worker is not None else "queued"}
 
 
 @router.post("/waitlist/{entry_id}/resend")
-def organizer_resend_waitlist(entry_id: UUID, user: User = Depends(require_roles("organizer", "admin")), _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
+def organizer_resend_waitlist(entry_id: UUID, request: Request, user: User = Depends(require_roles("organizer", "admin")), _: None = Depends(require_csrf), db: Session = Depends(get_db)) -> dict:
     try:
         entry = resend_offer(db, user, entry_id)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    return {"waitlistEntryId": str(entry.id), "status": entry.status, "expiresAt": entry.payment_due_at, "waivePayment": entry.waive_payment, "emailStatus": "queued"}
+    worker = getattr(request.app.state, "waitlist_worker", None)
+    if worker is not None:
+        worker[2].set()
+    return {"waitlistEntryId": str(entry.id), "status": entry.status, "expiresAt": entry.payment_due_at, "waivePayment": entry.waive_payment, "emailStatus": "sending" if worker is not None else "queued"}
 
 VERIFICATION_DOCUMENT_TYPES = {
     "BUSINESS_REGISTRATION", "GST_CERTIFICATE", "UDYAM_CERTIFICATE",

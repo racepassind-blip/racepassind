@@ -367,6 +367,7 @@ def stop_cashfree_recovery() -> None:
     waitlist = getattr(app.state, "waitlist_worker", None)
     if waitlist:
         waitlist[0].set()
+        waitlist[2].set()
         waitlist[1].join(timeout=2)
     recovery = getattr(app.state, "cashfree_recovery", None)
     if recovery:
