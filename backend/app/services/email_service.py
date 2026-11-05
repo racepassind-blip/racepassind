@@ -34,9 +34,21 @@ from sqlalchemy.orm import Session
 
 from app.services.audit_service import record_audit
 from app.services.gmail_api_service import GmailDeliveryError, gmail_api_configured, send_gmail_message
+from app.services.resend_service import ResendDeliveryError, resend_api_configured, send_resend_message
 from models import CommunicationConfig, EmailLog, Event, Registration, REFUND_STATUS_REFUNDED
 
 logger = logging.getLogger(__name__)
+
+
+def _email_provider_ready() -> bool:
+    return resend_api_configured() or gmail_api_configured()
+
+
+def _send_provider_message(message: MIMEMultipart) -> None:
+    if resend_api_configured():
+        send_resend_message(message)
+    else:
+        send_gmail_message(message)
 
 # Email limits (per 24-hour rolling window)
 EMAIL_WARNING_LIMIT = 470
@@ -258,10 +270,10 @@ def send_email(
     sender_name = config_data.get("sender_name", "")
     gmail_address = config_data.get("gmail_address", "")
 
-    if not sender_name or not gmail_address or not gmail_api_configured():
+    if not sender_name or (not gmail_address and not resend_api_configured()) or not _email_provider_ready():
         logger.warning(
-            "Email configuration incomplete: sender_name_present=%s gmail_address_present=%s gmail_oauth_configured=%s",
-            bool(sender_name), bool(gmail_address), gmail_api_configured(),
+            "Email configuration incomplete: sender_name_present=%s gmail_address_present=%s gmail_oauth_configured=%s resend_configured=%s",
+            bool(sender_name), bool(gmail_address), gmail_api_configured(), resend_api_configured(),
         )
         log = _get_or_create_email_log(
             db,
@@ -278,7 +290,7 @@ def send_email(
         return SendEmailResult(
             success=False,
             status="FAILED",
-            message="Gmail credentials not configured",
+            message="Email provider credentials not configured",
             email_log=log,
         )
 
@@ -319,7 +331,7 @@ def send_email(
             part.add_header("Content-Disposition", "attachment", filename=filename)
             msg.attach(part)
 
-        send_gmail_message(msg)
+        _send_provider_message(msg)
 
         # Mark as sent
         log.status = "sent"
@@ -339,7 +351,7 @@ def send_email(
             email_log=log,
         )
 
-    except GmailDeliveryError as exc:
+    except (GmailDeliveryError, ResendDeliveryError) as exc:
         log.status = "failed"
         log.attempted_at = attempted_at
         log.failure_reason = exc.reason
@@ -465,10 +477,10 @@ def _deliver_existing_log(db: Session, email_log: EmailLog) -> SendEmailResult:
     config_data = config.configuration or {}
     sender_name = config_data.get("sender_name", "")
     gmail_address = config_data.get("gmail_address", "")
-    if not sender_name or not gmail_address or not gmail_api_configured():
+    if not sender_name or (not gmail_address and not resend_api_configured()) or not _email_provider_ready():
         email_log.failure_reason = FAILURE_REASON_AUTH_FAILED
         db.commit()
-        return SendEmailResult(False, "PENDING_LIMIT", "Gmail API credentials not configured", email_log)
+        return SendEmailResult(False, "PENDING_LIMIT", "Email provider credentials not configured", email_log)
 
     attempted_at = dt.datetime.now(dt.timezone.utc)
 
@@ -621,7 +633,7 @@ def _deliver_existing_log(db: Session, email_log: EmailLog) -> SendEmailResult:
         email_log.status = "pending"
         email_log.attempted_at = attempted_at
         db.commit()
-        send_gmail_message(msg)
+        _send_provider_message(msg)
 
         email_log.status = "sent"
         email_log.attempted_at = attempted_at
@@ -629,7 +641,7 @@ def _deliver_existing_log(db: Session, email_log: EmailLog) -> SendEmailResult:
         db.commit()
         return SendEmailResult(True, "SENT", "Email sent successfully", email_log)
 
-    except GmailDeliveryError as exc:
+    except (GmailDeliveryError, ResendDeliveryError) as exc:
         safe_retry = exc.reason in {FAILURE_REASON_AUTH_FAILED, "PROVIDER_LIMIT_REACHED", "API_NOT_ENABLED"}
         email_log.status = "pending_limit" if safe_retry else "failed"
         email_log.attempted_at = attempted_at

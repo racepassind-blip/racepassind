@@ -83,6 +83,8 @@ class Settings:
     gmail_oauth_client_id: str | None = field(default=None, repr=False)
     gmail_oauth_client_secret: str | None = field(default=None, repr=False)
     gmail_oauth_refresh_token: str | None = field(default=None, repr=False)
+    resend_api_key: str | None = field(default=None, repr=False)
+    resend_from_email: str | None = None
     ticket_signing_secret: str | None = field(default=None, repr=False)
     storage_mode: str = "s3"
     storage_endpoint: str | None = field(default=None, repr=False)
@@ -138,6 +140,8 @@ class Settings:
             gmail_oauth_client_id=os.getenv("GMAIL_OAUTH_CLIENT_ID"),
             gmail_oauth_client_secret=os.getenv("GMAIL_OAUTH_CLIENT_SECRET"),
             gmail_oauth_refresh_token=os.getenv("GMAIL_OAUTH_REFRESH_TOKEN"),
+            resend_api_key=os.getenv("RESEND_API_KEY"),
+            resend_from_email=os.getenv("RESEND_FROM_EMAIL"),
             ticket_signing_secret=os.getenv("TICKET_SIGNING_SECRET"),
             storage_mode=os.getenv("STORAGE_MODE", "s3").strip().lower(),
             storage_endpoint=os.getenv("STORAGE_ENDPOINT"),

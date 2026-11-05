@@ -251,9 +251,10 @@ an order. Verified late payments for cancelled orders require payment review.
   centralized email/content services and email logs.
 - Organizer event announcements support draft/published/scheduled/pinned
   states, public display, recipient targeting, and optional Web Push delivery.
-- Gmail credentials/app passwords are encrypted at rest with the configured
-  Fernet key. Provider credentials, tokens, cookies, payment references, and
-  participant payloads must never be logged.
+- Resend is the primary email provider when `RESEND_API_KEY` and a verified
+  `RESEND_FROM_EMAIL` are configured; Gmail remains an explicit fallback for
+  deployments that have not migrated. Provider credentials, tokens, cookies,
+  payment references, and participant payloads must never be logged.
 - Background work is currently lightweight/in-process (including Cashfree
   recovery and selected email work). Do not make correctness depend on an
   in-memory queue; use persisted state and idempotent recovery when adding
