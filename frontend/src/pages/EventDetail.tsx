@@ -11,7 +11,10 @@ import { usePublicNumberList } from "@/hooks/useAllocations";
 import { usePublicRaceResults } from "@/hooks/useRaceTimeResults";
 import { apiRequest } from "@/lib/api";
 import { createWhatsAppUrl, WHATSAPP_MESSAGES } from "@/lib/whatsapp";
+import { formatBirthDateRange } from "@/lib/age-categories";
 import { EventNavigation } from "@/components/EventNavigation";
+import { AgeCategoryHelper } from "@/components/AgeCategoryHelper";
+import { EventLoading } from "@/components/EventLoading";
 import {
   Calendar,
   MapPin,
@@ -89,9 +92,7 @@ const EventDetail = () => {
   if (isLoading) {
     return (
       <Layout>
-        <div className="mx-auto max-w-7xl px-4 py-20 text-center">
-          <p className="text-muted-foreground">Loading event…</p>
-        </div>
+        <EventLoading />
       </Layout>
     );
   }
@@ -368,16 +369,22 @@ const EventDetail = () => {
               {allTiersSoldOut && !registrationClosed && <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-3.5 text-sm text-amber-950"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm"><Bell className="h-4 w-4" /></span><div><p className="font-semibold">Registration is full</p><p className="mt-0.5 leading-5 text-amber-950/75">{waitlistAvailable ? "Join the waitlist below and we’ll let you know if a place opens." : "No entries are currently available."}</p></div></div></div>}
 
               <div className="space-y-4 p-4 sm:p-5">
+                <AgeCategoryHelper eventDate={event.date} categories={event.tiers.map((tier) => ({ name: tier.categoryName ?? tier.name, categoryId: tier.categoryId, ageMin: tier.ageMin, ageMax: tier.ageMax }))} />
                 {totalTickets >= MAX_TICKETS_PER_TRANSACTION && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {MAX_TICKETS_PER_TRANSACTION} tickets reached for this transaction.</p>}
                 <div className="event-ticket-list space-y-3">
                   {event.tiers.map((tier) => {
                     const qty = quantities[tier.id] || 0;
                     const soldOut = tier.available <= 0;
+                    const eligibleDob = tier.ageMin != null || tier.ageMax != null
+                      ? formatBirthDateRange(event.date, { name: tier.categoryName ?? tier.name, ageMin: tier.ageMin, ageMax: tier.ageMax })
+                      : null;
                     return <div key={tier.id} className={`event-tier rounded-lg border p-3.5 transition-colors sm:p-4 ${qty > 0 ? "event-tier--selected border-primary bg-primary/[0.04]" : "bg-background hover:border-primary/40"}`}>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0"><div className="flex items-center gap-2"><h3 className="font-bold leading-5">{tier.name}</h3>{qty > 0 && <span className="event-tier__check flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-3 w-3" /></span>}</div>{tier.description && <p className="mt-1 text-xs leading-5 text-muted-foreground">{tier.description}</p>}</div>
                         <span className="shrink-0 text-lg font-extrabold text-primary">{tier.price === 0 ? "Free" : formatPaise(tier.price * 100)}</span>
                       </div>
+
+                      {eligibleDob && <p className="mt-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-950"><strong className="text-sky-800">Age eligibility:</strong> born {eligibleDob}</p>}
 
                       {tier.entryType === "team" && <p className="mt-3 rounded-lg bg-muted/60 px-3 py-2 text-xs leading-5 text-muted-foreground">One ticket registers one team{tier.teamSizeMin && tier.teamSizeMax ? ` of ${tier.teamSizeMin}–${tier.teamSizeMax} members` : ""}.</p>}
 

@@ -19,6 +19,11 @@ class TicketTierOut(BaseModel):
     participantsPerEntry: int = 1
     teamSizeMin: int | None = None
     teamSizeMax: int | None = None
+    # Public eligibility guidance for age-constrained categories.
+    categoryId: UUID | None = None
+    categoryName: str | None = None
+    ageMin: int | None = None
+    ageMax: int | None = None
 
 
 class OrganizerInfoOut(BaseModel):

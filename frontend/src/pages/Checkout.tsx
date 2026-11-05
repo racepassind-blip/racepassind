@@ -18,6 +18,7 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { scrollToTop } from "@/lib/scroll";
 import { computeSportPassFeePaise, formatPaise } from "@/lib/platform-fee";
 import { launchCashfree } from "@/lib/cashfree";
+import { ageOnDate, formatBirthDateRange, matchingAgeCategories, type AgeCategoryRule } from "@/lib/age-categories";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 type ResponseValue = string | boolean;
@@ -32,15 +33,6 @@ type RiderDraft = {
 };
 
 type RegistrationMode = "account" | "guest";
-
-function ageOnEventDate(dateOfBirth: string, eventDate: string): number | null {
-  const birth = new Date(`${dateOfBirth}T00:00:00`);
-  const event = new Date(`${eventDate}T00:00:00`);
-  if (Number.isNaN(birth.getTime()) || Number.isNaN(event.getTime())) return null;
-  return event.getFullYear() - birth.getFullYear() - (
-    event.getMonth() < birth.getMonth() || (event.getMonth() === birth.getMonth() && event.getDate() < birth.getDate()) ? 1 : 0
-  );
-}
 
 function requireDateOfBirthField(fields: ParticipantFieldConfig[], enabled: boolean): ParticipantFieldConfig[] {
   if (!enabled) return fields;
@@ -301,6 +293,17 @@ const Checkout = () => {
 
   const checkoutReturnPath = `${location.pathname}${location.search}`;
   const effectiveRegistrationMode = isParticipant ? "account" : registrationMode;
+  const ageCategories = useMemo<AgeCategoryRule[]>(() => {
+    const seen = new Set<string>();
+    return (event?.tiers ?? []).flatMap((tier) => {
+      if (!tier.categoryName || (tier.ageMin == null && tier.ageMax == null)) return [];
+      const key = tier.categoryId ?? tier.categoryName;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ name: tier.categoryName, categoryId: tier.categoryId, ageMin: tier.ageMin, ageMax: tier.ageMax }];
+    });
+  }, [event]);
+  const hasAgeCategories = ageCategories.length > 0;
   const fields = useMemo(() => {
     let configured = event?.fieldConfig?.fields?.length
       ? [...event.fieldConfig.fields].sort((a, b) => a.order - b.order) : FALLBACK_FIELDS;
@@ -309,22 +312,22 @@ const Checkout = () => {
         ? configured.map((field) => field.id === "email" ? { ...field, required: true } : field)
         : [...configured, { id: "email", label: "Email", type: "email", required: true, predefined: true, order: configured.length + 1 }];
     }
-    const withDateOfBirth = requireDateOfBirthField(configured, Boolean(event?.allowUnder18));
+    const withDateOfBirth = requireDateOfBirthField(configured, Boolean(event?.allowUnder18 || hasAgeCategories));
     if (event?.paymentCollectionMethod !== "CASHFREE_MANAGED") return withDateOfBirth;
     if (withDateOfBirth.some((field) => field.id === "phone")) {
       return withDateOfBirth.map((field) => field.id === "phone" ? { ...field, required: true } : field);
     }
     return [...withDateOfBirth, { id: "phone", label: "Phone", type: "phone" as const,
       required: true, predefined: true, order: configured.length + 1 }];
-  }, [event]);
+  }, [event, hasAgeCategories]);
   // Team two-section config (present only for team-format events)
   const mainRegistrantFields = useMemo(
-    () => event?.fieldConfig?.main_registrant_fields ? requireDateOfBirthField([...event.fieldConfig.main_registrant_fields].sort((a, b) => a.order - b.order), Boolean(event.allowUnder18)) : [],
-    [event],
+    () => event?.fieldConfig?.main_registrant_fields ? requireDateOfBirthField([...event.fieldConfig.main_registrant_fields].sort((a, b) => a.order - b.order), Boolean(event.allowUnder18 || hasAgeCategories)) : [],
+    [event, hasAgeCategories],
   );
   const teamParticipantFields = useMemo(
-    () => event?.fieldConfig?.participant_fields ? requireDateOfBirthField([...event.fieldConfig.participant_fields].sort((a, b) => a.order - b.order), Boolean(event.allowUnder18)) : [],
-    [event],
+    () => event?.fieldConfig?.participant_fields ? requireDateOfBirthField([...event.fieldConfig.participant_fields].sort((a, b) => a.order - b.order), Boolean(event.allowUnder18 || hasAgeCategories)) : [],
+    [event, hasAgeCategories],
   );
   const addons = useMemo(() => event?.addonConfig?.addons ?? [], [event]);
   const selectedTiers = useMemo(() => (event?.tiers ?? []).filter((tier) => cart.some((line) => line.ticketId === tier.id)), [cart, event]);
@@ -602,7 +605,7 @@ const Checkout = () => {
     event?.allowUnder18
       ? riders.filter((rider) => {
         const dateOfBirth = rider.responses.date_of_birth;
-        return typeof dateOfBirth === "string" && ageOnEventDate(dateOfBirth, event.date) !== null && ageOnEventDate(dateOfBirth, event.date)! < 18;
+        return typeof dateOfBirth === "string" && ageOnDate(dateOfBirth, event.date) !== null && ageOnDate(dateOfBirth, event.date)! < 18;
       }).map((rider) => rider.key)
       : [],
   ), [event, riders]);
@@ -893,14 +896,38 @@ const Checkout = () => {
       toast.success("SportPass ID copied for your UPI message");
     }
   };
+  const ageSuggestion = (rider: RiderDraft, dateOfBirth: ResponseValue | undefined) => {
+    if (!event || typeof dateOfBirth !== "string" || !dateOfBirth || !hasAgeCategories) return null;
+    if (ageOnDate(dateOfBirth, event.date) === null) return <p role="status" className="text-sm text-destructive">Enter a valid date of birth that is not in the future.</p>;
+    const matches = matchingAgeCategories(dateOfBirth, event.date, ageCategories);
+    if (matches.length === 0) {
+      return <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">This DOB does not match any configured age category. Please check the date or choose a different event entry.</p>;
+    }
+    const selectedTier = tierById.get(rider.ticketId);
+    const selectedCategory = selectedTier?.categoryName ?? selectedTier?.name;
+    const selectedCategoryMatches = matches.some((category) => (
+      selectedTier?.categoryId && category.categoryId
+        ? selectedTier.categoryId === category.categoryId
+        : selectedCategory === category.name
+    ));
+    return <p role="status" className={`rounded-md border px-3 py-2 text-xs leading-5 ${selectedCategoryMatches ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-sky-200 bg-sky-50 text-sky-950"}`}>
+      <strong>{selectedCategoryMatches ? "Selected entry matches your age:" : "Matching age categories:"}</strong> {matches.map((category) => category.name).join(", ")}
+      {!selectedCategoryMatches && selectedCategory && <span className="block mt-0.5 text-sky-900/80">You selected {selectedCategory}. {selectedTier?.ageMin != null || selectedTier?.ageMax != null ? "This entry does not match your age. Return to the event to choose a matching entry." : "This entry has no configured age limit."}</span>}
+      <span className={`block mt-0.5 ${selectedCategoryMatches ? "text-emerald-900/75" : "text-sky-900/75"}`}>Eligible DOB: {matches.map((category) => formatBirthDateRange(event.date, category)).join(" · ")}</span>
+    </p>;
+  };
+
   const fieldInput = (rider: RiderDraft, field: ParticipantFieldConfig) => {
     const value = rider.responses[field.id];
-    if (field.type === "select" || field.type === "dropdown" || field.type === "yes_no") {
-      const options = field.type === "yes_no" ? ["Yes", "No"] : field.options ?? [];
-      const selectValue = value === undefined ? "" : field.type === "yes_no" ? value === true ? "Yes" : "No" : String(value);
-      return <Select value={selectValue} onValueChange={(next) => updateResponse(rider.key, field, field.type === "yes_no" ? next === "Yes" : next)}><SelectTrigger><SelectValue placeholder="Select an option" /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select>;
-    }
-    return <Input type={field.type === "email" ? "email" : field.type === "date" ? "date" : field.type === "number" ? "number" : "text"} value={value === undefined ? "" : String(value)} onChange={(e) => updateResponse(rider.key, field, e.target.value)} placeholder={field.type === "phone" ? "+91 98765 43210" : undefined} />;
+    const input = field.type === "select" || field.type === "dropdown" || field.type === "yes_no"
+      ? (() => {
+        const options = field.type === "yes_no" ? ["Yes", "No"] : field.options ?? [];
+        const selectValue = value === undefined ? "" : field.type === "yes_no" ? value === true ? "Yes" : "No" : String(value);
+        return <Select value={selectValue} onValueChange={(next) => updateResponse(rider.key, field, field.type === "yes_no" ? next === "Yes" : next)}><SelectTrigger><SelectValue placeholder="Select an option" /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select>;
+      })()
+      : <Input type={field.type === "email" ? "email" : field.type === "date" ? "date" : field.type === "number" ? "number" : "text"} value={value === undefined ? "" : String(value)} onChange={(e) => updateResponse(rider.key, field, e.target.value)} placeholder={field.type === "phone" ? "+91 98765 43210" : undefined} />;
+    if (field.id === "date_of_birth") return <div className="min-w-0 space-y-2 [&_input]:h-12 [&_input]:min-w-0 [&_input]:max-w-full [&_input]:text-base">{input}{ageSuggestion(rider, value)}</div>;
+    return input;
   };
   const renderFieldGrid = (rider: RiderDraft, groupFields: ParticipantFieldConfig[]) => groupFields.length > 0 && <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">{groupFields.map((field) => <div key={field.id} className={`space-y-2 sm:space-y-1.5 ${field.id === "full_name" || field.id.startsWith("custom_") ? "sm:col-span-2" : ""}`}><Label>{field.label}{field.required ? " *" : ""}</Label>{fieldInput(rider, field)}</div>)}</div>;
 

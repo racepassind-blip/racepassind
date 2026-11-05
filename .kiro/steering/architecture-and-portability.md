@@ -30,6 +30,9 @@ Public capabilities include event discovery/search, event detail, checkout,
 confirmation/ticket retrieval, public announcements, public number lists, race
 results, tournament standings, and the merchandise storefront. Public routes
 must not expose private participant, organizer, admin, payment, or storage data.
+The public web origin is canonically `https://sportpassindia.com`; public SEO
+signals and sitemap entries use that origin, while HTTP and `www` variants are
+edge redirects and are not expected to be indexed.
 
 The `/workflows` and FFS surfaces are a separate product/workflow prototype.
 Their demo registration, submissions, comments, and messages are intentionally
@@ -75,6 +78,16 @@ Keep these capabilities compatible when changing shared models or APIs:
   capacity, waitlists, categories, age/gender constraints, individual/team
   entries, configurable registration fields, add-ons, discount codes, waivers,
   and event feature gating.
+- Age-constrained categories use inclusive age-at-event bounds. Organizer setup
+  shows the equivalent inclusive date-of-birth window, and public checkout may
+  recommend matching categories after DOB entry. DOB guidance is advisory UI,
+  while the backend remains authoritative and rejects missing or ineligible DOB
+  values for a selected age-constrained category.
+- A public, mobile-friendly DOB helper appears before ticket selection when
+  age rules exist. It lists all matching age categories without automatically
+  selecting tickets or asserting gender/other eligibility. DOB stays in local
+  component state. Future DOBs are invalid. Maximum age is inclusive: a strict
+  Under 18 category must use maximum age 17.
 - Paid-event tooling is feature-gated from event pricing and payment readiness;
   an admin can explicitly override event feature access. An override must not
   silently change ticket prices, payment methods, organizer verification, or

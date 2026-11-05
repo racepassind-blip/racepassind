@@ -113,6 +113,29 @@ function MarketingAttribution() {
   return null;
 }
 
+function PublicCanonical() {
+  const location = useLocation();
+
+  useEffect(() => {
+    const indexablePath = location.pathname === "/"
+      || ["/events", "/merchandise", "/organizers", "/our-story", "/terms-of-service", "/terms-and-conditions", "/privacy-policy"].includes(location.pathname)
+      || /^\/event\/[^/]+$/.test(location.pathname);
+    const existing = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!indexablePath) {
+      existing?.remove();
+      return;
+    }
+    const canonical = `https://sportpassindia.com${location.pathname === "/" ? "/" : location.pathname}`;
+    const link = existing ?? document.head.appendChild(document.createElement("link"));
+    link.rel = "canonical";
+    link.href = canonical;
+    const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) ogUrl.content = canonical;
+  }, [location.pathname]);
+
+  return null;
+}
+
 function VisitorTelemetry() {
   const location = useLocation();
 
@@ -187,6 +210,7 @@ const App = () => (
       <GlobalLoadingIndicator />
       <BrowserRouter>
         <MarketingAttribution />
+        <PublicCanonical />
         <MotionObserver />
         <AuthProvider>
           <ScrollToTop />

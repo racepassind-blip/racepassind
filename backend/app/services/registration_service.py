@@ -24,6 +24,7 @@ from app.services.checkout_payments import PaymentMode, PaymentPlan, ensure_paym
 from app.config import get_settings
 from app.services.organizer_payment_security import assert_paid_event_available
 from app.services.registration_config_service import calculate_registration_total, normalize_event_configs, waiver_acceptance_field, pickup_point_field, PICKUP_POINT_FIELD_ID
+from app.services.age_category_service import validate_category_members
 from app.services.platform_fee_service import compute_participant_pricing
 from app.services.credit_service import CREDIT_CHARGEABLE_PAYMENT_GATEWAYS, CreditValidationError, debit_credits, CREDIT_REGISTRATION_DEBIT
 from app.services.ticket_service import serialize_ticket, ticket_token_for_registration
@@ -497,6 +498,7 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
     except ValueError:
         raise
     minor_indexes = _validate_minor_requirements(event, [responses], user_id=user_id)
+    validate_category_members(ticket.category, event.start_date.date() if event.start_date else utc_now().date(), [responses])
     amount_paise = computed_total["totalPaise"]
     if event.approval_required and not responses.get("email"):
         raise ValueError("Email is required for organizer approval and ticket notifications")
@@ -2034,6 +2036,7 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
                 computed_total = member_total
         assert computed_total is not None
         minor_indexes = _validate_minor_requirements(event, member_responses, user_id=user_id)
+        validate_category_members(ticket.category, event.start_date.date() if event.start_date else utc_now().date(), member_responses)
         computed_total["fieldConfig"] = field_config
         computed_total["addonConfig"] = addon_config
         _snapshot_registration_terms(computed_total, event)
@@ -2252,6 +2255,7 @@ def create_manual_registration(db: Session, user, payload, *, idempotency_key: s
     # parent. Keep minor registrations on the public checkout flow so the
     # guardian is the person who makes the declaration.
     minor_indexes = _validate_minor_requirements(event, member_responses, user_id=None)
+    validate_category_members(ticket.category, event.start_date.date() if event.start_date else utc_now().date(), member_responses)
     if minor_indexes:
         raise ValueError("Under-18 registrations must be completed by a parent or legal guardian through public checkout")
     responses = member_responses[0]

@@ -63,6 +63,10 @@ def _public_event(event: Event, storage=None, *, fee_percentage_basis_points: in
             "participantsPerEntry": category.participants_per_entry if category is not None else 1,
             "teamSizeMin": category.team_size_min if category is not None else None,
             "teamSizeMax": category.team_size_max if category is not None else None,
+            "categoryId": category.id if category is not None else None,
+            "categoryName": category.name if category is not None else None,
+            "ageMin": category.age_min if category is not None else None,
+            "ageMax": category.age_max if category is not None else None,
         }
         for category_name, category, ticket in ordered_tickets
     ]

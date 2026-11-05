@@ -18,6 +18,21 @@ Use this document when SportPass India is unavailable, slow, or a database recov
 
 ## Uptime monitoring
 
+### Canonical public host
+
+The canonical public host is `https://sportpassindia.com`. Cloudflare must keep
+these three one-hop redirects in place, preserving the path:
+
+- `http://sportpassindia.com/*` → `https://sportpassindia.com/$1`
+- `http://www.sportpassindia.com/*` → `https://sportpassindia.com/$1`
+- `https://www.sportpassindia.com/*` → `https://sportpassindia.com/$1`
+
+The frontend publishes a canonical link, a `robots.txt` sitemap declaration,
+and `sitemap.xml` using the apex HTTPS host. Search Console may still list the
+HTTP and `www` URLs under **Page with redirect**; that is an expected exclusion
+for non-canonical URLs. Inspect the HTTPS apex target when checking
+indexability.
+
 Keep both UptimeRobot monitors enabled at a **5-minute** interval:
 
 1. `SportPass India — Website` → `https://sportpassindia.com/`

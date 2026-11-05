@@ -786,3 +786,25 @@ button.bg-emerald-600:hover {
     animation: none;
   }
 }
+@keyframes event-loading-lap {
+  to { stroke-dashoffset: -100; }
+}
+
+@keyframes event-loading-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.event-loading-lap { animation: event-loading-lap 1.8s linear infinite; }
+.event-loading-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, hsl(var(--background) / .4) 50%, transparent 80%);
+  animation: event-loading-sweep 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-loading-lap, .event-loading-surface::after { animation: none; }
+  .event-loading-surface::after { display: none; }
+}

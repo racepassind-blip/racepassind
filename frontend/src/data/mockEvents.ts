@@ -13,6 +13,10 @@ export interface TicketTier {
   participantsPerEntry?: number;
   teamSizeMin?: number | null;
   teamSizeMax?: number | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  ageMin?: number | null;
+  ageMax?: number | null;
 }
 
 export type ParticipantFieldType = "text" | "email" | "phone" | "date" | "select" | "number" | "dropdown" | "yes_no";

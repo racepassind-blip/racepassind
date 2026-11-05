@@ -342,6 +342,8 @@ def _validate_registration_window(payload: OrganizerEventCreateV1 | OrganizerEve
     for category in payload.categories:
         if category.age_min is not None and category.age_max is not None and category.age_max < category.age_min:
             raise HTTPException(status_code=422, detail="Category age_max must be greater than or equal to age_min")
+        if category.age_min is not None and category.age_min < 18 and payload.allow_under_18 is False:
+            raise HTTPException(status_code=422, detail="Enable participants under 18 before adding an age category below 18")
         for ticket in category.tickets:
             if ticket.sale_start and ticket.sale_end and ticket.sale_end <= ticket.sale_start:
                 raise HTTPException(status_code=422, detail="Ticket sale_end must be after sale_start")
