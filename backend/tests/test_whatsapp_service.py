@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 
@@ -19,3 +20,70 @@ def test_whatsapp_client_requires_outbound_credentials() -> None:
     configured = replace(get_settings(), whatsapp_access_token=None, whatsapp_phone_number_id=None)
     with pytest.raises(WhatsAppNotConfigured):
         WhatsAppCloudClient(configured)
+
+
+def test_ticket_template_request_includes_document_header_and_reference() -> None:
+    configured = replace(
+        get_settings(),
+        whatsapp_access_token="token",
+        whatsapp_phone_number_id="phone-number-id",
+        whatsapp_ticket_template_name="sportpass_ticket",
+        whatsapp_ticket_template_language="en_US",
+    )
+    client = WhatsAppCloudClient(configured)
+    with patch.object(client, "_request", return_value={"messages": [{"id": "wamid.test"}]}) as request:
+        result = client.send_ticket_template(
+            recipient="9876543210",
+            media_id="media.test",
+            filename="ticket.pdf",
+            reference="SPE-ABC123",
+        )
+
+    assert result["messages"][0]["id"] == "wamid.test"
+    body = request.call_args.kwargs["json_body"]
+    assert body["type"] == "template"
+    assert body["to"] == "919876543210"
+    assert body["template"]["name"] == "sportpass_ticket"
+    assert body["template"]["components"][0]["parameters"][0]["document"] == {
+        "id": "media.test",
+        "filename": "ticket.pdf",
+    }
+    assert body["template"]["components"][1]["parameters"] == [{"type": "text", "text": "SPE-ABC123"}]
+
+
+def test_ticket_template_requires_approved_template_configuration() -> None:
+    configured = replace(
+        get_settings(),
+        whatsapp_access_token="token",
+        whatsapp_phone_number_id="phone-number-id",
+        whatsapp_ticket_template_name=None,
+    )
+    client = WhatsAppCloudClient(configured)
+    with pytest.raises(WhatsAppNotConfigured, match="WHATSAPP_TICKET_TEMPLATE_NAME"):
+        client.send_ticket_template(
+            recipient="9876543210",
+            media_id="media.test",
+            filename="ticket.pdf",
+            reference="SPE-ABC123",
+        )
+
+
+def test_text_template_request_omits_components_when_template_has_no_variables() -> None:
+    configured = replace(
+        get_settings(),
+        whatsapp_access_token="token",
+        whatsapp_phone_number_id="phone-number-id",
+    )
+    client = WhatsAppCloudClient(configured)
+    with patch.object(client, "_request", return_value={"messages": [{"id": "wamid.test"}]}) as request:
+        client.send_template(
+            recipient="9876543210",
+            template_name="3p_direct_integration_test_template",
+            language="en_US",
+        )
+
+    body = request.call_args.kwargs["json_body"]
+    assert body["template"] == {
+        "name": "3p_direct_integration_test_template",
+        "language": {"code": "en_US"},
+    }

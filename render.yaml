@@ -69,6 +69,15 @@ services:
         value: v23.0
       - key: WHATSAPP_DEFAULT_COUNTRY_CODE
         value: "91"
+      # Must be an approved Meta utility template with a document header and
+      # one body variable containing the registration reference.
+      - key: WHATSAPP_TICKET_TEMPLATE_NAME
+        sync: false
+      - key: WHATSAPP_TICKET_TEMPLATE_LANGUAGE
+        value: en_US
+      # Temporary protected diagnostic template; remove after ticket-template QA.
+      - key: WHATSAPP_TEST_TEMPLATE_NAME
+        sync: false
       # Session authentication is protected by secure cookies; admins enroll MFA.
       - key: ADMIN_MFA_ENABLED
         value: "true"

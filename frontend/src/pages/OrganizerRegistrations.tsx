@@ -1038,11 +1038,15 @@ const OrganizerRegistrations = () => {
   const sendWhatsAppTicket = async (registration: OrganizerRegistration) => {
     setWhatsappTicketId(registration.id);
     try {
-      await apiRequest<{ status: string; messageId: string | null }>(
+      const result = await apiRequest<{ status: string; messageId: string | null }>(
         `/whatsapp/registrations/${registration.id}/ticket`,
         { method: "POST", timeoutMs: 60_000 },
       );
-      toast.success("Ticket sent through WhatsApp.");
+      if (result.status === "accepted") {
+        toast.info("WhatsApp accepted the ticket; delivery status will follow shortly.");
+      } else {
+        toast.info("WhatsApp is processing the ticket.");
+      }
     } catch (sendError) {
       toast.error(sendError instanceof Error ? sendError.message : "Could not send the WhatsApp ticket");
     } finally {

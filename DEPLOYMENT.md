@@ -40,7 +40,29 @@ STORAGE_BUCKET=<private bucket>
 STORAGE_REGION=<region or auto>
 STORAGE_ACCESS_KEY=<secret-managed access key>
 STORAGE_SECRET_KEY=<secret-managed secret key>
+
+# WhatsApp Cloud API
+WHATSAPP_WEBHOOK_VERIFY_TOKEN=<random webhook verification token>
+WHATSAPP_APP_SECRET=<Meta app secret>
+WHATSAPP_ACCESS_TOKEN=<secret-managed Meta access token>
+WHATSAPP_PHONE_NUMBER_ID=<Meta WhatsApp phone-number ID>
+WHATSAPP_GRAPH_API_VERSION=v23.0
+WHATSAPP_DEFAULT_COUNTRY_CODE=91
+WHATSAPP_TICKET_TEMPLATE_NAME=sportpass_ticket
+WHATSAPP_TICKET_TEMPLATE_LANGUAGE=en_US
 ```
+
+The ticket template must be approved in Meta before the backend is enabled. Create
+the utility template with the name and language configured above, a document
+header, and exactly one body variable for the registration reference, for example:
+`Your SportPass India ticket is attached. Registration reference: {{1}}`.
+
+In Meta App Dashboard → WhatsApp → Configuration, set the callback URL to
+`https://<backend-origin>/api/v1/whatsapp/webhook`, use the exact
+`WHATSAPP_WEBHOOK_VERIFY_TOKEN`, and subscribe the app to the `messages` field.
+The send endpoint's HTTP 200 response means Meta accepted the message for
+processing; delivery is only established by a subsequent signed webhook status
+(`sent`, `delivered`, `read`, or `failed`).
 
 Google sign-in also requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI`. Email/password sign-in can be used as the initial preview flow if Google OAuth has not been configured; do not advertise Google sign-in until its callback and credentials are configured.
 

@@ -52,6 +52,8 @@ class WhatsAppCloudClient:
         self.base_url = f"https://graph.facebook.com/{version}"
         self.phone_number_id = settings.whatsapp_phone_number_id
         self.default_country_code = settings.whatsapp_default_country_code
+        self.ticket_template_name = settings.whatsapp_ticket_template_name
+        self.ticket_template_language = settings.whatsapp_ticket_template_language
         self.headers = {
             "Authorization": f"Bearer {settings.whatsapp_access_token}",
             "Accept": "application/json",
@@ -118,8 +120,75 @@ class WhatsAppCloudClient:
             },
         )
 
+    def send_ticket_template(self, *, recipient: str, media_id: str, filename: str, reference: str) -> dict:
+        """Send a ticket using an approved utility template.
 
-def send_ticket_document(*, recipient: str, filename: str, pdf: bytes, caption: str) -> dict:
+        A document message is only valid inside an active 24-hour customer
+        service window. Ticket sends are organizer-initiated, so production
+        sends must use an approved template with a document header and one
+        body variable containing the registration reference.
+        """
+        if not self.ticket_template_name:
+            raise WhatsAppNotConfigured(
+                "WHATSAPP_TICKET_TEMPLATE_NAME must name an approved Meta template"
+            )
+        if not self.ticket_template_language:
+            raise WhatsAppNotConfigured("WHATSAPP_TICKET_TEMPLATE_LANGUAGE is required")
+        return self.send_template(
+            recipient=recipient,
+            template_name=self.ticket_template_name,
+            language=self.ticket_template_language,
+            header_document={"id": media_id, "filename": filename},
+            body_values=[reference],
+        )
+
+    def send_template(
+        self,
+        *,
+        recipient: str,
+        template_name: str,
+        language: str,
+        header_document: dict | None = None,
+        body_values: list[str] | None = None,
+    ) -> dict:
+        """Send a configured WhatsApp template message."""
+        if not template_name:
+            raise WhatsAppNotConfigured("A WhatsApp template name is required")
+        if not language:
+            raise WhatsAppNotConfigured("A WhatsApp template language is required")
+        components = []
+        if header_document is not None:
+            components.append({
+                "type": "header",
+                "parameters": [{"type": "document", "document": header_document}],
+            })
+        if body_values:
+            components.append({
+                "type": "body",
+                "parameters": [{"type": "text", "text": value} for value in body_values],
+            })
+        template = {"name": template_name, "language": {"code": language}}
+        if components:
+            template["components"] = components
+        return self._request(
+            "POST",
+            f"/{self.phone_number_id}/messages",
+            json_body={
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": normalize_whatsapp_recipient(recipient, default_country_code=self.default_country_code),
+                "type": "template",
+                "template": template,
+            },
+        )
+
+
+def send_ticket_document(*, recipient: str, filename: str, pdf: bytes, reference: str) -> dict:
     client = WhatsAppCloudClient()
     media_id = client.upload_pdf(filename=filename, pdf=pdf)
-    return client.send_document(recipient=recipient, media_id=media_id, filename=filename, caption=caption)
+    return client.send_ticket_template(
+        recipient=recipient,
+        media_id=media_id,
+        filename=filename,
+        reference=reference,
+    )

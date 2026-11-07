@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.services.registration_service import registration_query
 from app.services.ticket_pdf_service import build_ticket_pdf
 from app.services.ticket_service import verified_ticket_qr_payload
-from app.services.whatsapp_service import WhatsAppError, WhatsAppProviderError, normalize_whatsapp_recipient, send_ticket_document
+from app.services.whatsapp_service import WhatsAppCloudClient, WhatsAppError, WhatsAppProviderError, normalize_whatsapp_recipient, send_ticket_document
 from db import get_db
 from models import Registration, User, WhatsAppMessage
 
@@ -148,6 +148,14 @@ def _registration_phone(registration: Registration) -> str | None:
     )
 
 
+def _message_id(result: dict) -> str:
+    messages = result.get("messages") if isinstance(result, dict) else None
+    value = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
+    if not isinstance(value, str) or not value:
+        raise WhatsAppProviderError("WhatsApp did not return a message ID")
+    return value
+
+
 @router.post("/whatsapp/registrations/{registration_id}/ticket")
 def send_registration_ticket(
     registration_id: UUID,
@@ -179,7 +187,7 @@ def send_registration_ticket(
         registration_id=registration.id,
         event_id=registration.event_id,
         triggered_by_user_id=user.id,
-        message_type="document",
+        message_type="template_document",
         recipient_phone=normalized_recipient,
         status="queued",
     )
@@ -193,12 +201,9 @@ def send_registration_ticket(
             recipient=normalized_recipient,
             filename=filename,
             pdf=pdf,
-            caption=f"Your SportPass India ticket for {event.name} ({reference})",
+            reference=reference,
         )
-        messages = result.get("messages") if isinstance(result, dict) else None
-        message_id = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
-        if not isinstance(message_id, str) or not message_id:
-            raise WhatsAppProviderError("WhatsApp did not return a message ID")
+        message_id = _message_id(result)
     except WhatsAppError as exc:
         message.status = "failed"
         message.failure_stage = "provider"
@@ -224,3 +229,67 @@ def send_registration_ticket(
     message.accepted_at = dt.datetime.now(dt.timezone.utc)
     db.commit()
     return {"status": "accepted", "messageId": message_id, "recipient": normalized_recipient}
+
+
+@router.post("/whatsapp/registrations/{registration_id}/test-template")
+def send_registration_test_template(
+    registration_id: UUID,
+    user: User = Depends(require_roles("organizer", "admin")),
+    __: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Send Meta's configured text-only test template to a registration phone."""
+    registration = db.scalar(registration_query().where(Registration.id == registration_id))
+    if registration is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
+    get_authorized_event(db, user, registration.event_id)
+    if registration.status not in {"confirmed", "checked_in"}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a confirmed registration can be tested")
+    template_name = get_settings().whatsapp_test_template_name
+    if not template_name:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="WHATSAPP_TEST_TEMPLATE_NAME is not configured")
+    try:
+        normalized_recipient = normalize_whatsapp_recipient(
+            _registration_phone(registration),
+            default_country_code=get_settings().whatsapp_default_country_code,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    message = WhatsAppMessage(
+        registration_id=registration.id,
+        event_id=registration.event_id,
+        triggered_by_user_id=user.id,
+        message_type="test_template",
+        recipient_phone=normalized_recipient,
+        status="queued",
+    )
+    db.add(message)
+    db.commit()
+    try:
+        result = WhatsAppCloudClient().send_template(
+            recipient=normalized_recipient,
+            template_name=template_name,
+            language=get_settings().whatsapp_ticket_template_language,
+        )
+        message_id = _message_id(result)
+    except WhatsAppError as exc:
+        message.status = "failed"
+        message.failure_stage = "provider"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        if isinstance(exc, WhatsAppProviderError):
+            message.provider_error_code = exc.code
+            message.provider_error_message = "WhatsApp provider rejected or could not confirm the request"
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    message.provider_message_id = message_id
+    message.status = "accepted"
+    message.accepted_at = dt.datetime.now(dt.timezone.utc)
+    db.commit()
+    return {
+        "status": "accepted",
+        "messageId": message_id,
+        "recipient": normalized_recipient,
+        "template": template_name,
+    }

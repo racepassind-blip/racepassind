@@ -282,6 +282,10 @@ an order. Verified late payments for cancelled orders require payment review.
   provider responses must not be logged wholesale. Production sends must honor
   WhatsApp opt-in, the active customer-service window, and approved templates
   where a template is required.
+- A temporary protected organizer/admin diagnostic may send a configured
+  text-only template to a confirmed registration's saved participant phone;
+  it is not the ticket-delivery product flow and must remain separately
+  configured and removable after provider acceptance testing.
 - Outbound WhatsApp attempts are persisted in `whatsapp_messages` before the
   provider call. Provider acceptance and signed webhook status updates advance
   the same record idempotently through accepted/sent/delivered/read or failed;
