@@ -332,6 +332,39 @@ def admin_observability(
     return get_observability_snapshot(db, period=period)
 
 
+@router.get("/observability/health")
+def admin_security_health(_: User = Depends(require_roles("admin")), db: Session = Depends(get_db)) -> dict:
+    from app.services.observability_investigation import security_health
+    return security_health(db)
+
+
+@router.get("/observability/events")
+def admin_security_events(
+    period: Literal["24h", "7d", "30d"] = Query(default="24h"),
+    path: str = Query(default="", max_length=240),
+    source: str = Query(default="", max_length=80),
+    signal: Literal["", "suspicious_probe", "auth_failure", "access_denied", "rate_limited"] = Query(default=""),
+    status: int | None = Query(default=None, ge=100, le=599),
+    request_id: UUID | None = Query(default=None),
+    before: str | None = Query(default=None, max_length=40),
+    offset: int = Query(default=0, ge=0, le=10000),
+    limit: int = Query(default=50, ge=1, le=100),
+    _: User = Depends(require_roles("admin")), db: Session = Depends(get_db),
+) -> dict:
+    import datetime as dt
+    from app.services.observability_investigation import event_history
+    boundary = None
+    if before:
+        try:
+            boundary = dt.datetime.fromisoformat(before.replace("Z", "+00:00"))
+            if boundary.tzinfo is None:
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="before must be an ISO timestamp with timezone")
+    return event_history(db, period=period, path=path, source=source, signal=signal,
+                         status=status, request_id=request_id, before=boundary, offset=offset, limit=limit)
+
+
 @router.get("/observability/edge")
 def admin_edge_observability(_: User = Depends(require_roles("admin"))) -> dict:
     from app.services.edge_security import edge_snapshot

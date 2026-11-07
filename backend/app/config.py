@@ -69,6 +69,7 @@ def _trusted_proxy_cidrs(value: str | None) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Settings:
     environment: str = "development"
+    deployment_version: str = ""
     database_url: str = field(default="", repr=False)
     auto_migrate: bool = True
     allow_startup_migrations: bool = False
@@ -130,6 +131,7 @@ class Settings:
             raise RuntimeError("ENVIRONMENT must be explicitly set to development, test, or production")
         return cls(
             environment=raw_environment.strip().lower(),
+            deployment_version=os.getenv("RENDER_GIT_COMMIT", os.getenv("APP_VERSION", "")),
             database_url=_required_database_url(),
             auto_migrate=_as_bool(os.getenv("AUTO_MIGRATE"), default=True),
             allow_startup_migrations=_as_bool(os.getenv("ALLOW_STARTUP_MIGRATIONS"), default=False),

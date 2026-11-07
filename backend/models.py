@@ -1338,6 +1338,7 @@ class TrafficEvent(Base):
     event_type: Mapped[str] = mapped_column(String(24), nullable=False)
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     path: Mapped[str] = mapped_column(String(240), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     visitor_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)

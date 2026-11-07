@@ -326,7 +326,11 @@ an order. Verified late payments for cancelled orders require payment review.
   references without storing secrets.
 - Request middleware provides request IDs, structured timing/status signals,
   security headers, body limits, trusted-proxy IP handling, rate limiting, and
-  generic production 5xx responses. Admin observability exposes application
+  generic production 5xx responses. Container Uvicorn must disable proxy-header
+  rewriting so client-IP validation sees the actual socket peer. Production
+  middleware uses the canonical HTTPS scheme for redirects behind TLS ingress. Trusted proxy
+  CIDRs require a verified, header-sanitizing ingress chain; never infer trust
+  from the presence of Cloudflare headers. Admin observability exposes application
   signals and an optional read-only edge-security feed; edge-provider data is
   not a replacement for application telemetry.
 
@@ -382,7 +386,7 @@ an order. Verified late payments for cancelled orders require payment review.
    `PORT`. Production migrations run as an explicit release step with
    `AUTO_MIGRATE=false`; application startup must not create demo data, default
    admins, or silently repair/downgrade the database.
-   The current repository migration head is `0104_registration_approval`;
+   The current repository migration head is `0105_observability_request_id`;
    migration references in feature specs are historical feature revisions unless
    they explicitly identify the current head.
 6. Health and readiness semantics are stable: `/health` is a cheap process
@@ -447,3 +451,21 @@ Before considering a change complete:
 When a proposed feature conflicts with these rules, update the architecture
 and its replacement path explicitly before adding provider-specific behavior or
 weakening an existing security/accounting invariant.
+
+## Admin investigation tools
+
+The traffic/security page includes admin-only runtime health and paginated event
+history endpoints. Proxy configuration is explicitly unverified; origin ingress
+protection remains unknown until externally checked. Last stored telemetry does
+not establish uninterrupted collection. Refresh requests both application and
+sampled edge data (the edge adapter retains its 60-second cache).
+
+Migration `0105_observability_request_id` adds a nullable, indexed request ID to
+traffic events. Apply it before deploying this code; historical records have no
+backfill. Request IDs correlate with structured server logs and are not identity
+or authorization evidence. History queries use bounded periods, filters, stable
+ordering and a fixed upper time boundary while paging (maximum offset 10,000).
+The browser diagnostic export includes only the current page, health status and
+coverage limitations; it excludes paths, search text, raw IPs, headers and bodies.
+External origin verification, alert delivery, incident state tracking and expanded
+business-security detections are not implemented by this investigation UI.

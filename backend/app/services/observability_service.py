@@ -130,13 +130,14 @@ def record_request(
     client_ip: str | None,
     user_agent: str | None,
     rate_limited: bool = False,
+    request_id: str | None = None,
 ) -> None:
     threat = classify_threat(path, status_code, rate_limited=rate_limited)
     family, is_bot = classify_user_agent(user_agent)
     public_request = path.startswith("/api/v1/") and not path.startswith("/api/v1/admin/")
     if not public_request and not threat and not is_bot:
         return
-    db.add(TrafficEvent(**_event_values(
+    db.add(TrafficEvent(request_id=request_id, **_event_values(
         event_type="request",
         method=method,
         path=path,

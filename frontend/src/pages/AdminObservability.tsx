@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { SecurityInvestigation } from "@/components/SecurityInvestigation";
 import { Activity, AlertTriangle, Bot, Eye, RefreshCw, ShieldAlert, Users } from "lucide-react";
 
 import { AdminDashboardLayout } from "@/components/AdminDashboardLayout";
@@ -42,13 +44,15 @@ function threatLabel(value: string | null) {
 }
 
 function AdminObservability() {
+  const queryClient = useQueryClient();
+  const [refresh, setRefresh] = useState(0);
   const [period, setPeriod] = useState<Period>("24h");
   const [data, setData] = useState<ObservabilitySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [severity, setSeverity] = useState("all");
   const [source, setSource] = useState("");
-  const [edge, setEdge] = useState<{ status: string; message: string; events: Array<{time: string; action: string; source: string; ruleSource: string}> } | null>(null);
+  const [edge, setEdge] = useState<{ status: string; message: string; checkedAt?: string; events: Array<{time: string; action: string; source: string; ruleSource: string}> } | null>(null);
   const generation = useRef(0);
 
   const load = useCallback(async (selectedPeriod = period) => {
@@ -67,8 +71,13 @@ function AdminObservability() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    void apiRequest<NonNullable<typeof edge>>("/admin/observability/edge").then(setEdge).catch(() => setEdge({status: "unavailable", message: "Edge feed unavailable. Retry when the connection is restored.", events: []}));
-  }, []);
+    let active = true;
+    setEdge(null);
+    void apiRequest<NonNullable<typeof edge>>("/admin/observability/edge")
+      .then(value => { if (active) setEdge(value); })
+      .catch(() => { if (active) setEdge({status: "unavailable", message: "Edge feed unavailable. Refresh to retry.", events: []}); });
+    return () => { active = false; };
+  }, [refresh]);
 
   const maxDaily = useMemo(() => Math.max(...(data?.daily.map((item) => Math.max(item.visitors, item.pageViews, item.bots, item.suspicious)) ?? [0]), 1), [data]);
 
@@ -87,7 +96,7 @@ function AdminObservability() {
               <option value="7d">Last 7 days</option>
               <option value="30d">Last 30 days</option>
             </select>
-            <Button variant="outline" onClick={() => void load()} disabled={loading} className="gap-2"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</Button>
+            <Button variant="outline" onClick={() => { void load(); setRefresh(v => v + 1); void queryClient.invalidateQueries({ queryKey: ["admin", "security-health"] }); void queryClient.invalidateQueries({ queryKey: ["admin", "security-events"] }); }} disabled={loading} className="gap-2"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</Button>
           </div>
         </div>
 
@@ -97,9 +106,10 @@ function AdminObservability() {
             <p className="mt-5 text-xs text-slate-400">Updated {formatDateTime(data.generatedAt)} IST · Refresh to check for new activity</p>
           </section>
           <section className="grid gap-4 md:grid-cols-2">
-            <Card><CardHeader><CardTitle className="text-base">Application coverage</CardTitle><CardDescription>Requests reaching the backend and public browser page views.</CardDescription></CardHeader><CardContent className="text-sm text-muted-foreground">{data.sourceReliable ? "Trusted proxy networks are configured. Source labels represent networks, which may be shared by several visitors." : "Visitor IP forwarding is not configured. Source grouping may reflect a proxy rather than individual visitor networks; validate trusted proxies before acting on alerts."}</CardContent></Card>
-            <Card><CardHeader><div className="flex items-center justify-between gap-2"><CardTitle className="text-base">Cloudflare edge coverage</CardTitle><Badge variant="secondary">{edge?.status.replaceAll("_", " ") ?? "Checking"}</Badge></div><CardDescription>{edge?.message ?? "Checking the edge security feed…"}</CardDescription></CardHeader><CardContent><a className="text-sm underline" href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Open Cloudflare security dashboard ↗</a></CardContent></Card>
+            <Card><CardHeader><CardTitle className="text-base">Application coverage</CardTitle><CardDescription>Requests reaching the backend and public browser page views.</CardDescription></CardHeader><CardContent className="text-sm text-muted-foreground">{data.sourceReliable ? "Configured, unverified: proxy settings exist, but forwarding and origin protection still require verification. Shared networks may include several visitors." : "Visitor IP forwarding is not configured. Source grouping may reflect a proxy rather than individual visitor networks; validate trusted proxies before acting on alerts."}</CardContent></Card>
+            <Card><CardHeader><div className="flex items-center justify-between gap-2"><CardTitle className="text-base">Cloudflare edge coverage</CardTitle><Badge variant="secondary">{edge?.status.replaceAll("_", " ") ?? "Checking"}</Badge></div><CardDescription>{edge?.message ?? "Checking the edge security feed…"}</CardDescription></CardHeader><CardContent><p className="mb-3 text-xs text-muted-foreground">{edge?.checkedAt ? `Last checked ${formatDateTime(edge.checkedAt)} IST · cached for up to 60 seconds` : "No successful freshness timestamp available"}</p><a className="text-sm underline" href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Open Cloudflare security dashboard ↗</a></CardContent></Card>
           </section>
+          <SecurityInvestigation key={`${period}-${refresh}`} period={period} />
           <Card><CardHeader><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>Patterns to investigate</CardTitle><CardDescription>Same network, same signal, within a fixed ten-minute window. Up to 100 groups per signal.</CardDescription></div><select aria-label="Alert severity" className="h-10 rounded-md border bg-background px-3 text-sm" value={severity} onChange={e => setSeverity(e.target.value)}><option value="all">All severities</option><option value="high">High</option><option value="medium">Medium</option></select></div><input aria-label="Filter source" placeholder="Filter by source label…" className="mt-3 h-10 rounded-md border bg-background px-3 text-sm" value={source} onChange={e => setSource(e.target.value)} /></CardHeader><CardContent className="space-y-3">{data.alerts.filter(a => (severity === "all" || a.severity === severity) && a.source.toLowerCase().includes(source.toLowerCase())).map(a => <details key={a.id} className="rounded-xl border p-4"><summary className="cursor-pointer"><span className="mr-3 inline-block"><Badge variant={a.severity === "high" ? "destructive" : "secondary"}>{a.severity}</Badge></span><span className="font-semibold">{a.title}</span><span className="mt-2 block text-xs text-muted-foreground">{a.source} · {a.count} events · {formatDateTime(a.lastSeen)} IST</span></summary><div className="mt-4 space-y-3 border-t pt-4 text-sm"><p>{a.reason}</p><p className="text-muted-foreground">First: {formatDateTime(a.firstSeen)} · Last: {formatDateTime(a.lastSeen)} IST</p><p>{a.advice}</p><Button variant="outline" size="sm" onClick={() => setSource(a.source)}>Show this source</Button></div></details>)}{!data.alerts.some(a => (severity === "all" || a.severity === severity) && a.source.toLowerCase().includes(source.toLowerCase())) && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">No matching groups. Individual signals remain available in the event log below.</p>}</CardContent></Card>
           {edge?.status === "connected" && <Card><CardHeader><CardTitle>Edge security events</CardTitle><CardDescription>Last 24 hours · sampled · separate from application totals</CardDescription></CardHeader><CardContent><div className="max-h-80 overflow-auto">{edge.events.map((e, i) => <div key={i} className="flex flex-wrap justify-between gap-3 border-b py-3 text-sm"><span>{e.source}</span><Badge variant="secondary">{e.action}</Badge><span>{e.ruleSource}</span><span className="text-muted-foreground">{formatDateTime(e.time)} IST</span></div>)}{!edge.events.length && <p className="text-sm text-muted-foreground">No events returned by Cloudflare for this window.</p>}</div></CardContent></Card>}
           <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

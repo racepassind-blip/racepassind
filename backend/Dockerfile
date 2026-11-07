@@ -23,4 +23,5 @@ USER sportpass
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
+# Keep the socket peer intact for app.api.deps.get_client_ip trust checks.
+CMD ["sh", "-c", "exec uvicorn app.main:app --no-proxy-headers --host 0.0.0.0 --port \"${PORT:-8000}\""]

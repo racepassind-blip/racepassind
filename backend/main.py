@@ -211,6 +211,10 @@ def _apply_security_headers(response: JSONResponse) -> None:
 
 @app.middleware("http")
 async def security_and_observability_middleware(request: Request, call_next):
+    # Production ingress terminates TLS. Keep generated redirects on HTTPS
+    # without enabling Uvicorn client-address rewriting or trusting headers.
+    if settings.is_production:
+        request.scope["scheme"] = "https"
     request_id = _safe_request_id(request.headers.get("X-Request-ID"))
     request.state.request_id = request_id
     started = time.perf_counter()
@@ -287,6 +291,7 @@ async def security_and_observability_middleware(request: Request, call_next):
                 client_ip=_public_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
                 rate_limited=response.status_code == 429,
+                request_id=request_id,
             )
             db.commit()
         finally:
