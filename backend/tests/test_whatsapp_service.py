@@ -29,6 +29,7 @@ def test_ticket_template_request_includes_document_header_and_reference() -> Non
         whatsapp_phone_number_id="phone-number-id",
         whatsapp_ticket_template_name="sportpass_ticket",
         whatsapp_ticket_template_language="en_US",
+        whatsapp_ticket_template_variable_name="registration_reference",
     )
     client = WhatsAppCloudClient(configured)
     with patch.object(client, "_request", return_value={"messages": [{"id": "wamid.test"}]}) as request:
@@ -48,7 +49,11 @@ def test_ticket_template_request_includes_document_header_and_reference() -> Non
         "id": "media.test",
         "filename": "ticket.pdf",
     }
-    assert body["template"]["components"][1]["parameters"] == [{"type": "text", "text": "SPE-ABC123"}]
+    assert body["template"]["components"][1]["parameters"] == [{
+        "type": "text",
+        "text": "SPE-ABC123",
+        "parameter_name": "registration_reference",
+    }]
 
 
 def test_ticket_template_requires_approved_template_configuration() -> None:

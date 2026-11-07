@@ -54,6 +54,7 @@ class WhatsAppCloudClient:
         self.default_country_code = settings.whatsapp_default_country_code
         self.ticket_template_name = settings.whatsapp_ticket_template_name
         self.ticket_template_language = settings.whatsapp_ticket_template_language
+        self.ticket_template_variable_name = settings.whatsapp_ticket_template_variable_name
         self.headers = {
             "Authorization": f"Bearer {settings.whatsapp_access_token}",
             "Accept": "application/json",
@@ -140,6 +141,7 @@ class WhatsAppCloudClient:
             language=self.ticket_template_language,
             header_document={"id": media_id, "filename": filename},
             body_values=[reference],
+            body_parameter_names=[self.ticket_template_variable_name],
         )
 
     def send_template(
@@ -150,6 +152,7 @@ class WhatsAppCloudClient:
         language: str,
         header_document: dict | None = None,
         body_values: list[str] | None = None,
+        body_parameter_names: list[str] | None = None,
     ) -> dict:
         """Send a configured WhatsApp template message."""
         if not template_name:
@@ -165,7 +168,14 @@ class WhatsAppCloudClient:
         if body_values:
             components.append({
                 "type": "body",
-                "parameters": [{"type": "text", "text": value} for value in body_values],
+                "parameters": [
+                    {
+                        "type": "text",
+                        "text": value,
+                        **({"parameter_name": body_parameter_names[index]} if body_parameter_names and index < len(body_parameter_names) and body_parameter_names[index] else {}),
+                    }
+                    for index, value in enumerate(body_values)
+                ],
             })
         template = {"name": template_name, "language": {"code": language}}
         if components:

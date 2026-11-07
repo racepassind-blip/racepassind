@@ -116,6 +116,7 @@ class Settings:
     whatsapp_default_country_code: str = "91"
     whatsapp_ticket_template_name: str | None = None
     whatsapp_ticket_template_language: str = "en_US"
+    whatsapp_ticket_template_variable_name: str = "registration_reference"
     whatsapp_test_template_name: str | None = None
     vapid_public_key: str | None = None
     vapid_private_key: str | None = field(default=None, repr=False)
@@ -173,6 +174,7 @@ class Settings:
             whatsapp_default_country_code=os.getenv("WHATSAPP_DEFAULT_COUNTRY_CODE", "91").strip(),
             whatsapp_ticket_template_name=os.getenv("WHATSAPP_TICKET_TEMPLATE_NAME") or None,
             whatsapp_ticket_template_language=os.getenv("WHATSAPP_TICKET_TEMPLATE_LANGUAGE", "en_US").strip(),
+            whatsapp_ticket_template_variable_name=os.getenv("WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME", "registration_reference").strip(),
             whatsapp_test_template_name=os.getenv("WHATSAPP_TEST_TEMPLATE_NAME") or None,
             vapid_public_key=os.getenv("VAPID_PUBLIC_KEY"),
             vapid_private_key=os.getenv("VAPID_PRIVATE_KEY"),

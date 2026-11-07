@@ -281,7 +281,9 @@ an order. Verified late payments for cancelled orders require payment review.
   phone-number IDs, and app secrets remain server-side; webhook payloads and
   provider responses must not be logged wholesale. Production sends must honor
   WhatsApp opt-in, the active customer-service window, and approved templates
-  where a template is required.
+  where a template is required. Ticket templates use named variables and the
+  provider payload must preserve the configured variable name when substituting
+  the registration reference.
 - A temporary protected organizer/admin diagnostic may send a configured
   text-only template to a confirmed registration's saved participant phone;
   it is not the ticket-delivery product flow and must remain separately
