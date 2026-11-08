@@ -1213,10 +1213,13 @@ const Checkout = () => {
   return (
     <Layout hideSupportButton focusedCheckout>
       <div className={`checkout-page mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-7 lg:px-10 ${currentStep === 0 ? "checkout-page--review" : ""}`}>
-        <button onClick={() => (currentStep === 1 && usesParticipantWizard && activeRiderIndex > 0 ? setActiveRiderIndex(activeRiderIndex - 1) : currentStep > 0 && !registration ? setCurrentStep(currentStep - 1) : navigate(`/event/${event.id}`))} className="mb-3 flex min-h-10 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground sm:mb-4"><ArrowLeft className="h-4 w-4" /> {currentStep > 0 && !registration ? "Previous step" : "Back to event"}</button>
+        <div className="mb-2 flex items-center justify-between sm:mb-4">
+          <button onClick={() => (currentStep === 1 && usesParticipantWizard && activeRiderIndex > 0 ? setActiveRiderIndex(activeRiderIndex - 1) : currentStep > 0 && !registration ? setCurrentStep(currentStep - 1) : navigate(`/event/${event.id}`))} className="inline-flex min-h-8 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"><ArrowLeft className="h-4 w-4" /> <span className="sm:hidden">Back</span><span className="hidden sm:inline">{currentStep > 0 && !registration ? "Previous step" : "Back to event"}</span></button>
+          <span className="text-xs font-semibold text-primary sm:hidden">Step {Math.min(currentStep + 1, progressLabels.length)} of {progressLabels.length}</span>
+        </div>
         {event.approvalRequired && <div role="status" className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950"><p className="font-semibold">Your registration needs organizer approval</p><p>Submit your details for review. No payment is required. We’ll email your ticket and QR code after the organizer approves your request.</p></div>}
         <header className="checkout-header mb-3">
-          <p className="text-xs font-semibold text-primary">Step {Math.min(currentStep + 1, progressLabels.length)} of {progressLabels.length}</p>
+          <p className="hidden text-xs font-semibold text-primary sm:block">Step {Math.min(currentStep + 1, progressLabels.length)} of {progressLabels.length}</p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">{stepHeading}</h1>
           <p className="mt-2 hidden text-sm text-muted-foreground sm:block">{stepDescription}</p>
           <div className={`checkout-mobile-event-card mt-4 items-center gap-3 rounded-2xl border border-primary/10 bg-card p-3 sm:hidden ${currentStep === 0 ? "hidden" : "flex"}`}>
@@ -1254,9 +1257,9 @@ const Checkout = () => {
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
           <main className="checkout-main min-w-0">
-            {currentStep === 1 && <div className="sticky top-16 z-10 mb-4 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+            {currentStep === 1 && <div className="sticky top-16 z-10 mb-3 rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
               <div className="flex items-center justify-between gap-3 text-sm"><span className="truncate font-semibold">{String(activeRider?.responses.full_name || `Participant ${activeRiderIndex + 1}`)}</span><span className="shrink-0 text-xs text-muted-foreground">{completedRiders}/{totalParticipants} complete</span></div>
-              <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">{remainingFields > 0 ? `${remainingFields} required ${remainingFields === 1 ? "field" : "fields"} remaining` : participantReady ? "Participant details complete — review the declarations below." : "Complete the remaining contact, pickup or add-on selections."}</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground" aria-live="polite">{remainingFields > 0 ? `${remainingFields} required ${remainingFields === 1 ? "field" : "fields"} remaining` : participantReady ? "Details complete — review the declarations below." : "Complete the remaining contact, pickup or add-on selections."}</p>
             </div>}
             {currentStep === 1 && usesParticipantWizard && totalParticipants > 1 && <details className="mb-5 rounded-xl border bg-card p-4 lg:hidden">
               <summary className="cursor-pointer text-sm font-semibold">Participant {activeRiderIndex + 1} of {totalParticipants} · Change</summary>
@@ -1306,9 +1309,9 @@ const Checkout = () => {
                     <div className="h-2 overflow-hidden rounded-full bg-secondary">
                       <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${totalParticipants ? (completedRiders / totalParticipants) * 100 : 0}%` }} />
                     </div>
-                    <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] p-3 text-sm sm:hidden" role="status">
-                      <ChevronDown className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-                      <div><p className="font-semibold">More details below</p><p className="mt-0.5 text-muted-foreground">Scroll down to complete all required fields.</p></div>
+                    <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/[0.06] px-3 py-2 text-xs sm:hidden" role="status">
+                      <ChevronDown className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                      <span>Scroll down to complete all required fields</span>
                     </div>
                     {teamParticipantsView()}
                     {guardianDeclaration}
@@ -1335,9 +1338,9 @@ const Checkout = () => {
               return (
                 <section className="checkout-step-panel space-y-5">
                   {totalParticipants > 1 && <p className="text-xs text-muted-foreground">{completedRiders} of {totalParticipants} complete</p>}
-                  <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] p-3 text-sm sm:hidden" role="status">
-                    <ChevronDown className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-                    <div><p className="font-semibold">More details below</p><p className="mt-0.5 text-muted-foreground">Scroll down to complete all required fields.</p></div>
+                  <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/[0.06] px-3 py-2 text-xs sm:hidden" role="status">
+                    <ChevronDown className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span>Scroll down to complete all required fields</span>
                   </div>
                   <div className="overflow-hidden rounded-xl border bg-card">
                     <div className="flex items-start justify-between gap-3 border-b bg-muted/20 px-4 py-3 sm:px-6 sm:py-4">
