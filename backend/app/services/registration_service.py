@@ -773,6 +773,7 @@ def serialize_organizer_registration(registration: Registration, event: Event) -
         "currency": "INR",
         "status": registration.status,
         "paymentStatus": registration.payment_status,
+        "paymentProvider": "CASHFREE" if payment and (payment.payment_gateway or "").lower() == "cashfree" else "DIRECT_UPI",
         "emailStatus": registration.email_status,
         "source": registration.source,
         "isManualEntry": registration.source == "manual",

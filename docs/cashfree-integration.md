@@ -48,8 +48,11 @@ The confirmation page fetches current registration state before showing tickets.
 
 ## Refund procedure
 
-An organizer reviews a refund request using the existing approval flow. An
-admin then opens the refund in `/admin/refunds` and issues the approved Cashfree
+An organizer may create a managed Cashfree refund request on behalf of a
+participant from the organizer refund workspace, or review a participant's
+request using the existing approval flow. This creates a `REQUESTED` record but
+does not call Cashfree. An admin then opens the approved refund in
+`/admin/refunds` and issues the approved Cashfree
 refund. Cashfree may return a pending status. The admin checks the Cashfree
 status there until it reaches `SUCCESS`; only then does the refund reduce the
 organizer payable balance. The request ID and provider refund ID are stable on

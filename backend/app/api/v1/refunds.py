@@ -9,6 +9,7 @@ Endpoints:
   Organizer:
     GET   /organizer/refunds
     GET   /organizer/refunds/{refund_id}
+    POST  /organizer/registrations/{registration_id}/refund-request
     POST  /organizer/refunds/{refund_id}/review
     POST  /organizer/refunds/{refund_id}/mark-sent
 
@@ -37,6 +38,7 @@ from app.services.email_service import (
     send_refund_requested_notification,
     send_refund_sent_notification,
     send_cashfree_refund_admin_approval_notification,
+    send_cashfree_refund_request_notification,
 )
 from app.services.refund_service import (
     check_refund_eligibility,
@@ -146,6 +148,49 @@ def create_refund_request(
         pass
 
     loaded = get_refund_with_context(db, refund.id)
+    return serialize_refund(loaded)
+
+
+@router.post("/organizer/registrations/{registration_id}/refund-request", status_code=201)
+def organizer_create_cashfree_refund_request(
+    registration_id: UUID,
+    payload: RefundRequestIn,
+    _csrf=Depends(require_csrf),
+    user: User = Depends(require_roles("organizer", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Create an internal Cashfree refund request on behalf of a participant.
+
+    This records the request and leaves provider initiation to an admin. It is
+    intentionally separate from the manual/off-platform refund endpoint so an
+    organizer cannot accidentally create an untracked or duplicate Cashfree
+    refund.
+    """
+    registration = db.scalar(select(Registration).where(Registration.id == registration_id))
+    if registration is None:
+        raise HTTPException(status_code=404, detail="Registration not found")
+    get_authorized_event(db, user, registration.event_id)
+    if registration.payment is None or (registration.payment.payment_gateway or "").lower() != "cashfree":
+        raise HTTPException(status_code=422, detail="This registration does not use Cashfree")
+
+    try:
+        refund = request_refund(
+            db,
+            registration_id=registration_id,
+            actor_user_id=user.id,
+            refund_reason=payload.refund_reason,
+            participant_comments=payload.participant_comments,
+            for_participant=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    loaded = get_refund_with_context(db, refund.id)
+    try:
+        if loaded:
+            send_cashfree_refund_request_notification(db, loaded)
+    except Exception:
+        pass
     return serialize_refund(loaded)
 
 

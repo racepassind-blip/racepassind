@@ -1170,3 +1170,21 @@ def send_cashfree_refund_admin_approval_notification(db: Session, refund) -> Non
                          "Open Admin → Refunds, verify the request and process it there."),
                    email_type=EMAIL_TYPE_REFUND, reference_type="CASHFREE_REFUND_ADMIN_APPROVED",
                    reference_id=str(refund.id), event_id=refund.event_id, dedupe=True)
+
+
+def send_cashfree_refund_request_notification(db: Session, refund) -> None:
+    """Alert admins that an organizer created a Cashfree refund request."""
+    if refund.payment_provider != "CASHFREE" or refund.status != "REQUESTED":
+        return
+    from models import User
+    event_name = refund.event.name if refund.event else "an event"
+    amount = _fmt_paise(refund.requested_refund_amount or 0)
+    participant_name = refund.participant.name if refund.participant else "the participant"
+    for admin in db.scalars(select(User).where(User.role == "admin", User.email.is_not(None))).all():
+        send_email(db, recipient=admin.email,
+                   subject=f"Cashfree refund request — {event_name}",
+                   body=(f"An organizer created a Cashfree refund request of {amount} for {participant_name} in {event_name}.\n"
+                         f"Refund ID: {refund.id}\n\n"
+                         "Review it in Organizer → Refunds. After approval, process it from Admin → Refunds."),
+                   email_type=EMAIL_TYPE_REFUND, reference_type="CASHFREE_REFUND_ADMIN_REQUESTED",
+                   reference_id=str(refund.id), event_id=refund.event_id, dedupe=True)

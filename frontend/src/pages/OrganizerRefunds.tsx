@@ -95,11 +95,12 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
-// ── Create (manual) refund modal ──────────────────────────────────────────────
+// ── Create refund / managed Cashfree request modal ────────────────────────────
 
 interface RegistrationSearchResult {
   id: string;
   registrationReference: string;
+  paymentProvider?: "CASHFREE" | "DIRECT_UPI";
   participant: { name: string; email: string | null; phone: string | null };
   ticket: { name: string; category: string | null };
   amountPaise: number;
@@ -134,6 +135,7 @@ function CreateRefundModal({
   const [notes, setNotes] = useState("");
   const [utr, setUtr] = useState("");
   const [loading, setLoading] = useState(false);
+  const isCashfreeRegistration = selectedReg?.paymentProvider === "CASHFREE";
 
   // Debounce search
   useEffect(() => {
@@ -197,6 +199,18 @@ function CreateRefundModal({
 
     setLoading(true);
     try {
+      if (selectedReg && isCashfreeRegistration) {
+        const created = await apiRequest<RefundRecord>(`/organizer/registrations/${selectedReg.id}/refund-request`, {
+          method: "POST",
+          body: JSON.stringify({
+            refund_reason: reason.trim(),
+            participant_comments: notes.trim() || null,
+          }),
+        });
+        toast.success("Cashfree refund request created. Admin can now issue the provider refund.");
+        onDone(created);
+        return;
+      }
       const created = await apiRequest<RefundRecord>("/organizer/refunds", {
         method: "POST",
         body: JSON.stringify({
@@ -225,16 +239,16 @@ function CreateRefundModal({
         <div className="flex items-center justify-between border-b px-5 py-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-primary">Create refund</p>
-            <p className="mt-0.5 text-sm text-muted-foreground">Record a refund you are processing outside the platform.</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">Create a refund record or a managed Cashfree refund request.</p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1.5 hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
         <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
 
           {/* Note */}
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-1">
-            <p className="font-semibold">For record-keeping only</p>
-            <p>Send the refund directly to the participant and record its reference here. Linking a registration tracks the refund against its original payment. Without a registration, this is an audit-only record. Organizer credit fees are retained.</p>
+          <div className={`rounded-xl border p-3 text-xs space-y-1 ${isCashfreeRegistration ? "border-amber-200 bg-amber-50 text-amber-900" : "border-blue-200 bg-blue-50 text-blue-900"}`}>
+            <p className="font-semibold">{isCashfreeRegistration ? "Managed Cashfree refund request" : "For record-keeping only"}</p>
+            <p>{isCashfreeRegistration ? "This creates a pending request for admin review. It does not call Cashfree; an admin will issue and reconcile the provider refund." : "Send the refund directly to the participant and record its reference here. Linking a registration tracks the refund against its original payment. Without a registration, this is an audit-only record. Organizer credit fees are retained."}</p>
           </div>
 
           {/* Event */}
@@ -251,7 +265,7 @@ function CreateRefundModal({
           )}
 
           {/* Participant search */}
-          <div className="space-y-1.5">
+          {!isCashfreeRegistration && <div className="space-y-1.5">
             <label className="text-xs font-medium">Search participant *</label>
             {selectedReg ? (
               // Show selected participant card
@@ -308,7 +322,7 @@ function CreateRefundModal({
                 )}
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Contact — editable, auto-filled from selection */}
           <div className="space-y-1.5">
@@ -323,7 +337,7 @@ function CreateRefundModal({
 
           {/* Amount — auto-filled from registration, editable */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium">Refund amount (₹) * <span className="text-muted-foreground">(auto-filled from reg. fee, editable)</span></label>
+            <label className="text-xs font-medium">Refund amount (₹) * <span className="text-muted-foreground">{isCashfreeRegistration ? "(calculated from policy; adjustable during review)" : "(auto-filled from reg. fee, editable)"}</span></label>
             <div className="relative">
               <IndianRupee className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -332,6 +346,7 @@ function CreateRefundModal({
                 step="0.01"
                 value={amountRupees}
                 onChange={(e) => setAmountRupees(e.target.value)}
+                disabled={isCashfreeRegistration}
                 className="pl-9"
                 placeholder="0.00"
               />
@@ -355,7 +370,7 @@ function CreateRefundModal({
           </div>
 
           {/* UTR */}
-          <div className="space-y-1.5">
+          {!isCashfreeRegistration && <div className="space-y-1.5">
             <label className="text-xs font-medium">UTR / Transaction reference <span className="text-muted-foreground">(optional — enter if already sent)</span></label>
             <Input
               value={utr}
@@ -365,7 +380,7 @@ function CreateRefundModal({
               maxLength={120}
             />
             <p className="text-xs text-muted-foreground">Leave blank to record as approved but not yet sent.</p>
-          </div>
+          </div>}
 
           {/* Notes */}
           <div className="space-y-1.5">
@@ -382,7 +397,7 @@ function CreateRefundModal({
           <div className="flex gap-2 pt-1">
             <Button variant="outline" className="flex-1" onClick={onClose} disabled={loading}>Cancel</Button>
             <Button className="flex-1" onClick={() => void submit()} disabled={loading}>
-              {loading ? "Creating…" : "Create refund record"}
+              {loading ? "Creating…" : isCashfreeRegistration ? "Create Cashfree refund request" : "Create refund record"}
             </Button>
           </div>
         </div>
