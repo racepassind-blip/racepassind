@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from app.services.audit_service import record_audit
 from app.services.auth_service import utc_now
+from app.services.event_availability import event_has_ended, registration_is_closed
 from app.services.payment_service import normalize_upi_id
 from models import Event, Organization, OrganizationPaymentDestination
 
@@ -57,7 +58,8 @@ def assert_paid_event_available(db, event: Event) -> OrganizationPaymentDestinat
     settings = event.payment_settings
     if (organization is None or organization.status != "active" or
         organization.paid_verification_status != "VERIFIED" or
-        event.status != "published" or event.archived_at is not None or event.registration_status != "open" or
+        event.status != "published" or event.archived_at is not None or registration_is_closed(event) or
+        event_has_ended(event) or
         event.payment_collection_method not in {"DIRECT_UPI", "CASHFREE_MANAGED"}):
         raise ValueError(PUBLIC_UNAVAILABLE_MESSAGE)
     if event.payment_collection_method == "CASHFREE_MANAGED":

@@ -81,7 +81,7 @@ def reconcile_cashfree_refund(db: Session, *, refund_id: UUID, initiate: bool, a
         return reconcile_cashfree_refund(db, refund_id=refund_id, initiate=True, actor_user_id=actor_user_id)
     body = gateway.get_refund(checkout.provider_order_id, provider_refund_id, missing_ok=True)
     if body is None:
-        if not initiate:
+        if not initiate or provider_refund_id != f"spref{refund.id.hex}":
             raise ProviderUnavailable("Cashfree refund is not yet available")
         body = gateway.create_refund(checkout.provider_order_id, provider_refund_id, approved,
                                      idempotency_key=str(refund.id))

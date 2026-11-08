@@ -78,6 +78,10 @@ Keep these capabilities compatible when changing shared models or APIs:
   capacity, waitlists, categories, age/gender constraints, individual/team
   entries, configurable registration fields, add-ons, discount codes, waivers,
   and event feature gating.
+- Public availability is authoritative across the event page, checkout, waitlist,
+  and registration APIs. After the final event date, the UI clearly reports
+  `Event ended`; manual closure reports `Registration closed`; capacity reports
+  `Sold out` or `Waitlist open`. Old checkout links must not create new entries.
 - Age-constrained categories use inclusive age-at-event bounds. Organizer setup
   shows the equivalent inclusive date-of-birth window, and public checkout may
   recommend matching categories after DOB entry. DOB guidance is advisory UI,
@@ -244,8 +248,15 @@ adapter, frontend config, selector entry, and contract/regression tests.
   settlement from a UI status.
 - Refunds distinguish participant requests, organizer/manual refunds,
   Cashfree-managed refunds, approval, sent/confirmed/refunded/issue states, and
-  audit history. Refunds must be bounded by the verified collected amount and
-  must be idempotent.
+  audit history. Organizers may explicitly raise a Cashfree-managed request
+  outside a published refund policy; this exception is still reviewed by the
+  organizer/admin workflow and must be recorded in audit metadata. Refunds must
+  be bounded by the verified collected amount and must be idempotent.
+- Organizer event reports expose registration counts, organizer registration
+  revenue, refunds, and net organizer amount. They use the frozen registration
+  amount and do not expose participant-paid totals or SportPass fees in the
+  organizer-facing report/export. Admin settlement views retain provider and
+  platform accounting detail.
 
 ### Merchandise
 
@@ -399,6 +410,11 @@ an order. Verified late payments for cancelled orders require payment review.
    authorization rules.
 
 ## Frontend rules
+
+- Checkout details show participant completion and remaining required configured
+  fields. Attempting to continue reveals inline missing-field messages and guides
+  focus to incomplete details. Draft participant details remain in component state;
+  do not claim durable autosave without implementing persisted draft storage.
 
 - Mobile discovery and registration use the SportPass orange/navy theme,
   compact headers, safe-area-aware bottom actions, and accessible pricing

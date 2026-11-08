@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 
 from app.config import get_settings
 from app.services.auth_service import utc_now
+from app.services.event_availability import event_has_ended, registration_is_closed
 from app.services.audit_service import record_audit
 from models import Event, Ticket, WaitlistEntry, Registration, EmailLog
 
@@ -51,7 +52,8 @@ def aware(value):
 
 def accepting(event):
     now = utc_now()
-    return (event.status == "published" and event.archived_at is None and event.registration_status == "open"
+    return (event.status == "published" and event.archived_at is None and not registration_is_closed(event)
+            and not event_has_ended(event)
             and (event.registration_open is None or aware(event.registration_open) <= now)
             and (event.registration_close is None or aware(event.registration_close) > now))
 

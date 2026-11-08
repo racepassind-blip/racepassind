@@ -181,6 +181,44 @@ def settlement_summary(db: Session, *, event_id: UUID) -> dict:
     }
 
 
+def organizer_report_summary(db: Session, *, event_id: UUID) -> dict:
+    """Return organizer-facing event totals without exposing participant fees."""
+    event = _event(db, event_id)
+    all_rows = db.scalars(select(Registration).where(Registration.event_id == event.id)).all()
+    active_registrations = [registration for registration in all_rows if registration.status != "cancelled"]
+    managed_ids = set(db.scalars(select(ManagedRegistrationCollection.registration_id).where(
+        ManagedRegistrationCollection.event_id == event.id)).all())
+    direct_ids = set(db.scalars(select(Payment.registration_id).join(
+        Registration, Registration.id == Payment.registration_id,
+    ).where(
+        Registration.event_id == event.id,
+        Registration.status != "cancelled",
+        Registration.payment_status == "approved",
+        Payment.registration_id.is_not(None),
+        Payment.method == "manual_upi",
+        Payment.status == "approved",
+    )).all())
+    paid_ids = managed_ids | direct_ids
+    paid_registrations = [registration for registration in all_rows if registration.id in paid_ids]
+    refunds = db.scalars(select(Refund).where(
+        Refund.event_id == event.id,
+        Refund.organizer_id == event.organization_id,
+        Refund.registration_id.in_(list(paid_ids)) if paid_ids else Refund.id.is_(None),
+        Refund.status == REFUND_STATUS_REFUNDED,
+    )).all()
+    refunds_paise = sum(max(0, int(refund.approved_refund_amount or 0)) for refund in refunds)
+    organizer_amount = sum(max(0, int(registration.total_amount_paise or 0)) for registration in paid_registrations)
+    return {
+        "eventId": str(event.id),
+        "eventName": event.name,
+        "totalRegistrationCount": len(active_registrations),
+        "paidRegistrationCount": len(paid_registrations),
+        "organizerAmountPaise": organizer_amount,
+        "refundsPaise": refunds_paise,
+        "netOrganizerAmountPaise": organizer_amount - refunds_paise,
+    }
+
+
 def serialize_settlement(row: OrganizerSettlement) -> dict:
     return {
         "id": str(row.id), "organizerId": str(row.organizer_id), "eventId": str(row.event_id),

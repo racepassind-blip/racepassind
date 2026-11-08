@@ -132,6 +132,12 @@ class CashfreeLedgerTests(unittest.TestCase):
         self.assertEqual(overview.status_code, 200, overview.text)
         self.assertEqual([e["id"] for e in overview.json()["events"]], [str(self.f.event.id)])
         self.assertEqual(overview.json()["summary"]["organizerPayablePaise"], 9500)
+        report = overview.json()["eventReports"][0]
+        self.assertEqual(report["totalRegistrationCount"], 1)
+        self.assertEqual(report["paidRegistrationCount"], 1)
+        self.assertEqual(report["organizerAmountPaise"], 10000)
+        self.assertEqual(report["refundsPaise"], 0)
+        self.assertEqual(report["netOrganizerAmountPaise"], 10000)
         exported = self.client.get("/organizer/payments/export")
         self.assertEqual(exported.status_code, 200, exported.text)
         self.assertNotIn("Private event", exported.text)

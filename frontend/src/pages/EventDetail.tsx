@@ -71,6 +71,12 @@ function formatEventDateRange(start: string, end?: string | null, includeWeekday
   return `${startLabel} – ${parseEventDate(end).toLocaleDateString("en-IN", options)}`;
 }
 
+function hasEventEnded(date: string, endDate?: string | null): boolean {
+  const end = endDate || date;
+  const todayInIndia = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  return todayInIndia > end;
+}
+
 const EventDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -108,13 +114,15 @@ const EventDetail = () => {
   }
 
   const registrationClosed = event.registrationStatus === "closed";
+  const eventEnded = Boolean(event.eventEnded) || hasEventEnded(event.date, event.endDate);
+  const registrationUnavailable = eventEnded || registrationClosed;
   const allTiersSoldOut = event.tiers.length > 0 && event.tiers.every((tier) => tier.available <= 0);
-  const waitlistAvailable = event.waitlistEnabled && event.waitlistOpen && !registrationClosed;
+  const waitlistAvailable = event.waitlistEnabled && event.waitlistOpen && !registrationUnavailable;
   // Team categories: only one team entry can be registered at a time.
   const tierMaxQty = (tier?: { entryType?: string; available: number }) =>
     tier?.entryType === "team" ? Math.min(tier.available, 1) : Math.min(tier?.available ?? 0, 10);
   const updateQty = (tierId: string, delta: number) => {
-    if (registrationClosed) return;
+    if (registrationUnavailable) return;
     setQuantities((prev) => {
       const tier = event.tiers.find((t) => t.id === tierId);
       const current = prev[tierId] || 0;
@@ -198,14 +206,14 @@ const EventDetail = () => {
     : eventSportConfig.result_type === "match_score" && Boolean(publicMatchResults.data?.matches.some((match) => match.status === "completed")));
 
   const continueToRegistration = () => {
-    if (registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION) return;
+    if (registrationUnavailable || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION) return;
     const cart = Object.entries(quantities).filter(([, quantity]) => quantity > 0).map(([ticketId, quantity]) => ({ ticketId, quantity }));
     sessionStorage.setItem(`sportpass_cart_${event.id}`, JSON.stringify(cart));
     navigate(`/checkout/${event.id}`);
   };
 
   return (
-    <Layout raisedSupportButton={!registrationClosed}>
+    <Layout raisedSupportButton={!registrationUnavailable}>
       <section className="event-detail-hero relative overflow-hidden sm:min-h-[390px] md:h-[460px] md:min-h-0">
         <img
           src={event.image}
@@ -220,8 +228,8 @@ const EventDetail = () => {
           <div className="max-w-4xl">
             <div className="mb-3 flex flex-wrap items-center gap-2 sm:mb-4">
               <Badge className="border-0 bg-white text-foreground hover:bg-white capitalize">{event.category}</Badge>
-              <span className={`rounded-full px-3 py-1 text-xs font-bold ${registrationClosed ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-950"}`}>
-                {registrationClosed ? "Registration closed" : waitlistAvailable && allTiersSoldOut ? "Waitlist open" : allTiersSoldOut ? "Sold out" : "Registration open"}
+              <span className={`rounded-full px-3 py-1 text-xs font-bold ${registrationUnavailable ? "bg-amber-100 text-amber-950" : "bg-emerald-100 text-emerald-950"}`}>
+                {eventEnded ? "Event ended" : registrationClosed ? "Registration closed" : waitlistAvailable && allTiersSoldOut ? "Waitlist open" : allTiersSoldOut ? "Sold out" : "Registration open"}
               </span>
             </div>
             <h1 className="max-w-3xl break-words text-2xl font-extrabold leading-tight tracking-tight text-white drop-shadow-sm sm:text-4xl md:text-5xl">{event.title}</h1>
@@ -357,16 +365,17 @@ const EventDetail = () => {
             <div className="event-detail-registration-panel overflow-hidden rounded-xl border border-primary/15 bg-card shadow-lg shadow-primary/5">
               <div className="event-detail-registration-header border-b bg-primary/[0.025] p-5">
                 <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Registration</p><h2 className="mt-1 text-xl font-bold">Choose your entry</h2></div><span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">{event.participants.toLocaleString()} registered</span></div>
-                <p className="mt-2 hidden text-sm text-muted-foreground sm:block">Select the ticket and number of entries you want to register.</p>
+                <p className="mt-2 hidden text-sm text-muted-foreground sm:block">Choose an entry below, then tap Add entry to continue.</p>
                 <div className="mt-4 flex items-center gap-3 border-t pt-4">
                   {event.organizerInfo?.logoUrl ? <img src={event.organizerInfo.logoUrl} alt={`${event.organizerInfo.name} logo`} className="h-10 w-10 rounded-lg border bg-white object-contain p-1" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-primary/10 text-sm font-black text-primary">{(event.organizerInfo?.name ?? event.organizer ?? "Organizer").slice(0, 1).toUpperCase()}</span>}
                   <div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Organized by</p><p className="truncate text-sm font-semibold">{event.organizerInfo?.name ?? event.organizer}</p></div>
                 </div>
               </div>
 
-              {registrationClosed && <div className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"><p className="font-semibold">Registration is closed</p><p className="mt-1 leading-5">The organizer is no longer accepting new registrations.</p></div>}
-              {event.approvalRequired && !registrationClosed && <div className="border-b border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-950"><p className="font-semibold">Approval required</p><p className="mt-1 leading-5">Submit your details for review. This is a free event, so no payment is taken. If approved, your ticket and QR code will be emailed to you.</p></div>}
-              {allTiersSoldOut && !registrationClosed && <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-3.5 text-sm text-amber-950"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm"><Bell className="h-4 w-4" /></span><div><p className="font-semibold">Registration is full</p><p className="mt-0.5 leading-5 text-amber-950/75">{waitlistAvailable ? "Join the waitlist below and we’ll let you know if a place opens." : "No entries are currently available."}</p></div></div></div>}
+              {eventEnded && <div className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"><p className="font-semibold">Event ended</p><p className="mt-1 leading-5">This event has finished, so new registrations are no longer accepted.</p></div>}
+              {registrationClosed && !eventEnded && <div className="border-b border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"><p className="font-semibold">Registration is closed</p><p className="mt-1 leading-5">The organizer is no longer accepting new registrations.</p></div>}
+              {event.approvalRequired && !registrationUnavailable && <div className="border-b border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-950"><p className="font-semibold">Approval required</p><p className="mt-1 leading-5">Submit your details for review. This is a free event, so no payment is taken. If approved, your ticket and QR code will be emailed to you.</p></div>}
+              {allTiersSoldOut && !registrationUnavailable && <div className="border-b border-amber-200 bg-amber-50/80 px-5 py-3.5 text-sm text-amber-950"><div className="flex items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-amber-700 shadow-sm"><Bell className="h-4 w-4" /></span><div><p className="font-semibold">Registration is full</p><p className="mt-0.5 leading-5 text-amber-950/75">{waitlistAvailable ? "Join the waitlist below and we’ll let you know if a place opens." : "No entries are currently available."}</p></div></div></div>}
 
               <div className="space-y-4 p-4 sm:p-5">
                 <AgeCategoryHelper eventDate={event.date} categories={event.tiers.map((tier) => ({ name: tier.categoryName ?? tier.name, categoryId: tier.categoryId, ageMin: tier.ageMin, ageMax: tier.ageMax }))} />
@@ -391,9 +400,9 @@ const EventDetail = () => {
                       <div className="mt-4 flex items-center justify-between gap-4">
                         <span className={`text-xs font-medium ${soldOut ? "text-destructive" : tier.available <= 10 ? "text-amber-700" : "text-muted-foreground"}`}>{soldOut ? "Sold out" : `${tier.available.toLocaleString("en-IN")} ${tier.available === 1 ? "spot" : "spots"} left`}</span>
                         <div className={`event-ticket-quantity flex items-center rounded-lg border bg-card ${qty === 0 ? "event-ticket-quantity--empty" : ""}`} aria-label={`Quantity for ${tier.name}`}>
-                          {qty > 0 && <button aria-label={`Remove one ${tier.name}`} onClick={() => updateQty(tier.id, -1)} disabled={registrationClosed} className="flex h-9 w-9 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Minus className="h-4 w-4" /></button>}
+                          {qty > 0 && <button aria-label={`Remove one ${tier.name}`} onClick={() => updateQty(tier.id, -1)} disabled={registrationUnavailable} className="flex h-9 w-9 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Minus className="h-4 w-4" /></button>}
                           {qty > 0 && <span className="w-9 text-center text-sm font-bold" aria-live="polite">{qty}</span>}
-                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationClosed || soldOut || qty >= tierMaxQty(tier) || totalTickets >= MAX_TICKETS_PER_TRANSACTION} className={`flex h-9 items-center justify-center gap-1.5 text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30 ${qty === 0 ? "event-ticket-quantity__add rounded-lg px-3" : "w-9 rounded-r-lg"}`}><Plus className="h-4 w-4" />{qty === 0 && <span className="text-sm font-semibold">Add</span>}</button>
+                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationUnavailable || soldOut || qty >= tierMaxQty(tier) || totalTickets >= MAX_TICKETS_PER_TRANSACTION} className={`flex h-10 items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${qty === 0 ? "bg-primary px-4 text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2" : "w-10 rounded-r-lg text-muted-foreground hover:bg-muted"}`}><Plus className="h-4 w-4" />{qty === 0 && <span className="text-sm">Add entry</span>}</button>
                         </div>
                       </div>
                     </div>;
@@ -409,7 +418,7 @@ const EventDetail = () => {
                 </div>
 
                 {allTiersSoldOut && waitlistAvailable ? <Button asChild className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg"><a href="#waitlist-form">{waitlistResult ? "View waiting-list details" : "Join the waiting list"} <ArrowRight className="h-4 w-4" /></a></Button> : <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION || allTiersSoldOut} onClick={continueToRegistration}>
-                  {registrationClosed ? "Registration closed" : allTiersSoldOut ? "No entries available" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
+                  {eventEnded ? "Event ended" : registrationClosed ? "Registration closed" : allTiersSoldOut ? "No entries available" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
                 </Button>}
                 {waitlistAvailable && <div id="waitlist-form" className="scroll-mt-28 rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50 via-amber-50 to-orange-50 p-4 text-amber-950 shadow-sm sm:p-5">
                   {waitlistResult ? <>
@@ -448,14 +457,14 @@ const EventDetail = () => {
                   <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-amber-900/75"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />No payment is taken to join. We’ll email you if a place becomes available.</p>
                   </>}
                 </div>}
-                {!registrationClosed && !allTiersSoldOut && <p className="text-center text-xs leading-5 text-muted-foreground">You can review participant details and the final amount before payment.</p>}
+                {!registrationUnavailable && !allTiersSoldOut && <p className="text-center text-xs leading-5 text-muted-foreground">You can review participant details and the final amount before payment.</p>}
 
               </div>
             </div>
           </aside>
         </div>
       </div>
-      {!registrationClosed && <div className="event-mobile-dock fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden">
+      {!registrationUnavailable && <div className="event-mobile-dock fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_rgba(0,0,0,0.1)] backdrop-blur lg:hidden">
         <div className="mx-auto flex max-w-7xl items-center gap-3">
           {waitlistResult ? <div className="flex items-center gap-3 py-1"><Check className="h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" /><div><p className="text-sm font-bold">{waitlistResult.status === "waiting" ? "You’re on the waiting list" : "Waiting-list entry"} · #{waitlistResult.position}</p><a href="#waitlist-form" className="text-xs text-primary underline underline-offset-4">View next steps</a></div></div> : allTiersSoldOut ? <>
             <div className="min-w-0 flex-1"><p className="text-sm font-bold">{waitlistAvailable ? "Waitlist open" : "Sold out"}</p><p className="text-xs text-muted-foreground">{waitlistAvailable ? "Get notified if a place opens" : "No entries available"}</p></div>

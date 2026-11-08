@@ -19,6 +19,7 @@ from app.services.media_service import resolve_media_url
 from app.services.match_service import list_public_match_results
 from app.services.platform_fee_service import get_effective_pricing, get_or_create_config
 from app.services.waitlist_service import enabled, accepting, is_full
+from app.services.event_availability import event_has_ended, registration_is_closed
 from app.services.registration_service import _capacity_used
 
 router = APIRouter()
@@ -98,7 +99,8 @@ def _public_event(event: Event, storage=None, *, fee_percentage_basis_points: in
         },
         "registrationOpen": event.registration_open.isoformat() if event.registration_open else None,
         "registrationClose": event.registration_close.isoformat() if event.registration_close else None,
-        "registrationStatus": event.registration_status,
+        "registrationStatus": "closed" if registration_is_closed(event) else event.registration_status,
+        "eventEnded": event_has_ended(event),
         "status": event.status,
         "rules": event.rules,
         "schedule": event.schedule or [],

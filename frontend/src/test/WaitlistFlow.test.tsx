@@ -5,7 +5,7 @@ import Checkout from "@/pages/Checkout";
 import { OrganizerWaitlist } from "@/components/OrganizerWaitlist";
 import { apiRequest } from "@/lib/api";
 
-const event = { id: "event", title: "Trek", category: "trekking", date: "2026-10-10", tiers: [{ id: "ticket", name: "Trek ticket", price: 100, available: 0 }], registrationStatus: "open", paymentCollectionMethod: "DIRECT_UPI", fieldConfig: { fields: [{ id: "full_name", label: "Full name", type: "text", required: true }, { id: "email", label: "Email", type: "email", required: true }] } };
+const event = { id: "event", title: "Trek", category: "trekking", date: "2099-10-10", tiers: [{ id: "ticket", name: "Trek ticket", price: 100, available: 0 }], registrationStatus: "open", paymentCollectionMethod: "DIRECT_UPI", fieldConfig: { fields: [{ id: "full_name", label: "Full name", type: "text", required: true }, { id: "email", label: "Email", type: "email", required: true }] } };
 const refetch = vi.fn();
 const queue = { items: [{ id: "first", name: "Walker", email: "walker@example.test", position: 1, status: "waiting", ticketPricePaise: 10000 }] };
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: queue, refetch }) }));

@@ -230,7 +230,8 @@ def request_refund(
 
     # Calculate requested refund amount based on policy
     refund_pct = event.refund_percentage if event.refund_percentage is not None else 100
-    platform_fee_refundable = event.platform_fee_refundable and registration.platform_fee_bearer == "PARTICIPANT"
+    # SportPass fees are retained even if a legacy event policy enabled them.
+    platform_fee_refundable = False
 
     reg_amount = registration.total_amount_paise or 0
     fee_amount = registration.platform_fee_paise or 0
@@ -362,7 +363,7 @@ def review_refund(
 
     if decision == "approve":
         # Validate and clamp approved amount
-        max_refundable = refund.original_total_paid
+        max_refundable = refund.original_registration_amount if refund.registration_id else refund.original_total_paid
         if approved_amount_paise is None:
             approved_amount_paise = refund.requested_refund_amount
         if approved_amount_paise > max_refundable:
@@ -373,6 +374,8 @@ def review_refund(
             raise ValueError("Approved amount cannot be less than the platform fee refund")
 
         refund.approved_refund_amount = approved_amount_paise
+        if refund.registration_id:
+            refund.platform_fee_refund_amount = 0
         refund.status = REFUND_STATUS_APPROVED
         refund.approved_at = now
 

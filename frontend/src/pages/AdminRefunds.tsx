@@ -50,6 +50,11 @@ const STATUS_LABELS: Record<string, string> = {
   CANCELLED: "Cancelled",
 };
 
+function cashfreeNeedsReconcile(refund: Pick<RefundRecord, "paymentProvider" | "status" | "providerRefundId" | "providerRefundStatus">) {
+  return refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && Boolean(refund.providerRefundId) &&
+    !["REJECTED", "CANCELLED"].includes(refund.providerRefundStatus ?? "");
+}
+
 function statusBadge(status: string) {
   const variants: Record<string, string> = {
     REQUESTED: "bg-amber-100 text-amber-800 border-amber-200",
@@ -69,6 +74,9 @@ function statusBadge(status: string) {
 }
 
 function refundBadge(refund: RefundRecord) {
+  if (refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && refund.providerRefundId && !["REJECTED", "CANCELLED"].includes(refund.providerRefundStatus ?? "")) {
+    return <span className="inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold">In progress — awaiting confirmation</span>;
+  }
   if (refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" &&
       (refund.providerRefundStatus === "REJECTED" || refund.providerRefundStatus === "CANCELLED")) {
     return <span className="inline-flex rounded-full border border-red-200 bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-800">Needs resolution</span>;
@@ -108,7 +116,7 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
     if (processing) return;
     setProcessing(true); setActionError(null);
     try {
-      const action = refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED"
+      const action = refund.providerRefundId || refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED"
         ? "reconcile" : "process";
       await apiRequest(`/admin/refunds/${refund.id}/cashfree/${action}`, { method: "POST" });
       onUpdated(await apiRequest<RefundRecord>(`/admin/refunds/${refund.id}`));
@@ -200,6 +208,7 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
             <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-foreground">Provider</p>
             <p>{refund.paymentProvider} · {refund.paymentMethod}</p>
             {refund.providerRefundStatus && <p>Cashfree status: {refund.providerRefundStatus}</p>}
+            {cashfreeNeedsReconcile(refund) && <p className="mt-1 text-xs text-muted-foreground">Checking Cashfree automatically every 15 seconds.</p>}
             {refund.providerRefundId && <p className="font-mono text-xs">{refund.providerRefundId}</p>}
             {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
               <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
@@ -214,7 +223,7 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
                     maxLength={200}
                   />
                   <Button variant="outline" disabled={linking || !externalRefundId.trim()} onClick={() => void linkExternalCashfreeRefund()}>
-                    {linking ? "Linking…" : "Link"}
+                    {linking ? "Recording…" : "Record manual Cashfree refund"}
                   </Button>
                 </div>
               </div>
@@ -288,6 +297,26 @@ const AdminRefunds = ({ initialStatus = "all" }: { initialStatus?: string }) => 
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [statusFilter, eventFilter, organizerFilter, cursor, reloadKey, refundDates]);
+
+  useEffect(() => {
+    const pending = refunds.filter(cashfreeNeedsReconcile).slice(0, 20);
+    if (pending.length === 0) return;
+    let active = true;
+    const sync = async () => {
+      const results = await Promise.allSettled(pending.map((refund) => apiRequest(
+        `/admin/refunds/${refund.id}/cashfree/reconcile`, { method: "POST" },
+      )));
+      if (active && results.some((result) => result.status === "fulfilled")) setReloadKey((value) => value + 1);
+    };
+    const timer = window.setInterval(() => { void sync(); }, 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [refunds]);
+
+  useEffect(() => {
+    if (!detail) return;
+    const updated = refunds.find((refund) => refund.id === detail.id);
+    if (updated && updated !== detail) setDetail(updated);
+  }, [refunds, detail]);
 
   const goPrev = () => {
     setCursor(cursorHistory[cursorHistory.length - 1] ?? null);

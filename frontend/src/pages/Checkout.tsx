@@ -1,7 +1,7 @@
 import { MAX_TICKETS_PER_TRANSACTION } from "@/lib/registration-limits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, Download, Minus, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, Clock3, Copy, Download, Minus, Plus, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Layout } from "@/components/Layout";
@@ -33,6 +33,12 @@ type RiderDraft = {
 };
 
 type RegistrationMode = "account" | "guest";
+
+function hasEventEnded(date: string, endDate?: string | null): boolean {
+  const end = endDate || date;
+  const todayInIndia = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  return todayInIndia > end;
+}
 
 function requireDateOfBirthField(fields: ParticipantFieldConfig[], enabled: boolean): ParticipantFieldConfig[] {
   if (!enabled) return fields;
@@ -152,6 +158,7 @@ const Checkout = () => {
   const [activeRiderIndex, setActiveRiderIndex] = useState(0);
   const [currentStep, setCurrentStep] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [registration, setRegistration] = useState<BatchRegistrationResponse | null>(null);
   const [utrReference, setUtrReference] = useState("");
   const [registrationMode, setRegistrationMode] = useState<RegistrationMode | null>(null);
@@ -600,6 +607,10 @@ const Checkout = () => {
     return fieldsReady && sharedContactReady && addonsReady && pickupReady;
   };
   const participantReady = riders.length > 0 && riders.every(riderReady);
+  const requiredFieldMissing = (rider: RiderDraft, field: ParticipantFieldConfig) =>
+    field.required && !(CONTACT_FIELD_IDS.includes(field.id) && rider.participantIndex > 0)
+    && (rider.responses[field.id] === undefined || String(rider.responses[field.id]).trim() === "");
+  const remainingFields = riders.reduce((count, rider) => count + fieldsForRider(rider).filter((field) => requiredFieldMissing(rider, field)).length, 0);
   const completedRiders = riders.filter(riderReady).length;
   const minorRiderKeys = useMemo(() => new Set(
     event?.allowUnder18
@@ -627,6 +638,76 @@ const Checkout = () => {
   const emergencyFields = activeFields.filter((field) => EMERGENCY_RIDER_FIELD_IDS.includes(field.id as typeof EMERGENCY_RIDER_FIELD_IDS[number]));
   const teamInfoFields = activeFields.filter((field) => field.id === "team_name" || field.id === "captain_name");
   const otherFields = activeFields.filter((field) => !identityFields.includes(field) && !contactFields.includes(field) && !emergencyFields.includes(field) && !teamInfoFields.includes(field));
+
+  const scrollToCheckoutTarget = (selector: string, riderIndex?: number) => {
+    if (riderIndex !== undefined && riderIndex !== activeRiderIndex) setActiveRiderIndex(riderIndex);
+    window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.querySelector<HTMLElement>("input, button, select, textarea, [tabindex]:not([tabindex='-1'])")?.focus({ preventScroll: true });
+    }, riderIndex !== undefined && riderIndex !== activeRiderIndex ? 80 : 0);
+  };
+
+  const focusFirstIncompleteRider = (riderIndexes = riders.map((_, index) => index)) => {
+    setValidationAttempted(true);
+    for (const riderIndex of riderIndexes) {
+      const rider = riders[riderIndex];
+      if (!rider) continue;
+      const isEntryPrimary = rider.participantIndex === 0;
+      const riderFields = fieldsForRider(rider);
+      const missingField = riderFields.find((field) => {
+        const isSharedContact = CONTACT_FIELD_IDS.includes(field.id);
+        if (!field.required || (isSharedContact && !isEntryPrimary)) return false;
+        const value = rider.responses[field.id];
+        return value === undefined || String(value).trim() === "";
+      });
+      if (missingField) {
+        scrollToCheckoutTarget(`[data-checkout-field="${rider.key}:${missingField.id}"]`, riderIndex);
+        return true;
+      }
+      if (isEntryPrimary && !CONTACT_FIELD_IDS.some((fieldId) => {
+        const value = rider.responses[fieldId];
+        return value !== undefined && String(value).trim() !== "";
+      })) {
+        const contactField = riderFields.find((field) => CONTACT_FIELD_IDS.includes(field.id));
+        if (contactField) {
+          scrollToCheckoutTarget(`[data-checkout-field="${rider.key}:${contactField.id}"]`, riderIndex);
+          return true;
+        }
+      }
+      if (pickupRequired && (!rider.responses[PICKUP_POINT_FIELD_ID] || String(rider.responses[PICKUP_POINT_FIELD_ID]).trim() === "")) {
+        scrollToCheckoutTarget(`[data-checkout-field="${rider.key}:${PICKUP_POINT_FIELD_ID}"]`, riderIndex);
+        return true;
+      }
+      const missingAddon = addons.find((addon) => {
+        if (!addon.required) return false;
+        const selection = rider.selections[addon.id];
+        return addon.type === "quantity" ? (selection?.qty ?? 0) < 1 : !selection?.selected;
+      });
+      if (missingAddon) {
+        scrollToCheckoutTarget(`[data-checkout-addon="${rider.key}:${missingAddon.id}"]`, riderIndex);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const focusBookingRequirement = () => {
+    if (totalPaise > 0 && !responsibilityAcknowledged) {
+      scrollToCheckoutTarget('[data-checkout-requirement="responsibility"]');
+      return true;
+    }
+    if (waiverEnabled && !waiverAccepted) {
+      scrollToCheckoutTarget('[data-checkout-requirement="waiver"]');
+      return true;
+    }
+    if (guardianConsentRequired && !guardianDeclarationReady) {
+      scrollToCheckoutTarget('[data-checkout-requirement="guardian"]');
+      return true;
+    }
+    return false;
+  };
 
   if (missingPaymentSession) return (
     <Layout><main className="mx-auto max-w-2xl px-4 py-12"><div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-6 text-amber-950">
@@ -668,25 +749,31 @@ const Checkout = () => {
   );
   if (isLoading || offerLoading || paymentLinkLoading) return <Layout><div className="py-20 text-center text-muted-foreground">Loading {paymentLinkToken ? "payment link" : "registration"}…</div></Layout>;
   if (isError || !event || (selectedTiers.length === 0 && !registration)) return <Layout><div className="py-20 text-center text-muted-foreground">Event or ticket selection not found.</div></Layout>;
+  const eventEnded = Boolean(event.eventEnded) || hasEventEnded(event.date, event.endDate);
+  if (eventEnded && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Event ended</h1><p className="mt-3 text-muted-foreground">This event has finished, so new registrations are no longer accepted.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
   if (event.registrationStatus === "closed" && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Registration is closed</h1><p className="mt-3 text-muted-foreground">The organizer is not accepting new responses for {event.title}.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
 
   if (cart.reduce((sum, line) => sum + line.quantity, 0) > MAX_TICKETS_PER_TRANSACTION) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Maximum {MAX_TICKETS_PER_TRANSACTION} tickets per transaction</h1><p className="mt-3 text-muted-foreground">Your selection exceeds the limit. Reduce your selection before entering participant details.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Change ticket selection</Button></div></Layout>;
 
   const createRegistration = async () => {
-    if (totalPaise > 0 && !responsibilityAcknowledged) {
-      toast.error("Please review and acknowledge the booking details before continuing.");
-      return;
-    }
-    if (waiverEnabled && !waiverAccepted) {
-      toast.error("Please read and accept the Waiver & Declaration before continuing.");
-      return;
-    }
-    if (guardianConsentRequired && !guardianDeclarationReady) {
-      toast.error("Complete the parent or guardian declaration before continuing.");
-      return;
-    }
-    if (!participantReady || !eventId) {
+    setValidationAttempted(true);
+    if (!participantReady) {
+      focusFirstIncompleteRider();
       toast.error(`Complete all required ${participantLabel.toLowerCase()} fields before continuing.`);
+      return;
+    }
+    if (focusBookingRequirement()) {
+      if (totalPaise > 0 && !responsibilityAcknowledged) {
+        toast.error("Please review and acknowledge the booking details before continuing.");
+      } else if (waiverEnabled && !waiverAccepted) {
+        toast.error("Please read and accept the Waiver & Declaration before continuing.");
+      } else {
+        toast.error("Complete the parent or guardian declaration before continuing.");
+      }
+      return;
+    }
+    if (!eventId) {
+      toast.error("This checkout is missing the event details. Please restart from the event page.");
       return;
     }
     if (!effectiveRegistrationMode) {
@@ -929,10 +1016,13 @@ const Checkout = () => {
     if (field.id === "date_of_birth") return <div className="min-w-0 space-y-2 [&_input]:h-12 [&_input]:min-w-0 [&_input]:max-w-full [&_input]:text-base">{input}{ageSuggestion(rider, value)}</div>;
     return input;
   };
-  const renderFieldGrid = (rider: RiderDraft, groupFields: ParticipantFieldConfig[]) => groupFields.length > 0 && <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">{groupFields.map((field) => <div key={field.id} className={`space-y-2 sm:space-y-1.5 ${field.id === "full_name" || field.id.startsWith("custom_") ? "sm:col-span-2" : ""}`}><Label>{field.label}{field.required ? " *" : ""}</Label>{fieldInput(rider, field)}</div>)}</div>;
+  const renderFieldGrid = (rider: RiderDraft, groupFields: ParticipantFieldConfig[]) => groupFields.length > 0 && <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">{groupFields.map((field) => {
+    const missing = validationAttempted && requiredFieldMissing(rider, field);
+    return <div key={field.id} data-checkout-field={`${rider.key}:${field.id}`} className={`space-y-2 sm:space-y-1.5 ${missing ? "[&_input]:border-destructive [&_button]:border-destructive" : ""} ${field.id === "full_name" || field.id.startsWith("custom_") ? "sm:col-span-2" : ""}`}><Label>{field.label}{field.required ? " *" : ""}</Label>{fieldInput(rider, field)}{missing && <p role="alert" className="text-xs text-destructive">Please complete {field.label.toLowerCase()}.</p>}</div>;
+  })}</div>;
 
   const guardianDeclaration = guardianConsentRequired && (
-    <div className="overflow-hidden rounded-2xl border border-primary/30 bg-primary/[0.03] shadow-sm">
+    <div data-checkout-requirement="guardian" className="overflow-hidden rounded-2xl border border-primary/30 bg-primary/[0.03] shadow-sm">
       <div className="flex gap-3 border-b px-5 py-4">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Shield className="h-5 w-5" /></span>
         <div>
@@ -1164,6 +1254,10 @@ const Checkout = () => {
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
           <main className="checkout-main min-w-0">
+            {currentStep === 1 && <div className="sticky top-16 z-10 mb-4 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+              <div className="flex items-center justify-between gap-3 text-sm"><span className="truncate font-semibold">{String(activeRider?.responses.full_name || `Participant ${activeRiderIndex + 1}`)}</span><span className="shrink-0 text-xs text-muted-foreground">{completedRiders}/{totalParticipants} complete</span></div>
+              <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">{remainingFields > 0 ? `${remainingFields} required ${remainingFields === 1 ? "field" : "fields"} remaining` : participantReady ? "Participant details complete — review the declarations below." : "Complete the remaining contact, pickup or add-on selections."}</p>
+            </div>}
             {currentStep === 1 && usesParticipantWizard && totalParticipants > 1 && <details className="mb-5 rounded-xl border bg-card p-4 lg:hidden">
               <summary className="cursor-pointer text-sm font-semibold">Participant {activeRiderIndex + 1} of {totalParticipants} · Change</summary>
               <div className="mt-4">{participantNavigator()}</div>
@@ -1212,15 +1306,20 @@ const Checkout = () => {
                     <div className="h-2 overflow-hidden rounded-full bg-secondary">
                       <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${totalParticipants ? (completedRiders / totalParticipants) * 100 : 0}%` }} />
                     </div>
+                    <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] p-3 text-sm sm:hidden" role="status">
+                      <ChevronDown className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                      <div><p className="font-semibold">More details below</p><p className="mt-0.5 text-muted-foreground">Scroll down to complete all required fields.</p></div>
+                    </div>
                     {teamParticipantsView()}
                     {guardianDeclaration}
-                    {waiverEnabled && <div className="rounded-2xl border border-border bg-card p-5"><h3 className="font-bold text-card-foreground">{event.waiver?.title || "Waiver & Declaration"}</h3><p className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{event.waiver?.text}</p><label className={`mt-4 flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm font-semibold transition-colors ${waiverAccepted ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-400/70 dark:bg-emerald-950/40 dark:text-emerald-100" : "border-border bg-muted/30 text-foreground hover:bg-muted/50"}`}><input aria-label="I have read and agree to the Waiver & Declaration." type="checkbox" checked={waiverAccepted} onChange={(e) => setWaiverAccepted(e.target.checked)} className="mt-0.5 h-5 w-5 accent-emerald-600" /><span>I have read and agree to the above Waiver &amp; Declaration.</span></label></div>}
+                    {waiverEnabled && <div data-checkout-requirement="waiver" className="rounded-2xl border border-border bg-card p-5"><h3 className="font-bold text-card-foreground">{event.waiver?.title || "Waiver & Declaration"}</h3><p className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{event.waiver?.text}</p><label className={`mt-4 flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm font-semibold transition-colors ${waiverAccepted ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-400/70 dark:bg-emerald-950/40 dark:text-emerald-100" : "border-border bg-muted/30 text-foreground hover:bg-muted/50"}`}><input aria-label="I have read and agree to the Waiver & Declaration." type="checkbox" checked={waiverAccepted} onChange={(e) => setWaiverAccepted(e.target.checked)} className="mt-0.5 h-5 w-5 accent-emerald-600" /><span>I have read and agree to the above Waiver &amp; Declaration.</span></label></div>}
+                    {totalPaise > 0 && <div data-checkout-requirement="responsibility" className="overflow-hidden rounded-2xl border border-orange-200 bg-orange-50 shadow-sm dark:border-orange-400/30 dark:bg-orange-950/30"><div className="border-b border-orange-200/70 px-5 py-4 dark:border-orange-400/20"><p className="font-bold text-card-foreground">About this booking</p><p className="mt-1 text-sm text-muted-foreground">Please review who is responsible for your event experience.</p></div><div className="space-y-3 px-5 py-4 text-sm leading-6 text-muted-foreground"><p>This event is organized and conducted by <span className="font-semibold text-card-foreground">{event.organizer}</span>. SportPass India provides the registration, ticketing and event-management platform.</p><p>The organizer is responsible for the event’s conduct, venue, permissions, safety, cancellations and refunds under the displayed refund policy.</p></div><label className={`m-4 mt-0 flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${responsibilityAcknowledged ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-400/70 dark:bg-emerald-950/40 dark:text-emerald-100" : "border-border bg-card/60 text-foreground hover:border-orange-300 hover:bg-orange-100/40"}`}><input aria-label="I have reviewed the event, organizer and refund details." type="checkbox" checked={responsibilityAcknowledged} onChange={(e) => setResponsibilityAcknowledged(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-border accent-emerald-600" /><span><span className="block text-sm font-semibold">I have reviewed the event, organizer and refund details.</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">Required before continuing to payment.</span></span></label></div>}
                     <div className="checkout-details-action sticky bottom-0 z-20 -mx-3 flex flex-col-reverse gap-2 bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-between sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
                       <button type="button" className="flex min-h-11 items-center justify-between text-sm sm:hidden" onClick={() => setPriceSheetOpen(true)}><span>Total {formatPaise(participantTotalPreviewPaise)}</span><span className="text-primary">View breakdown</span></button>
                       <Button type="button" className="hidden sm:inline-flex" variant="outline" onClick={() => setCurrentStep(0)}>
                         <ArrowLeft className="mr-2 h-4 w-4" /> Previous
                       </Button>
-                      <Button type="button" onClick={createRegistration} disabled={!participantReady || loading || waiverBlocksContinue || guardianConsentBlocksContinue}>
+                      <Button type="button" onClick={createRegistration} disabled={loading}>
                         {loading ? "Submitting…" : event.approvalRequired ? "Submit for organizer approval" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}
                         <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
@@ -1236,6 +1335,10 @@ const Checkout = () => {
               return (
                 <section className="checkout-step-panel space-y-5">
                   {totalParticipants > 1 && <p className="text-xs text-muted-foreground">{completedRiders} of {totalParticipants} complete</p>}
+                  <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.06] p-3 text-sm sm:hidden" role="status">
+                    <ChevronDown className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                    <div><p className="font-semibold">More details below</p><p className="mt-0.5 text-muted-foreground">Scroll down to complete all required fields.</p></div>
+                  </div>
                   <div className="overflow-hidden rounded-xl border bg-card">
                     <div className="flex items-start justify-between gap-3 border-b bg-muted/20 px-4 py-3 sm:px-6 sm:py-4">
                       <div>
@@ -1301,7 +1404,7 @@ const Checkout = () => {
                             <h4 className="font-bold">{meetingLabel}</h4>
                             <p className="text-sm text-muted-foreground">Choose the {meetingLabel.toLowerCase()} for this {participantLabel.toLowerCase()}.</p>
                           </div>
-                          <div className="space-y-2">
+                          <div data-checkout-field={`${activeRider.key}:${PICKUP_POINT_FIELD_ID}`} className="space-y-2">
                             <Label>{meetingLabel}{pickupRequired ? " *" : ""}</Label>
                             <Select
                               value={activeRider.responses[PICKUP_POINT_FIELD_ID] === undefined ? "" : String(activeRider.responses[PICKUP_POINT_FIELD_ID])}
@@ -1331,7 +1434,7 @@ const Checkout = () => {
                               const minQuantity = addon.required ? 1 : 0;
                               const maxQuantity = addon.max_qty ?? Number.POSITIVE_INFINITY;
                               return (
-                              <div key={addon.id} className="space-y-2">
+                              <div key={addon.id} data-checkout-addon={`${activeRider.key}:${addon.id}`} className="space-y-2">
                                 <Label>
                                   {addon.name}
                                   {addon.required ? " *" : ""}
@@ -1402,12 +1505,12 @@ const Checkout = () => {
                     );
                   })()}
                   {activeRiderIndex === totalParticipants - 1 && guardianDeclaration}
-                  {activeRiderIndex === totalParticipants - 1 && waiverEnabled && <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+                  {activeRiderIndex === totalParticipants - 1 && waiverEnabled && <div data-checkout-requirement="waiver" className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
                     <div className="flex gap-3 border-b px-5 py-4"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Shield className="h-5 w-5" /></span><div><p className="font-bold">{event.waiver?.title || "Waiver & Declaration"}</p><p className="mt-0.5 text-sm text-muted-foreground">Please read and accept before continuing.</p></div></div>
                     <div className="max-h-64 overflow-y-auto whitespace-pre-wrap px-5 py-4 text-sm leading-6 text-muted-foreground">{event.waiver?.text}</div>
                     <label className={`m-4 mt-0 flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm font-semibold transition-colors ${waiverAccepted ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-400/70 dark:bg-emerald-950/40 dark:text-emerald-100" : "border-border bg-muted/30 text-foreground hover:border-primary/40 hover:bg-muted/50"}`}><input aria-label="I have read and agree to the Waiver & Declaration." type="checkbox" checked={waiverAccepted} onChange={(e) => setWaiverAccepted(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-border accent-emerald-600" /><span>I have read and agree to the above Waiver &amp; Declaration.</span></label>
                   </div>}
-                  {activeRiderIndex === totalParticipants - 1 && totalPaise > 0 && <div className="overflow-hidden rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-white to-white shadow-sm dark:border-orange-400/30 dark:from-orange-950/40 dark:via-card dark:to-card">
+                  {activeRiderIndex === totalParticipants - 1 && totalPaise > 0 && <div data-checkout-requirement="responsibility" className="overflow-hidden rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-white to-white shadow-sm dark:border-orange-400/30 dark:from-orange-950/40 dark:via-card dark:to-card">
                     <div className="flex gap-3 border-b border-orange-100 px-5 py-4 dark:border-orange-400/20"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-orange-100 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300"><Shield className="h-5 w-5" /></span><div><p className="font-bold text-card-foreground">About this booking</p><p className="mt-0.5 text-sm text-muted-foreground">Please review who is responsible for your event experience.</p></div></div>
                     <div className="space-y-3 px-5 py-4 text-sm leading-6 text-muted-foreground"><p>This event is organized and conducted by <span className="font-semibold text-card-foreground">{event.organizer}</span>. SportPass India provides the registration, ticketing and event-management platform.</p><p>The organizer is responsible for the event’s conduct, venue, permissions, safety, cancellations and refunds under the displayed refund policy.</p>{event.paymentSettings?.method === "DIRECT_UPI" && <p>The registration amount is paid directly to <span className="font-semibold text-card-foreground">{event.paymentSettings.payeeName || event.organizer}</span> and is not held by SportPass India.</p>}</div>
                     <label className={`m-4 mt-0 flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${responsibilityAcknowledged ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-400/70 dark:bg-emerald-950/40 dark:text-emerald-100" : "border-border bg-muted/30 text-foreground hover:border-orange-300 hover:bg-muted/50"}`}><input aria-label="I have reviewed the event, organizer and refund details." type="checkbox" checked={responsibilityAcknowledged} onChange={(e) => setResponsibilityAcknowledged(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-border accent-emerald-600" /><span><span className="block text-sm font-semibold">I have reviewed the event, organizer and refund details.</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">Required before continuing to payment.</span></span></label>
@@ -1416,7 +1519,7 @@ const Checkout = () => {
                   <div className="checkout-details-action sticky bottom-0 z-20 -mx-3 flex flex-col-reverse gap-2 bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
                     <button type="button" className="checkout-details-total flex w-full items-center justify-between gap-4 border-t pt-2 text-left sm:hidden" onClick={() => setPriceSheetOpen(true)} aria-label={`View price breakdown for ${formatPaise(participantTotalPreviewPaise)}`}><div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Total</p><p className="text-lg font-extrabold tabular-nums text-primary">{formatPaise(participantTotalPreviewPaise)}</p></div><span className="text-xs font-medium text-primary">View breakdown</span></button>
                     <Button type="button" className="hidden sm:inline-flex" variant="outline" onClick={() => activeRiderIndex > 0 ? setActiveRiderIndex(activeRiderIndex - 1) : setCurrentStep(0)}><ArrowLeft className="mr-2 h-4 w-4" /> Previous</Button>
-                    {activeRiderIndex < totalParticipants - 1 ? <Button type="button" onClick={() => { if (!riderReady(activeRider)) { toast.error(`Complete the required ${participantLabel.toLowerCase()} fields for this ${participantLabel.toLowerCase()}.`); return; } setActiveRiderIndex(activeRiderIndex + 1); }}>Save {participantLabel.toLowerCase()} & continue<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Button type="button" className="sm:min-w-52" onClick={createRegistration} disabled={!participantReady || loading || (totalPaise > 0 && !responsibilityAcknowledged) || waiverBlocksContinue || guardianConsentBlocksContinue}>{loading ? "Creating registrations…" : event.approvalRequired ? "Submit for organizer approval" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+                    {activeRiderIndex < totalParticipants - 1 ? <Button type="button" onClick={() => { if (!riderReady(activeRider)) { focusFirstIncompleteRider([activeRiderIndex]); toast.error(`Complete the required ${participantLabel.toLowerCase()} fields for this ${participantLabel.toLowerCase()}.`); return; } setActiveRiderIndex(activeRiderIndex + 1); }}>Save {participantLabel.toLowerCase()} & continue<ArrowRight className="ml-2 h-4 w-4" /></Button> : <Button type="button" className="sm:min-w-52" onClick={createRegistration} disabled={loading}>{loading ? "Creating registrations…" : event.approvalRequired ? "Submit for organizer approval" : totalPaise === 0 ? "Complete free registrations" : "Continue to payment"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
                   </div>
                   {!participantReady && activeRiderIndex === totalParticipants - 1 && (
                     <p className="text-right text-sm text-muted-foreground">Complete the required {participantLabel.toLowerCase()} fields for every {participantLabel.toLowerCase()} before continuing.</p>

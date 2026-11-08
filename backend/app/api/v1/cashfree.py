@@ -190,8 +190,31 @@ def link_cashfree_refund(refund_id: UUID, payload: CashfreeRefundLinkIn,
         raise HTTPException(422, "Only an approved refund can be linked")
 
     previous_provider_refund_id = refund.provider_refund_id
+    if previous_provider_refund_id and previous_provider_refund_id != payload.provider_refund_id:
+        raise HTTPException(409, "An existing refund reference cannot be replaced here. It requires reconciliation before another reference can be recorded.")
+    from app.services.cashfree_refunds import _refund_binding
+    from app.services.cashfree_gateway import amount_paise
+    try:
+        gateway = CashfreeGateway()
+        checkout = _refund_binding(db, refund, gateway)
+        body = gateway.get_refund(checkout.provider_order_id, payload.provider_refund_id, missing_ok=True)
+        if (not isinstance(body, dict) or body.get("refund_id") != payload.provider_refund_id
+                or body.get("order_id") != checkout.provider_order_id
+                or body.get("refund_currency") != "INR"
+                or amount_paise(body.get("refund_amount")) != refund.approved_refund_amount):
+            raise ValueError("Cashfree refund must match this order and approved amount")
+        if body.get("refund_status") not in {"PENDING", "PENDING_APPROVAL", "ONHOLD", "SUCCESS", "REJECTED", "CANCELLED"}:
+            raise ValueError("Cashfree returned an unknown refund status")
+        if db.scalar(select(Refund.id).where(Refund.id != refund.id, Refund.provider_refund_id == payload.provider_refund_id)):
+            raise ValueError("This Cashfree refund is already linked to another record")
+    except ProviderUnavailable as exc:
+        db.rollback()
+        raise HTTPException(503, "Could not verify the existing Cashfree refund") from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     refund.provider_refund_id = payload.provider_refund_id
-    refund.provider_refund_status = None
+    refund.provider_refund_status = body["refund_status"] if body["refund_status"] != "SUCCESS" else "PENDING"
     record_audit(
         db,
         actor_user_id=user.id,
@@ -205,6 +228,10 @@ def link_cashfree_refund(refund_id: UUID, payload: CashfreeRefundLinkIn,
         },
     )
     db.commit()
+    try:
+        reconcile_cashfree_refund(db, refund_id=refund.id, initiate=False, actor_user_id=user.id)
+    except ProviderUnavailable:
+        db.rollback()
     return {"providerRefundId": payload.provider_refund_id, "status": refund.status}
 
 

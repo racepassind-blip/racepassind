@@ -23,6 +23,7 @@ from app.services.payment_service import normalize_payment_reference, validate_m
 from app.services.checkout_payments import PaymentMode, PaymentPlan, ensure_payment, sync_event_payment
 from app.config import get_settings
 from app.services.organizer_payment_security import assert_paid_event_available
+from app.services.event_availability import event_has_ended, registration_is_closed
 from app.services.registration_config_service import calculate_registration_total, normalize_event_configs, waiver_acceptance_field, pickup_point_field, PICKUP_POINT_FIELD_ID
 from app.services.age_category_service import validate_category_members
 from app.services.platform_fee_service import compute_participant_pricing
@@ -462,7 +463,9 @@ def create_guest_registration(db: Session, payload, *, idempotency_key: str | No
         raise ValueError("Event or ticket not found")
     if event.status != "published" or event.archived_at is not None:
         raise ValueError("Event is not available for registration")
-    if event.registration_status != "open":
+    if event_has_ended(event):
+        raise ValueError("This event has ended and is no longer accepting registrations")
+    if registration_is_closed(event):
         raise ValueError("Registration is closed")
     if _capacity_used(db, event.id) >= event.max_participants:
         raise ValueError("Event is full; join the waiting list")
@@ -1954,7 +1957,9 @@ def create_guest_batch_registration(db: Session, payload, *, idempotency_key: st
         raise ValueError("Event or ticket not found")
     if event.status != "published" or event.archived_at is not None:
         raise ValueError("Event is not available for registration")
-    if event.registration_status != "open":
+    if event_has_ended(event):
+        raise ValueError("This event has ended and is no longer accepting registrations")
+    if registration_is_closed(event):
         raise ValueError("Registration is closed")
 
     entries = payload.effective_entries

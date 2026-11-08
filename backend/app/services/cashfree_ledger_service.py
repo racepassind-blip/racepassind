@@ -25,6 +25,7 @@ def ledger_query(*, event_id=None, date_from=None, date_to=None, status="all", s
         CheckoutReceipt.account == CheckoutPayment.provider_account,
         CheckoutReceipt.amount_paise == CheckoutPayment.amount_paise).exists()
     amount = Registration.participant_total_paise
+    organizer_amount = Registration.total_amount_paise
     # Recovery refunds cover the entire checkout. Each registration receives its
     # own frozen allocation, never the whole checkout amount repeated per row.
     refunded = case((CashfreePaymentResolution.status == "REFUNDED", amount), else_=completed_refund)
@@ -46,6 +47,7 @@ def ledger_query(*, event_id=None, date_from=None, date_to=None, status="all", s
         CheckoutPayment.status.label("checkout_status"), amount.label("amount_paise"),
         Registration.platform_fee_paise.label("fee_paise"), refunded.label("refund_paise"),
         case((verified, amount), else_=0).label("collected_paise"), state,
+        organizer_amount.label("organizer_amount_paise"),
         CashfreePaymentResolution.reason.label("resolution_reason"),
         CashfreePaymentResolution.provider_refund_id.label("resolution_refund_id"),
         CashfreePaymentResolution.status.label("resolution_status")
@@ -104,6 +106,7 @@ def cashfree_ledger(db, *, page=1, page_size=25, **filters):
     sub = query.subquery()
     totals = db.execute(select(func.count().label("total"),
         func.coalesce(func.sum(sub.c.collected_paise), 0).label("collectedPaise"),
+        func.coalesce(func.sum(sub.c.organizer_amount_paise), 0).label("organizerAmountPaise"),
         func.coalesce(func.sum(sub.c.refund_paise), 0).label("refundedPaise"),
         func.coalesce(func.sum(case((sub.c.ledger_status.in_(("needs_review", "refund_in_progress")), 1), else_=0)), 0).label("attentionCount")
     ).select_from(sub)).mappings().one()
@@ -111,12 +114,15 @@ def cashfree_ledger(db, *, page=1, page_size=25, **filters):
     return {"items": items, "total": totals["total"], "summary": dict(totals), "page": page, "pageSize": page_size}
 
 
-def cashfree_ledger_csv(db, **filters):
+def cashfree_ledger_csv(db, *, organizer_view=False, **filters):
     """Stream every matching row in bounded batches; never silently truncate."""
-    fields = ["event_name", "organizer_name", "registration_reference", "participant_name", "registration_status",
-              "environment", "ledger_status", "provider_order_id", "payment_ids", "amount_paise", "fee_paise",
-              "collected_paise", "refund_paise", "created_at", "refund_ids", "refund_statuses",
-              "resolution_status", "resolution_refund_id", "resolution_reason"]
+    fields = (["event_name", "registration_reference", "participant_name", "registration_status", "environment",
+               "ledger_status", "provider_order_id", "payment_ids", "organizer_amount_paise", "refund_paise",
+               "created_at", "refund_ids", "refund_statuses"] if organizer_view else
+              ["event_name", "organizer_name", "registration_reference", "participant_name", "registration_status",
+               "environment", "ledger_status", "provider_order_id", "payment_ids", "amount_paise", "fee_paise",
+               "collected_paise", "refund_paise", "created_at", "refund_ids", "refund_statuses",
+               "resolution_status", "resolution_refund_id", "resolution_reason"])
     def line(values):
         out = io.StringIO()
         def safe(value):

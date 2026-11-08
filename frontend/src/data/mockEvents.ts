@@ -93,6 +93,7 @@ export interface SportEvent {
   registrationOpen?: string | null;
   registrationClose?: string | null;
   registrationStatus?: "open" | "closed";
+  eventEnded?: boolean;
   allowUnder18?: boolean;
   schedule?: EventScheduleItem[];
   fieldConfig?: EventFieldConfig;

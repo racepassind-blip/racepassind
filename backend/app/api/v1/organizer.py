@@ -226,7 +226,7 @@ def organizer_payments(filters: dict = Depends(organizer_payment_filters),
 @router.get("/payments/export")
 def organizer_payments_export(filters: dict = Depends(organizer_payment_filters), db: Session = Depends(get_db)) -> Response:
     from app.services.cashfree_ledger_service import cashfree_ledger_csv
-    return Response("".join(cashfree_ledger_csv(db, **filters)), media_type="text/csv",
+    return Response("".join(cashfree_ledger_csv(db, organizer_view=True, **filters)), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="event-payments.csv"', "Cache-Control": "no-store"})
 
 
@@ -234,26 +234,33 @@ def organizer_payments_export(filters: dict = Depends(organizer_payment_filters)
 def organizer_payments_overview(event_id: UUID | None = None,
     environment: Literal["production", "sandbox"] = "production",
     user: User = Depends(require_roles("organizer", "admin")), db: Session = Depends(get_db)) -> dict:
-    from app.services.organizer_settlement_service import settlement_summary
+    from app.services.organizer_settlement_service import organizer_report_summary, settlement_summary
     from models import OrganizerSettlement
     org_ids = _credit_org_ids(db, user)
     events = db.scalars(select(Event).where(Event.organization_id.in_(org_ids)).order_by(Event.name, Event.id)).all()
     if event_id and event_id not in {e.id for e in events}:
         raise HTTPException(status_code=404, detail="Event not found")
     selected = [e for e in events if not event_id or e.id == event_id]
-    totals = dict(organizerPayablePaise=0, settledAmountPaise=0, outstandingAmountPaise=0, pendingSettlementPaise=0)
+    totals = dict(organizerPayablePaise=0, settledAmountPaise=0, outstandingAmountPaise=0, pendingSettlementPaise=0,
+        totalRegistrationCount=0, paidRegistrationCount=0, organizerAmountPaise=0, refundsPaise=0, netOrganizerAmountPaise=0)
     if environment == "sandbox":
         return {"events": [{"id": str(e.id), "name": e.name, "paymentMode": e.payment_collection_method} for e in events],
-            "summary": totals, "payouts": [], "environment": "sandbox", "settlementEligible": False}
+            "summary": totals, "eventReports": [], "payouts": [], "environment": "sandbox", "settlementEligible": False}
+    event_reports = []
     for event in sorted(selected, key=lambda e: str(e.id)):
         summary = settlement_summary(db, event_id=event.id)
         for key in totals:
-            totals[key] += summary[key]
+            if key in summary:
+                totals[key] += summary[key]
+        report = organizer_report_summary(db, event_id=event.id)
+        event_reports.append(report)
+        for key in ("totalRegistrationCount", "paidRegistrationCount", "organizerAmountPaise", "refundsPaise", "netOrganizerAmountPaise"):
+            totals[key] += report[key]
     payouts = db.scalars(select(OrganizerSettlement).where(OrganizerSettlement.event_id.in_([e.id for e in selected]),
         OrganizerSettlement.organizer_id.in_(org_ids)).order_by(OrganizerSettlement.settlement_date.desc(), OrganizerSettlement.id)).all()
     names = {e.id: e.name for e in events}
     return {"events": [{"id": str(e.id), "name": e.name, "paymentMode": e.payment_collection_method} for e in events],
-        "summary": totals, "payouts": [{"id": str(p.id), "eventName": names[p.event_id], "amountPaise": p.amount_paise,
+        "summary": totals, "eventReports": event_reports, "payouts": [{"id": str(p.id), "eventName": names[p.event_id], "amountPaise": p.amount_paise,
             "status": p.status, "method": p.method, "reference": p.reference_number, "date": p.settlement_date} for p in payouts],
         "environment": "production", "settlementEligible": True}
 

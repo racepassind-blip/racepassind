@@ -62,6 +62,7 @@ class EventOut(BaseModel):
     registrationOpen: str | None = None
     registrationClose: str | None = None
     registrationStatus: Literal["open", "closed"] = "open"
+    eventEnded: bool = False
     tiers: list[TicketTierOut]
     # SportPass platform-fee context so the participant total can be previewed.
     platformFeeBearer: Literal["ORGANIZER", "PARTICIPANT"] = "ORGANIZER"

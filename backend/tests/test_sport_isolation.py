@@ -1,4 +1,5 @@
 """Cross-sport regression coverage using real schemas, services and SQLite storage."""
+import datetime as dt
 from dataclasses import FrozenInstanceError, replace
 from uuid import UUID, uuid4
 
@@ -36,7 +37,7 @@ def make_event(db, sport, quantity=10, sport_config=None):
     db.add_all([organization, user])
     db.flush()
     payload = dict(organization_id=organization.id, name="Sport isolation event",
-        description="Test event", sport=sport, event_date="2026-10-10",
+        description="Test event", sport=sport, event_date=(dt.date.today() + dt.timedelta(days=2)).isoformat(),
         location_name="Sports hall", max_participants=100,
         field_config={"fields": [
             {"id": "full_name", "label": "Full name", "type": "text", "required": True},

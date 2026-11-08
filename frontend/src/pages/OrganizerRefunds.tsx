@@ -519,7 +519,7 @@ function ReviewModal({
               <Input
                 type="number"
                 min={0}
-                max={refund.originalTotalPaid / 100}
+                max={refund.originalRegistrationAmount / 100}
                 step="0.01"
                 value={approvedAmount}
                 onChange={(e) => setApprovedAmount(e.target.value)}
@@ -884,7 +884,7 @@ const OrganizerRefunds = ({ embedded = false }: { embedded?: boolean }) => {
                         {formatPaise(r.approvedRefundAmount ?? r.requestedRefundAmount)}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground text-xs">{formatDate(r.requestedAt)}</td>
-                      <td className="px-4 py-3">{statusBadge(r.status)}</td>
+                      <td className="px-4 py-3">{r.status === "APPROVED" && r.paymentProvider === "CASHFREE" && r.providerRefundId ? <span>{["REJECTED", "CANCELLED"].includes(r.providerRefundStatus ?? "") ? "Needs review" : "In progress — awaiting confirmation"}</span> : statusBadge(r.status)}</td>
                       <td className="px-4 py-3 text-right">
                         {/* Manual refunds don't need review; show "View details" for all completed states */}
                         {!r.isManualRefund && r.status === "REQUESTED" && (
