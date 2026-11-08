@@ -8,11 +8,11 @@ and environment confirms tickets. Production confirmations post frozen organizer
 ledger collections. Sandbox receipts confirm sandbox registrations but do not
 create production settlement balances.
 
-This work has not been run with a Cashfree account. No remote database was
-migrated and no live credentials or money were used. Keep `CASHFREE_ENABLED=false`
-until an isolated staging environment has completed the sandbox acceptance gate.
+No production credentials or money are used by the sandbox configuration. The
+Render blueprint enables Cashfree sandbox checkout for acceptance testing while
+keeping the client credentials and webhook URL in the deployment secret store.
 The repository currently includes migrations through the Cashfree settlement and
-reconciliation changes; the deployment release step must still apply them to the
+reconciliation changes; the deployment release step must apply them to the
 target database before enabling managed payments.
 
 ## Configuration
@@ -22,7 +22,7 @@ Set these server environment variables in the target environment:
 ```text
 CASHFREE_ENABLED=true
 CASHFREE_ENVIRONMENT=sandbox
-CASHFREE_ALLOW_SANDBOX_IN_PRODUCTION=false
+CASHFREE_ALLOW_SANDBOX_IN_PRODUCTION=true
 CASHFREE_CLIENT_ID=<sandbox app ID>
 CASHFREE_CLIENT_SECRET=<sandbox secret>
 CASHFREE_WEBHOOK_URL=https://<public backend>/api/v1/webhooks/cashfree

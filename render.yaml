@@ -43,13 +43,16 @@ services:
       # Production migrations run as an explicit release step, never on startup.
       - key: AUTO_MIGRATE
         value: "false"
-      # Cashfree stays off until staging reconciliation and production approval.
+      # Enable Cashfree sandbox checkout for acceptance testing. The service
+      # remains bound to sandbox until production credentials are explicitly
+      # configured.
       - key: CASHFREE_ENABLED
-        value: "false"
-      # Keep these unset until the Cashfree sandbox/live account is approved.
-      # The application fails closed if CASHFREE_ENABLED is enabled without them.
+        value: "true"
+      - key: CASHFREE_ALLOW_SANDBOX_IN_PRODUCTION
+        value: "true"
+      # Sandbox credentials and the public HTTPS webhook remain secret-managed.
       - key: CASHFREE_ENVIRONMENT
-        sync: false
+        value: sandbox
       - key: CASHFREE_CLIENT_ID
         sync: false
       - key: CASHFREE_CLIENT_SECRET
