@@ -60,7 +60,11 @@ retries. Cancellation, rejection or a long pending state needs admin review.
 The API recovery worker polls pending provider refunds when Cashfree is enabled,
 so a browser or admin page does not need to remain open. Cashfree refund webhook
 handling is not implemented; rejected, cancelled, or long-pending refunds still
-require operator review and the worker must be monitored in production.
+require operator review and the worker must be monitored in production. If an
+admin has already initiated a refund in the Cashfree dashboard, use the admin
+refund detail screen to link the Cashfree refund ID before reconciling it; do
+not issue a second refund. SportPass-generated refund IDs contain only letters
+and numbers to satisfy Cashfree's provider constraint.
 
 ## Sandbox acceptance gate
 

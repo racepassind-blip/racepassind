@@ -56,7 +56,9 @@ def reconcile_cashfree_refund(db: Session, *, refund_id: UUID, initiate: bool, a
         raise ValueError("Invalid approved refund amount")
     if refund.platform_fee_refund_amount > approved:
         raise ValueError("Refunded platform fee exceeds approved amount")
-    provider_refund_id = f"sp_ref_{refund.id.hex}"
+    provider_refund_id = refund.provider_refund_id or f"spref{refund.id.hex}"
+    if refund.provider_refund_id is not None and not refund.provider_refund_id.isalnum():
+        raise ValueError("This refund has an invalid provider reference. Link the Cashfree refund ID before retrying.")
     if refund.provider_refund_id is not None and refund.provider_refund_id != provider_refund_id:
         raise ValueError("Cashfree refund reference does not match this request")
     if refund.provider_refund_status in {"CANCELLED", "REJECTED"} and initiate:

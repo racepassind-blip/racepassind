@@ -84,9 +84,15 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
+function isValidCashfreeRefundId(value: string | null | undefined) {
+  return Boolean(value && /^[A-Za-z0-9]+$/.test(value));
+}
+
 function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; onClose: () => void; onUpdated: (updated: RefundRecord) => void }) {
   const amount = refund.approvedRefundAmount ?? refund.requestedRefundAmount;
   const [processing, setProcessing] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [externalRefundId, setExternalRefundId] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [history, setHistory] = useState<AuditEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -109,6 +115,20 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
     } catch (error) { setActionError(error instanceof Error ? error.message : "Cashfree refund could not be checked"); }
     finally { setProcessing(false); }
   };
+  const linkExternalCashfreeRefund = async () => {
+    if (linking) return;
+    setLinking(true); setActionError(null);
+    try {
+      await apiRequest(`/admin/refunds/${refund.id}/cashfree/link`, {
+        method: "POST",
+        body: JSON.stringify({ provider_refund_id: externalRefundId.trim() }),
+      });
+      setExternalRefundId("");
+      onUpdated(await apiRequest<RefundRecord>(`/admin/refunds/${refund.id}`));
+    } catch (error) { setActionError(error instanceof Error ? error.message : "Cashfree refund could not be linked"); }
+    finally { setLinking(false); }
+  };
+  const hasInvalidProviderRefundId = Boolean(refund.providerRefundId && !isValidCashfreeRefundId(refund.providerRefundId));
   return (
     <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true">
       <div className="flex-1 bg-black/40 backdrop-blur-sm" onClick={onClose} />
@@ -182,10 +202,28 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
             {refund.providerRefundStatus && <p>Cashfree status: {refund.providerRefundStatus}</p>}
             {refund.providerRefundId && <p className="font-mono text-xs">{refund.providerRefundId}</p>}
             {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
+              <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                <p className="text-xs">Already initiated this refund directly in Cashfree? Enter the Cashfree <strong>Refund ID</strong> to link it without creating another refund.</p>
+                {hasInvalidProviderRefundId && <p className="text-xs font-semibold">The existing SportPass reference is invalid for Cashfree and must be replaced.</p>}
+                <div className="flex gap-2">
+                  <Input
+                    value={externalRefundId}
+                    onChange={(event) => setExternalRefundId(event.target.value)}
+                    placeholder="Cashfree refund ID"
+                    className="bg-background font-mono"
+                    maxLength={200}
+                  />
+                  <Button variant="outline" disabled={linking || !externalRefundId.trim()} onClick={() => void linkExternalCashfreeRefund()}>
+                    {linking ? "Linking…" : "Link"}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
               refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED" ?
               <p className="mt-2 text-sm text-destructive">Cashfree did not complete this refund. Recheck its final status before arranging a separate resolution; this screen will not issue a second payment.</p> : null
             )}
-            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
+            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && !hasInvalidProviderRefundId && (
               <Button className="mt-3" disabled={processing} onClick={() => void runCashfreeRefund()}>
                 {processing ? "Checking…" : refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED" ? "Recheck Cashfree status" : refund.providerRefundId ? "Resume / check Cashfree refund" : `Issue Cashfree refund ${fmt(amount)}`}
               </Button>

@@ -27,6 +27,21 @@ class RefundRequestIn(BaseModel):
         return v or None
 
 
+class CashfreeRefundLinkIn(BaseModel):
+    """Link an already-created Cashfree refund to an approved SportPass record."""
+    model_config = ConfigDict(extra="forbid")
+
+    provider_refund_id: str = Field(min_length=1, max_length=200)
+
+    @field_validator("provider_refund_id")
+    @classmethod
+    def validate_provider_refund_id(cls, v: str) -> str:
+        v = v.strip()
+        if not v or not v.isalnum():
+            raise ValueError("Cashfree refund ID must contain only letters and numbers")
+        return v
+
+
 class RefundDecisionIn(BaseModel):
     """Organizer approves or rejects a refund request."""
     model_config = ConfigDict(extra="forbid")

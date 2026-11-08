@@ -530,12 +530,12 @@ class CashfreeIntegrationTests(unittest.TestCase):
             requested_refund_amount=5000, approved_refund_amount=5000, platform_fee_refund_amount=0,
             refund_reason="Cannot attend", status="APPROVED")
         self.db.add(refund); self.db.flush()
-        refund.provider_refund_id = f"sp_ref_{refund.id.hex}"
+        refund.provider_refund_id = f"spref{refund.id.hex}"
         refund.provider_refund_status = "PENDING"
         self.db.commit()
         with patch("app.services.cashfree_refunds.CashfreeGateway", return_value=fake):
             self.assertEqual(reconcile_cashfree_refund(self.db, refund_id=refund.id, initiate=True), "PENDING")
-        self.assertEqual(refund.provider_refund_id, f"sp_ref_{refund.id.hex}")
+        self.assertEqual(refund.provider_refund_id, f"spref{refund.id.hex}")
 
     def test_refund_pagination_orders_by_timestamp_then_id(self):
         refunds = []

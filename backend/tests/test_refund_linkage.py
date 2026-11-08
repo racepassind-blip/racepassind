@@ -91,7 +91,7 @@ def test_gateway_success_updates_refund_and_registration_atomically(setup, amoun
     refund.payment_provider = "CASHFREE"
     refund.status = "APPROVED"
     db.commit()
-    body = {"refund_id": f"sp_ref_{refund.id.hex}", "order_id": "test-order", "refund_currency": "INR",
+    body = {"refund_id": f"spref{refund.id.hex}", "order_id": "test-order", "refund_currency": "INR",
             "refund_amount": amount / 100, "refund_status": "SUCCESS"}
     with patch("app.services.cashfree_refunds.CashfreeGateway") as gateway, \
          patch("app.services.cashfree_refunds._refund_binding", return_value=SimpleNamespace(provider_order_id="test-order")), \

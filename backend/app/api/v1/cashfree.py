@@ -17,6 +17,7 @@ from typing import Literal
 
 from app.api.deps import get_client_ip, require_csrf, require_roles
 from app.config import get_settings
+from app.schemas.refunds import CashfreeRefundLinkIn
 from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
 from app.services.cashfree_registration_service import payment_for_token, reconcile_order, start_checkout
 from app.services.cashfree_refunds import reconcile_cashfree_refund
@@ -171,6 +172,40 @@ def process_cashfree_refund(refund_id: UUID, user=Depends(require_roles("admin")
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, detail=str(exc)) from exc
+
+
+@router.post("/admin/refunds/{refund_id}/cashfree/link")
+def link_cashfree_refund(refund_id: UUID, payload: CashfreeRefundLinkIn,
+                         user=Depends(require_roles("admin")),
+                         _: None = Depends(require_csrf), db: Session = Depends(get_db)):
+    """Link a refund initiated directly in Cashfree without issuing another refund."""
+    refund = db.scalar(select(Refund).where(Refund.id == refund_id).with_for_update())
+    if refund is None:
+        raise HTTPException(404, "Refund not found")
+    if refund.payment_provider != PAYMENT_PROVIDER_CASHFREE or refund.is_manual_refund:
+        raise HTTPException(422, "This is not a managed Cashfree refund")
+    if refund.status == "REFUNDED" or refund.provider_refund_status == "SUCCESS":
+        raise HTTPException(409, "This refund is already completed")
+    if refund.status != REFUND_STATUS_APPROVED:
+        raise HTTPException(422, "Only an approved refund can be linked")
+
+    previous_provider_refund_id = refund.provider_refund_id
+    refund.provider_refund_id = payload.provider_refund_id
+    refund.provider_refund_status = None
+    record_audit(
+        db,
+        actor_user_id=user.id,
+        action="cashfree_refund_linked",
+        resource_type="refund",
+        resource_id=refund.id,
+        metadata={
+            "providerRefundId": payload.provider_refund_id,
+            "previousProviderRefundId": previous_provider_refund_id,
+            "source": "external_cashfree_initiation",
+        },
+    )
+    db.commit()
+    return {"providerRefundId": payload.provider_refund_id, "status": refund.status}
 
 
 @router.post("/admin/refunds/{refund_id}/cashfree/reconcile")
