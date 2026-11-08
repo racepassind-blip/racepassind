@@ -40,7 +40,7 @@ class MatchAdvancementTests(unittest.TestCase):
                     "name": "Automatic bracket test",
                     "description": "Test event",
                     "sport": "badminton",
-                    "event_date": "2026-10-10",
+                    "event_date": "2099-10-10",
                     "location_name": "Sports hall",
                     "max_participants": 16,
                     "field_config": {
