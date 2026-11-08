@@ -159,6 +159,16 @@ class WhatsAppCloudClient:
             raise WhatsAppNotConfigured("A WhatsApp template name is required")
         if not language:
             raise WhatsAppNotConfigured("A WhatsApp template language is required")
+        if body_parameter_names:
+            invalid_names = [
+                name for name in body_parameter_names
+                if name and (len(name) > 20 or not re.fullmatch(r"[a-z0-9_]+", name))
+            ]
+            if invalid_names:
+                raise WhatsAppNotConfigured(
+                    "WhatsApp template variable names must use lowercase letters, numbers, "
+                    "or underscores and be at most 20 characters"
+                )
         components = []
         if header_document is not None:
             components.append({

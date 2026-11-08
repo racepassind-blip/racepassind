@@ -76,7 +76,7 @@ services:
       - key: WHATSAPP_TICKET_TEMPLATE_LANGUAGE
         value: en_US
       - key: WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME
-        value: registration_reference
+        value: registration_ref
       # Temporary protected diagnostic template; remove after ticket-template QA.
       - key: WHATSAPP_TEST_TEMPLATE_NAME
         sync: false

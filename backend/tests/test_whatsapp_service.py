@@ -29,7 +29,7 @@ def test_ticket_template_request_includes_document_header_and_reference() -> Non
         whatsapp_phone_number_id="phone-number-id",
         whatsapp_ticket_template_name="sportpass_ticket",
         whatsapp_ticket_template_language="en_US",
-        whatsapp_ticket_template_variable_name="registration_reference",
+        whatsapp_ticket_template_variable_name="registration_ref",
     )
     client = WhatsAppCloudClient(configured)
     with patch.object(client, "_request", return_value={"messages": [{"id": "wamid.test"}]}) as request:
@@ -52,8 +52,25 @@ def test_ticket_template_request_includes_document_header_and_reference() -> Non
     assert body["template"]["components"][1]["parameters"] == [{
         "type": "text",
         "text": "SPE-ABC123",
-        "parameter_name": "registration_reference",
+        "parameter_name": "registration_ref",
     }]
+
+
+def test_template_rejects_parameter_names_longer_than_meta_limit() -> None:
+    configured = replace(
+        get_settings(),
+        whatsapp_access_token="token",
+        whatsapp_phone_number_id="phone-number-id",
+    )
+    client = WhatsAppCloudClient(configured)
+    with pytest.raises(WhatsAppNotConfigured, match="at most 20 characters"):
+        client.send_template(
+            recipient="9876543210",
+            template_name="sportpass_ticket",
+            language="en_US",
+            body_values=["SPE-ABC123"],
+            body_parameter_names=["registration_reference"],
+        )
 
 
 def test_ticket_template_requires_approved_template_configuration() -> None:

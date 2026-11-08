@@ -50,14 +50,14 @@ WHATSAPP_GRAPH_API_VERSION=v23.0
 WHATSAPP_DEFAULT_COUNTRY_CODE=91
 WHATSAPP_TICKET_TEMPLATE_NAME=sportpass_ticket
 WHATSAPP_TICKET_TEMPLATE_LANGUAGE=en_US
-WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME=registration_reference
+WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME=registration_ref
 ```
 
 The ticket template must be approved in Meta before the backend is enabled. Create
 the utility template with the name and language configured above, a document
 header, and exactly one named body variable for the registration reference, for
 example: `Your SportPass India ticket is attached for registration
-{{registration_reference}}. Please keep it ready for event day.`.
+{{registration_ref}}. Please keep it ready for event day.`.
 
 In Meta App Dashboard → WhatsApp → Configuration, set the callback URL to
 `https://<backend-origin>/api/v1/whatsapp/webhook`, use the exact
