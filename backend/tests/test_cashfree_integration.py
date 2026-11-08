@@ -18,9 +18,9 @@ from app.services.cashfree_gateway import CashfreeGateway, ProviderUnavailable
 from app.services.cashfree_registration_service import reconcile_order, start_checkout
 from app.services.checkout_payments import PaymentMode, PaymentPlan, bind_provider_order, ensure_payment
 from db import Base
-from models import CheckoutReceipt, EmailLog, Event, ManagedRegistrationCollection, Order, OrderItem, Organization, Participant, Payment, Refund, Registration, Ticket, User
+from models import AuditLog, CheckoutReceipt, EmailLog, Event, ManagedRegistrationCollection, Order, OrderItem, Organization, Participant, Payment, Refund, Registration, Ticket, User
 from app.services.cashfree_refunds import reconcile_cashfree_refund
-from app.services.refund_service import list_refunds_for_admin, list_refunds_for_organizer, review_refund
+from app.services.refund_service import check_refund_eligibility, list_refunds_for_admin, list_refunds_for_organizer, request_refund, review_refund
 from app.services.organizer_settlement_service import settlement_summary
 
 
@@ -435,6 +435,26 @@ class CashfreeIntegrationTests(unittest.TestCase):
             self.db.rollback()
         self.db.refresh(refund)
         self.assertEqual(refund.status, "REQUESTED")
+
+    def test_organizer_can_raise_cashfree_request_without_published_policy(self):
+        with patch("app.services.cashfree_registration_service.CashfreeGateway", return_value=FakeCashfree()):
+            reconcile_order(self.db, provider_order_id=self.checkout.provider_order_id)
+        self.assertFalse(check_refund_eligibility(self.db, self.registration.id)["eligible"])
+        self.assertFalse(self.event.refund_policy_enabled)
+
+        refund = request_refund(
+            self.db,
+            registration_id=self.registration.id,
+            actor_user_id=self.admin.id,
+            refund_reason="Personal emergency",
+            participant_comments="Organizer override requested",
+            for_participant=False,
+        )
+
+        self.assertEqual(refund.status, "REQUESTED")
+        self.assertEqual(refund.requested_refund_amount, self.registration.participant_total_paise)
+        audit = self.db.scalar(select(AuditLog).where(AuditLog.action == "refund_requested"))
+        self.assertTrue(audit.metadata_json["outsidePublishedPolicy"])
 
     def test_refund_only_reduces_ledger_after_provider_success(self):
         fake = FakeCashfree()

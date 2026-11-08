@@ -114,7 +114,7 @@ def check_refund_eligibility(
     if event is None:
         return {"eligible": False, "reason": "Event not found"}
 
-    if not event.refund_policy_enabled:
+    if not event.refund_policy_enabled and for_participant:
         return {"eligible": False, "reason": "This event does not have a refund policy"}
 
     # no_refund policy blocks participant-initiated requests
@@ -270,7 +270,12 @@ def request_refund(
         action="refund_requested",
         resource_type="refund",
         resource_id=refund.id,
-        metadata={"registrationId": str(registration.id), "provider": provider, "requestedAmountPaise": total_requested},
+        metadata={
+            "registrationId": str(registration.id),
+            "provider": provider,
+            "requestedAmountPaise": total_requested,
+            "outsidePublishedPolicy": not event.refund_policy_enabled and not for_participant,
+        },
     )
     # Organizer cancellation changes capacity, the registration, and (when
     # applicable) the refund request as one unit.  Callers can therefore opt

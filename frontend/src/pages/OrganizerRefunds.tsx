@@ -60,6 +60,7 @@ interface RefundRecord {
 interface EventOption {
   id: string;
   name: string;
+  refundPolicyEnabled?: boolean;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -135,7 +136,10 @@ function CreateRefundModal({
   const [notes, setNotes] = useState("");
   const [utr, setUtr] = useState("");
   const [loading, setLoading] = useState(false);
+  const [policyOverrideAcknowledged, setPolicyOverrideAcknowledged] = useState(false);
   const isCashfreeRegistration = selectedReg?.paymentProvider === "CASHFREE";
+  const selectedEvent = events.find((event) => event.id === eventId);
+  const requiresPolicyOverride = isCashfreeRegistration && selectedEvent?.refundPolicyEnabled !== true;
 
   // Debounce search
   useEffect(() => {
@@ -171,6 +175,7 @@ function CreateRefundModal({
     setParticipantName("");
     setParticipantContact("");
     setAmountRupees("");
+    setPolicyOverrideAcknowledged(false);
   }, [eventId]);
 
   const handleSelectRegistration = (reg: RegistrationSearchResult) => {
@@ -188,6 +193,7 @@ function CreateRefundModal({
     setParticipantName("");
     setParticipantContact("");
     setAmountRupees("");
+    setPolicyOverrideAcknowledged(false);
   };
 
   const submit = async () => {
@@ -196,6 +202,10 @@ function CreateRefundModal({
     const amt = parseFloat(amountRupees);
     if (!amountRupees || isNaN(amt) || amt <= 0) { toast.error("Enter a valid refund amount"); return; }
     if (!reason.trim()) { toast.error("Refund reason is required"); return; }
+    if (requiresPolicyOverride && !policyOverrideAcknowledged) {
+      toast.error("Confirm that you still want to raise this request");
+      return;
+    }
 
     setLoading(true);
     try {
@@ -248,8 +258,23 @@ function CreateRefundModal({
           {/* Note */}
           <div className={`rounded-xl border p-3 text-xs space-y-1 ${isCashfreeRegistration ? "border-amber-200 bg-amber-50 text-amber-900" : "border-blue-200 bg-blue-50 text-blue-900"}`}>
             <p className="font-semibold">{isCashfreeRegistration ? "Managed Cashfree refund request" : "For record-keeping only"}</p>
-            <p>{isCashfreeRegistration ? "This creates a pending request for admin review. It does not call Cashfree; an admin will issue and reconcile the provider refund." : "Send the refund directly to the participant and record its reference here. Linking a registration tracks the refund against its original payment. Without a registration, this is an audit-only record. Organizer credit fees are retained."}</p>
+            <p>{isCashfreeRegistration ? (requiresPolicyOverride ? "This event has no published refund policy. You can still raise a request for admin review, but approval is not guaranteed." : "This creates a pending request for admin review. It does not call Cashfree; an admin will issue and reconcile the provider refund.") : "Send the refund directly to the participant and record its reference here. Linking a registration tracks the refund against its original payment. Without a registration, this is an audit-only record. Organizer credit fees are retained."}</p>
           </div>
+
+          {requiresPolicyOverride && (
+            <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+              <input
+                type="checkbox"
+                checked={policyOverrideAcknowledged}
+                onChange={(event) => setPolicyOverrideAcknowledged(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+              />
+              <span>
+                <span className="font-semibold">Do you still want to raise this request?</span>
+                <span className="mt-0.5 block text-xs text-amber-900/80">Yes, raise it for admin review even though this event has no refund policy.</span>
+              </span>
+            </label>
+          )}
 
           {/* Event */}
           {!initialEventId && (
@@ -396,7 +421,7 @@ function CreateRefundModal({
 
           <div className="flex gap-2 pt-1">
             <Button variant="outline" className="flex-1" onClick={onClose} disabled={loading}>Cancel</Button>
-            <Button className="flex-1" onClick={() => void submit()} disabled={loading}>
+            <Button className="flex-1" onClick={() => void submit()} disabled={loading || (requiresPolicyOverride && !policyOverrideAcknowledged)}>
               {loading ? "Creating…" : isCashfreeRegistration ? "Create Cashfree refund request" : "Create refund record"}
             </Button>
           </div>
