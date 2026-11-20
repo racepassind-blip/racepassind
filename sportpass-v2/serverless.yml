@@ -459,7 +459,7 @@ resources:
           - ALLOW_USER_SRP_AUTH
           - ALLOW_REFRESH_TOKEN_AUTH
         RefreshTokenValidity: 30
-        RefreshTokenValidityUnits:
+        TokenValidityUnits:
           RefreshToken: days
 
     ParticipantUserGroup:
