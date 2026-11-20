@@ -3,6 +3,7 @@
 set -euo pipefail
 
 region="${AWS_REGION:-ap-south-1}"
+stage="dev"
 
 api_endpoint() {
   local api_name="$1"
@@ -23,6 +24,7 @@ check_health() {
   echo "$label health check passed"
 }
 
-check_health "Notifications" "$(api_endpoint sportpass-notification-service-dev)"
-check_health "Payments" "$(api_endpoint sportpass-payment-service-dev)"
-check_health "Core" "$(api_endpoint sportpass-dev)"
+# Serverless Framework's default HTTP API name is "${stage}-${service}".
+check_health "Notifications" "$(api_endpoint "${stage}-sportpass-notification-service")"
+check_health "Payments" "$(api_endpoint "${stage}-sportpass-payment-service")"
+check_health "Core" "$(api_endpoint "${stage}-sportpass")"
