@@ -102,9 +102,9 @@ renders a signed QR/PDF, stores it in the private encrypted `TicketBucket`,
 then atomically writes the ready ticket record and confirmation-notification
 intent. `GET /registrations/{registrationId}/ticket` checks participant
 ownership and confirmed status before returning a five-minute S3 presigned URL.
-The ticket worker's pinned ReportLab/qrcode/Pillow dependencies require the
-Serverless Python requirements plugin. The pinned Serverless CLI and plugin are
-now recorded in `package.json`/`package-lock.json`.
+The ticket worker's pinned ReportLab/qrcode/Pillow dependencies use Serverless
+v4's built-in Python requirements packaging. The pinned Serverless CLI is
+recorded in `package.json`/`package-lock.json`.
 
 The event-day route `POST /organizations/{organizationId}/events/{eventId}/check-ins`
 is restricted to an authorized organizer or MFA-satisfied admin. It accepts one
@@ -128,7 +128,7 @@ and the Core artifact must be rebuilt on Linux/Docker before deployment; the
 local macOS dependency bundle is validation-only.
 
 Repository CI now runs the v2 Python tests and compilation checks, installs the
-pinned Serverless CLI and plugin, and verifies the CLI installation. It does not
+pinned Serverless CLI, and verifies the CLI installation. It does not
 package or deploy AWS resources on ordinary CI runs; the separate manual
 cloud-dev workflow packages and deploys only after AWS OIDC, Serverless
 authentication and Secrets Manager metadata are configured. V4 authentication

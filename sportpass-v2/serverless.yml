@@ -1,9 +1,6 @@
 service: sportpass-v2
 frameworkVersion: '4'
 
-plugins:
-  - serverless-python-requirements
-
 custom:
   monthlyBudgetUsd: ${env:SPORTPASS_MONTHLY_BUDGET_USD, '10'}
   budgetAlertEmail: ${env:SPORTPASS_BUDGET_ALERT_EMAIL, ''}

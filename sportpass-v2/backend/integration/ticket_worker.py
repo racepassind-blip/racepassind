@@ -7,8 +7,8 @@ import os
 import time
 from typing import Any
 
-# The production bundle uses serverless-python-requirements zip mode. The
-# helper is absent in local tests, where dependencies are installed normally.
+# The production bundle uses Serverless v4's built-in Python requirements zip
+# mode. The helper is absent in local tests, where dependencies are installed normally.
 try:
     import unzip_requirements  # type: ignore[import-not-found,unused-ignore]
 except ModuleNotFoundError:
