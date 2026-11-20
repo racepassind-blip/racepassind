@@ -54,7 +54,9 @@ functions:
         - NotificationCommandRole
         - Arn
     timeout: 20
-    reservedConcurrency: 2
+    # Temporarily use the account's shared concurrency pool in dev while the
+    # Lambda account quota increase is pending. Restore after approval.
+    # reservedConcurrency: 2
     events:
       - sqs:
           arn:
@@ -72,7 +74,9 @@ functions:
         - NotificationDeliveryRole
         - Arn
     timeout: 20
-    reservedConcurrency: 5
+    # Temporarily use the account's shared concurrency pool in dev while the
+    # Lambda account quota increase is pending. Restore after approval.
+    # reservedConcurrency: 5
     events:
       - sqs:
           arn:
@@ -109,7 +113,9 @@ functions:
         - NotificationRecoveryRole
         - Arn
     timeout: 20
-    reservedConcurrency: 1
+    # Temporarily use the account's shared concurrency pool in dev while the
+    # Lambda account quota increase is pending. Restore after approval.
+    # reservedConcurrency: 1
     events:
       - schedule:
           rate: rate(5 minutes)
