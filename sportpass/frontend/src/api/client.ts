@@ -54,6 +54,11 @@ export type PublicEvent = {
   version: number;
 };
 
+export type PublicEventPage = {
+  events: PublicEvent[];
+  nextCursor: string | null;
+};
+
 export type RegistrationStatus = {
   registrationId: string;
   orderId: string;
@@ -142,6 +147,21 @@ export async function loadPublicEvent(eventId: string): Promise<PublicEvent> {
   const body = (await response.json()) as PublicEvent & { message?: string };
   if (!response.ok) throw new Error(body.message ?? "Unable to load this event");
   return body;
+}
+
+export async function listPublicEvents(cursor?: string): Promise<PublicEventPage> {
+  const query = new URLSearchParams({ limit: "24" });
+  if (cursor) query.set("cursor", cursor);
+  const response = await fetch(`${getApiBaseUrl()}/events?${query.toString()}`, {
+    cache: "no-store",
+    headers: { "cache-control": "no-store" },
+  });
+  const body = (await response.json()) as PublicEventPage & { message?: string };
+  if (!response.ok) throw new Error(body.message ?? "Unable to load events");
+  return {
+    events: Array.isArray(body.events) ? body.events : [],
+    nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null,
+  };
 }
 
 export async function createRegistration(

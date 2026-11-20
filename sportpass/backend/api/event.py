@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import os
 import uuid
@@ -14,6 +15,7 @@ from backend.persistence.event_service import (
     EventDraft,
     create_event,
     get_public_event,
+    list_public_events,
     list_organization_events,
     publish_event,
 )
@@ -33,6 +35,24 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 event_id=_path_value(event, "eventId"),
             )
             return _response(200, _public_view(view), request_id)
+
+        if route == "GET /events":
+            import boto3
+
+            page = list_public_events(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                limit=_query_limit(event),
+                start_key=_decode_cursor(_query_value(event, "cursor")),
+            )
+            return _response(
+                200,
+                {
+                    "events": [_public_view(view) for view in page.events],
+                    "nextCursor": _encode_cursor(page.next_key),
+                },
+                request_id,
+            )
 
         auth = require_authenticated(event)
         organization_id = _path_value(event, "organizationId")
@@ -106,6 +126,8 @@ def _route(event: dict[str, Any]) -> str:
     path = http.get("path") if isinstance(http, dict) else event.get("path")
     if not isinstance(method, str) or not isinstance(path, str):
         raise ValueError("request route is required")
+    if method == "GET" and path == "/events":
+        return "GET /events"
     if method == "GET" and path == "/events/" + str(_path_value(event, "eventId")):
         return "GET /events/{eventId}"
     if method == "GET" and path.endswith("/events") and path.startswith("/organizations/"):
@@ -213,6 +235,59 @@ def _path_value(event: dict[str, Any], name: str) -> str:
     if not isinstance(parameters, dict):
         raise ValueError("request path is required")
     return _bounded_text(parameters.get(name), name, 1, 160)
+
+
+def _query_value(event: dict[str, Any], name: str) -> str | None:
+    query = event.get("queryStringParameters")
+    if not isinstance(query, dict):
+        return None
+    value = query.get(name)
+    return value if isinstance(value, str) and value else None
+
+
+def _query_limit(event: dict[str, Any]) -> int:
+    raw = _query_value(event, "limit")
+    if raw is None:
+        return 24
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError("limit must be an integer") from error
+    if not 1 <= value <= 48:
+        raise ValueError("limit must be between 1 and 48")
+    return value
+
+
+def _encode_cursor(key: dict[str, str] | None) -> str | None:
+    if key is None:
+        return None
+    expected = {"PK", "SK", "G2PK", "G2SK"}
+    if set(key) != expected or key.get("G2PK") != "PUBLIC#EVENTS" or key.get("SK") != "META":
+        return None
+    payload = {"version": 1, "scope": "public-events", "key": key}
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(value: str | None) -> dict[str, str] | None:
+    if value is None:
+        return None
+    if len(value) > 2048:
+        raise ValueError("cursor is invalid")
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError, binascii.Error) as error:
+        raise ValueError("cursor is invalid") from error
+    key = payload.get("key") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("version") != 1 or payload.get("scope") != "public-events" or not isinstance(key, dict):
+        raise ValueError("cursor is invalid")
+    expected = {"PK", "SK", "G2PK", "G2SK"}
+    if set(key) != expected or key.get("G2PK") != "PUBLIC#EVENTS" or key.get("SK") != "META":
+        raise ValueError("cursor is invalid")
+    if not all(isinstance(item, str) and item for item in key.values()):
+        raise ValueError("cursor is invalid")
+    return key
 
 
 def _header(event: dict[str, Any], name: str) -> str:

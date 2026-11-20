@@ -197,6 +197,9 @@ functions:
     events:
       - httpApi:
           method: GET
+          path: /events
+      - httpApi:
+          method: GET
           path: /events/{eventId}
       - httpApi:
           method: GET
@@ -720,9 +723,21 @@ resources:
                     - dynamodb:Query
                     - dynamodb:TransactWriteItems
                   Resource:
-                    Fn::GetAtt:
-                      - CoreTable
-                      - Arn
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/EventIndex
           - PolicyName: event-logs
             PolicyDocument:
               Version: '2012-10-17'

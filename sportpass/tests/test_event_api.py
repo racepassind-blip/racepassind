@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import json
 
-from backend.api.event import handler
+from backend.api.event import _route, handler
+
+
+def test_public_event_collection_route_is_distinct_from_event_detail_route():
+    assert _route({"routeKey": "GET /events"}) == "GET /events"
 
 
 def test_private_organization_event_routes_require_authentication():

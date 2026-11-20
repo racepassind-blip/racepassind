@@ -60,9 +60,9 @@ MFA challenge, recovery, memory-only session and `/me` profile shell. User
 MFA enrollment is implemented in that shell, and server-owned admin organization
 creation plus organizer membership provisioning now write Identity/Core records
 transactionally with Cognito group assignment as a non-authoritative hint. Event
-setup now has organizer-scoped draft creation/listing, conditional publication
-and a published public projection with server-owned fee defaults. Dashboard
-parity now also has the participant checkout shell, atomic free checkout,
+setup now has organizer-scoped draft creation/listing, conditional publication,
+a published public projection/discovery index with server-owned fee defaults.
+Dashboard parity now also has the participant checkout shell, atomic free checkout,
 participant-owned status reads and a Cashfree session-token handoff; signed
 payment events remain authoritative for paid confirmation. The separate
 Notifications deployment now has versioned command contracts, an on-demand job

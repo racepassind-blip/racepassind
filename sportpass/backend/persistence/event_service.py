@@ -17,6 +17,7 @@ from .keys import (
     event_inventory_key,
     event_lookup_key,
     event_meta_key,
+    public_event_projection_key,
     ticket_inventory_key,
     ticket_meta_key,
 )
@@ -80,6 +81,12 @@ class EventPublicView:
     currency: str
     status: str
     version: int
+
+
+@dataclass(frozen=True, slots=True)
+class PublicEventPage:
+    events: list[EventPublicView]
+    next_key: dict[str, str] | None
 
 
 def create_event(
@@ -275,6 +282,36 @@ def publish_event(
         raise EventConflict("event cannot be published from its current state")
     current_version = _number(meta, "version")
     next_version = current_version + 1
+    ticket = _get(client, core_table_name, ticket_meta_key(organization_id, event_id, _text(meta, "ticketId")))
+    if ticket is None:
+        raise EventUnavailable("event ticket is not available")
+    public_projection = {
+        **_key(public_event_projection_key(event_id)),
+        "entityType": {"S": "EVENT_PUBLIC"},
+        "schemaVersion": {"N": "1"},
+        "version": {"N": str(next_version)},
+        "eventId": {"S": event_id},
+        "organizationId": {"S": organization_id},
+        "name": {"S": _text(meta, "name")},
+        "sport": {"S": _text(meta, "sport")},
+        "status": {"S": "published"},
+        "registrationOpen": {"BOOL": True},
+        "startsAtEpoch": {"N": str(_number(meta, "startsAtEpoch"))},
+        "endsAtEpoch": {"N": str(_number(meta, "endsAtEpoch"))},
+        "registrationStartEpoch": {"N": str(_number(meta, "registrationStartEpoch"))},
+        "registrationEndEpoch": {"N": str(_number(meta, "registrationEndEpoch"))},
+        "capacity": {"N": str(_number(meta, "capacity"))},
+        "ticketId": {"S": _text(meta, "ticketId")},
+        "ticketName": {"S": _text(ticket, "name")},
+        "ticketPricePaise": {"N": str(_number(ticket, "unitPricePaise"))},
+        "currency": {"S": _text(ticket, "currency")},
+        "sportpassFeePaise": {"N": str(_number(meta, "sportpassFeePaise"))},
+        "feeBearer": {"S": _text(meta, "feeBearer")},
+        "pricingPolicyId": {"S": _text(meta, "pricingPolicyId")},
+        "pricingPolicyVersion": {"N": str(_number(meta, "pricingPolicyVersion"))},
+        "G2PK": {"S": "PUBLIC#EVENTS"},
+        "G2SK": {"S": f"{_number(meta, 'startsAtEpoch'):013d}#{event_id}"},
+    }
     client.transact_write_items(
         TransactItems=[
             {
@@ -309,6 +346,13 @@ def publish_event(
                     },
                 }
             },
+            {
+                "Put": {
+                    "TableName": core_table_name,
+                    "Item": public_projection,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
         ],
         ClientRequestToken=_client_request_token(organization_id, f"publish-{event_id}-{current_version}"),
     )
@@ -328,6 +372,44 @@ def get_public_event(client: EventDynamoClient, *, core_table_name: str, event_i
     ticket = _get(client, core_table_name, ticket_meta_key(organization_id, event_id, ticket_id))
     if ticket is None:
         raise EventUnavailable("event ticket is not available")
+    return _public_view_from_meta(meta, ticket)
+
+
+def list_public_events(
+    client: EventDynamoClient,
+    *,
+    core_table_name: str,
+    limit: int = 24,
+    start_key: dict[str, str] | None = None,
+    now_epoch: int | None = None,
+) -> PublicEventPage:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 48:
+        raise ValueError("public event limit is invalid")
+    now = int(time.time()) if now_epoch is None else now_epoch
+    query: dict[str, Any] = {
+        "TableName": core_table_name,
+        "IndexName": "EventIndex",
+        "KeyConditionExpression": "#g2pk = :g2pk AND #g2sk >= :g2sk",
+        "ExpressionAttributeNames": {"#g2pk": "G2PK", "#g2sk": "G2SK"},
+        "ExpressionAttributeValues": {
+            ":g2pk": {"S": "PUBLIC#EVENTS"},
+            ":g2sk": {"S": f"{now:013d}"},
+        },
+        "ScanIndexForward": True,
+        "Limit": limit,
+    }
+    if start_key is not None:
+        query["ExclusiveStartKey"] = _key(start_key)
+    response = client.query(**query)
+    items = response.get("Items") if isinstance(response, dict) else None
+    events = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and _text(item, "status") == "published":
+            events.append(_public_view_from_projection(item))
+    return PublicEventPage(events=events, next_key=_plain_key(response.get("LastEvaluatedKey")) if isinstance(response, dict) else None)
+
+
+def _public_view_from_meta(meta: dict[str, Any], ticket: dict[str, Any]) -> EventPublicView:
     price = _number(ticket, "unitPricePaise")
     fee = _number(meta, "sportpassFeePaise")
     bearer = _text(meta, "feeBearer")
@@ -342,8 +424,8 @@ def get_public_event(client: EventDynamoClient, *, core_table_name: str, event_i
         )
     )
     return EventPublicView(
-        event_id=event_id,
-        organization_id=organization_id,
+        event_id=_text(meta, "eventId"),
+        organization_id=_text(meta, "organizationId"),
         name=_text(meta, "name"),
         sport=_text(meta, "sport"),
         starts_at_epoch=_number(meta, "startsAtEpoch"),
@@ -352,7 +434,7 @@ def get_public_event(client: EventDynamoClient, *, core_table_name: str, event_i
         registration_end_epoch=_number(meta, "registrationEndEpoch"),
         registration_open=_bool(meta, "registrationOpen"),
         capacity=_number(meta, "capacity"),
-        ticket_id=ticket_id,
+        ticket_id=_text(meta, "ticketId"),
         ticket_name=_text(ticket, "name"),
         ticket_price_paise=price,
         sportpass_fee_paise=fee,
@@ -361,6 +443,44 @@ def get_public_event(client: EventDynamoClient, *, core_table_name: str, event_i
         currency=_text(ticket, "currency"),
         status=_text(meta, "status"),
         version=_number(meta, "version"),
+    )
+
+
+def _public_view_from_projection(item: dict[str, Any]) -> EventPublicView:
+    price = _number(item, "ticketPricePaise")
+    fee = _number(item, "sportpassFeePaise")
+    bearer = _text(item, "feeBearer")
+    currency = _text(item, "currency")
+    pricing = calculate_order_pricing(
+        OrderPricingInput(
+            ticket_subtotal_paise=price,
+            sportpass_fee_paise=fee,
+            fee_bearer=bearer,  # type: ignore[arg-type]
+            currency=currency,
+            policy_id=_text(item, "pricingPolicyId"),
+            policy_version=_number(item, "pricingPolicyVersion"),
+        )
+    )
+    return EventPublicView(
+        event_id=_text(item, "eventId"),
+        organization_id=_text(item, "organizationId"),
+        name=_text(item, "name"),
+        sport=_text(item, "sport"),
+        starts_at_epoch=_number(item, "startsAtEpoch"),
+        ends_at_epoch=_number(item, "endsAtEpoch"),
+        registration_start_epoch=_number(item, "registrationStartEpoch"),
+        registration_end_epoch=_number(item, "registrationEndEpoch"),
+        registration_open=_bool(item, "registrationOpen"),
+        capacity=_number(item, "capacity"),
+        ticket_id=_text(item, "ticketId"),
+        ticket_name=_text(item, "ticketName"),
+        ticket_price_paise=price,
+        sportpass_fee_paise=fee,
+        fee_bearer=bearer,
+        participant_payable_paise=pricing.participant_payable_paise,
+        currency=currency,
+        status=_text(item, "status"),
+        version=_number(item, "version"),
     )
 
 
@@ -433,6 +553,17 @@ def _put(table_name: str, item: dict[str, Any]) -> dict[str, Any]:
 
 def _key(key: dict[str, str]) -> dict[str, dict[str, str]]:
     return {name: {"S": value} for name, value in key.items()}
+
+
+def _plain_key(value: Any) -> dict[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    result: dict[str, str] = {}
+    for name, attribute in value.items():
+        if not isinstance(name, str) or not isinstance(attribute, dict) or not isinstance(attribute.get("S"), str):
+            return None
+        result[name] = attribute["S"]
+    return result or None
 
 
 def _text(item: dict[str, Any], name: str) -> str:

@@ -4,6 +4,7 @@ import { isConfigured, type MfaSetup } from "./auth/cognito";
 import { useAuth } from "./auth/AuthProvider";
 import { ParticipantCheckout } from "./checkout/ParticipantCheckout";
 import { OrganizerWorkspace } from "./events/OrganizerWorkspace";
+import { PublicSite, SiteChrome } from "./public/PublicSite";
 import { TicketPage } from "./tickets/TicketPage";
 
 type Mode = "signin" | "signup" | "verify" | "forgot" | "reset";
@@ -20,9 +21,32 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationMembership[]>([]);
   const [authRequested, setAuthRequested] = useState(false);
-  const routeEventId = eventIdFromPath();
-  const routeRegistrationId = registrationIdFromPath();
+  const [pathname, setPathname] = useState(window.location.pathname);
+  const routeEventId = eventIdFromPath(pathname);
+  const routeRegistrationId = registrationIdFromPath(pathname);
   const publicEventId = authRequested || routeRegistrationId ? null : routeEventId;
+
+  const navigate = (nextPath: string) => {
+    if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
+    setPathname(nextPath);
+  };
+
+  const requestSignIn = () => {
+    setAuthRequested(true);
+    navigate("/login");
+  };
+
+  const signOutAndHome = async () => {
+    await auth.signOut();
+    setAuthRequested(false);
+    navigate("/");
+  };
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     if (!auth.session) {
@@ -47,8 +71,14 @@ export default function App() {
   }, [auth.session, auth.signOut]);
 
   useEffect(() => {
-    if (auth.session && authRequested) setAuthRequested(false);
-  }, [auth.session, authRequested]);
+    if (auth.session && (authRequested || pathname === "/login")) {
+      setAuthRequested(false);
+      if (window.location.pathname === "/login") {
+        window.history.replaceState({}, "", "/");
+        setPathname("/");
+      }
+    }
+  }, [auth.session, authRequested, pathname]);
 
   const run = async (operation: () => Promise<void>, onSuccess: (value: string) => void, onError: (value: string) => void) => {
     setError("");
@@ -60,13 +90,16 @@ export default function App() {
     return <Shell><Notice title="Configure the SportPass web client">Set VITE_COGNITO_REGION, VITE_COGNITO_USER_POOL_CLIENT_ID, and VITE_API_BASE_URL before starting the frontend.</Notice></Shell>;
   }
   if (publicEventId) {
-    return <Shell><ParticipantCheckout eventId={publicEventId} authenticated={Boolean(auth.session)} defaultEmail={profile?.email} onSignIn={() => setAuthRequested(true)} /></Shell>;
+    return <SiteChrome authenticated={Boolean(auth.session)} displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><ParticipantCheckout eventId={publicEventId} authenticated={Boolean(auth.session)} defaultEmail={profile?.email} onSignIn={() => setAuthRequested(true)} /></SiteChrome>;
   }
   if (routeRegistrationId && !authRequested) {
-    return <Shell><TicketPage registrationId={routeRegistrationId} authenticated={Boolean(auth.session)} onSignIn={() => setAuthRequested(true)} /></Shell>;
+    return <SiteChrome authenticated={Boolean(auth.session)} displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><TicketPage registrationId={routeRegistrationId} authenticated={Boolean(auth.session)} onSignIn={() => setAuthRequested(true)} /></SiteChrome>;
   }
-  if (auth.session) {
-    return <Shell><Account profile={profile} organizations={organizations} mfaSetup={auth.mfaSetup} onReload={() => { void loadProfile().then(setProfile).catch((reason: Error) => setError(reason.message)); void loadOrganizations().then(setOrganizations).catch((reason: Error) => setError(reason.message)); }} onSignOut={auth.signOut} onStartMfa={auth.startMfaEnrollment} onCompleteMfa={auth.completeMfaEnrollment} error={error} /></Shell>;
+  if (auth.session && pathname === "/account") {
+    return <SiteChrome authenticated displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><Account profile={profile} organizations={organizations} mfaSetup={auth.mfaSetup} onReload={() => { void loadProfile().then(setProfile).catch((reason: Error) => setError(reason.message)); void loadOrganizations().then(setOrganizations).catch((reason: Error) => setError(reason.message)); }} onSignOut={signOutAndHome} onStartMfa={auth.startMfaEnrollment} onCompleteMfa={auth.completeMfaEnrollment} error={error} /></SiteChrome>;
+  }
+  if (auth.session && pathname !== "/login") {
+    return <PublicSite path={pathname} authenticated displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome} />;
   }
   if (auth.challenge) {
     return <Shell><AuthForm title="Verify your sign-in" onSubmit={async (event) => { event.preventDefault(); await run(() => auth.respondToMfa(code), setMessage, setError); }} submitLabel="Verify MFA code" message={message} error={error}><Field label="MFA code" value={code} onChange={setCode} /></AuthForm></Shell>;
@@ -80,6 +113,10 @@ export default function App() {
     if (mode === "forgot") await run(() => auth.forgotPassword(email).then(() => setMode("reset")), setMessage, setError);
     if (mode === "reset") await run(() => auth.confirmForgotPassword(email, code, password).then(() => setMode("signin")), setMessage, setError);
   };
+
+  if (!authRequested && pathname !== "/login") {
+    return <PublicSite path={pathname} authenticated={false} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => requestSignIn()} onSignOut={signOutAndHome} />;
+  }
 
   return <Shell>
     <div className="auth-card">
@@ -145,12 +182,12 @@ function Account({ profile, organizations, mfaSetup, onReload, onSignOut, onStar
   return <div className="account-card"><p className="eyebrow">SIGNED IN</p><h1>{profile?.displayName ?? "Your account"}</h1><p className="muted">{profile?.email ?? "Loading profile…"}</p>{profile && <div className="profile-grid"><span>Email verified</span><strong>{profile.emailVerified ? "Yes" : "No"}</strong><span>Roles</span><strong>{profile.roles.join(", ") || "participant"}</strong><span>Locale</span><strong>{profile.locale}</strong></div>}<section className="panel"><p className="eyebrow">ORGANIZATION ACCESS</p>{organizations.length ? <ul className="organization-list">{organizations.map((organization) => <li key={organization.organizationId}><strong>{organization.organizationId}</strong><span>{organization.role} · {organization.status}</span></li>)}</ul> : <p className="muted">No organizer organization has been assigned yet.</p>}</section><OrganizerWorkspace organizations={organizations} /><section className="panel"><p className="eyebrow">ACCOUNT SECURITY</p>{mfaSetup ? <><p className="muted">Enter this secret into your authenticator app:</p><code className="secret">{mfaSetup.secretCode}</code><form onSubmit={finishMfa}><Field label="Authenticator code" value={mfaCode} onChange={setMfaCode} /><button type="submit" disabled={mfaBusy}>{mfaBusy ? "Verifying…" : "Enable MFA"}</button></form></> : <button onClick={() => void startMfa()} disabled={mfaBusy}>{mfaBusy ? "Preparing…" : "Set up authenticator MFA"}</button>}{mfaMessage && <p className="success">{mfaMessage}</p>}{mfaError && <p className="error">{mfaError}</p>}</section>{error && <p className="error">{error}</p>}<div className="actions"><button onClick={onReload}>Refresh profile</button><button className="secondary" onClick={() => void onSignOut()}>Sign out</button></div></div>;
 }
 
-function eventIdFromPath(): string | null {
-  const match = window.location.pathname.match(/^\/events\/([^/]+)$/);
+function eventIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/events\/([^/]+)$/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-function registrationIdFromPath(): string | null {
-  const match = window.location.pathname.match(/^\/registrations\/([^/]+)$/);
+function registrationIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/registrations\/([^/]+)$/);
   return match ? decodeURIComponent(match[1]) : null;
 }

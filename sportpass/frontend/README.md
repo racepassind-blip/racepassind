@@ -24,6 +24,11 @@ VITE_API_BASE_URL=<Core stack API Gateway endpoint>
 not put AWS credentials, Cashfree keys, ticket-signing secrets, WhatsApp
 tokens, or Secrets Manager values here.
 
+The public event directory calls `GET /events` on the Core API. It returns only
+published event projections written during publication; it does not scan or
+expose organizer-private event records. Existing drafts must be published after
+this projection is introduced before they appear in the directory.
+
 After the Core stack is deployed, copy `UserPoolClientId` from the stack
 outputs and the Core API Gateway endpoint from API Gateway. Add the custom
 domain through the Pages dashboard before creating or changing its DNS record.

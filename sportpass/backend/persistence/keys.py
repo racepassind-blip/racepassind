@@ -14,6 +14,10 @@ def event_lookup_key(event_id: str) -> dict[str, str]:
     return {"PK": f"UNIQUE#EVENT#{_identifier(event_id)}", "SK": "OWNER"}
 
 
+def public_event_projection_key(event_id: str) -> dict[str, str]:
+    return {"PK": f"PUBLIC#EVENT#{_identifier(event_id)}", "SK": "META"}
+
+
 def user_profile_key(user_id: str) -> dict[str, str]:
     return {"PK": f"USER#{_identifier(user_id)}", "SK": "PROFILE"}
 
