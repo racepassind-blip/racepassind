@@ -1,0 +1,461 @@
+"""DynamoDB transaction shape for an individual registration reservation.
+
+This module creates native DynamoDB request maps but performs no network I/O.
+The handler/repository must read canonical event and ticket records first, then
+submit this bounded transaction. The conditional writes remain authoritative if
+another checkout changes the same inventory between the read and the commit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+from typing import Any
+
+from backend.domain.errors import InvalidRegistrationCommand
+from backend.domain.inventory import InventoryState
+from backend.domain.registration import RegistrationReservation
+from backend.integration.ticket_intent import build_ticket_intent
+
+from .keys import (
+    command_key,
+    event_inventory_key,
+    event_meta_key,
+    registration_lookup_key,
+    registration_meta_key,
+    ticket_inventory_key,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ParticipantSnapshot:
+    """Validated participant data written to the private registration item."""
+
+    full_name: str
+    email: str
+    consent_version: str
+    phone: str | None = None
+    date_of_birth: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_text("full_name", self.full_name, 1, 120)
+        _require_text("email", self.email, 3, 320)
+        if "@" not in self.email or any(character.isspace() for character in self.email):
+            raise ValueError("email must be a valid normalized address")
+        _require_text("consent_version", self.consent_version, 1, 80)
+        if self.phone is not None:
+            _require_text("phone", self.phone, 3, 32)
+        if self.date_of_birth is not None:
+            _require_text("date_of_birth", self.date_of_birth, 10, 10)
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationTransactionInput:
+    """Canonical server-side values required to create a registration."""
+
+    org_id: str
+    event_id: str
+    event_name: str
+    ticket_id: str
+    registration_id: str
+    order_id: str
+    command_id: str
+    outbox_id: str
+    caller_id: str
+    idempotency_key: str
+    payload_digest: str
+    event_meta_version: int
+    ticket_meta_version: int
+    event_inventory_version: int
+    ticket_inventory_version: int
+    event_inventory: InventoryState
+    ticket_inventory: InventoryState
+    reservation: RegistrationReservation
+    participant: ParticipantSnapshot
+    now_epoch: int
+    refund_policy_enabled: bool = False
+    refund_policy_type: str | None = None
+    refund_cutoff_at_epoch: int | None = None
+    refund_percentage: int | None = None
+    platform_fee_refundable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationTransaction:
+    """Low-level request passed to a DynamoDB client adapter."""
+
+    transact_items: tuple[dict[str, Any], ...]
+
+
+def build_registration_transaction(
+    values: RegistrationTransactionInput,
+) -> RegistrationTransaction:
+    """Build one atomic hold/order/registration/outbox transaction."""
+
+    _validate_input(values)
+    command_item_key, idempotency_hash = command_key(
+        values.org_id, values.caller_id, values.idempotency_key
+    )
+    event_key = event_inventory_key(values.org_id, values.event_id)
+    ticket_key = ticket_inventory_key(values.org_id, values.event_id, values.ticket_id)
+    order_key = {
+        "PK": f"ORG#{values.org_id}#ORDER#{values.order_id}",
+        "SK": "META",
+    }
+    registration_key = registration_meta_key(values.org_id, values.registration_id)
+    participant_key = {
+        "PK": f"ORG#{values.org_id}#REG#{values.registration_id}",
+        "SK": "PERSON#PRIMARY",
+    }
+    outbox_key = {
+        "PK": f"ORG#{values.org_id}#OUTBOX#{values.outbox_id}",
+        "SK": "META",
+    }
+    registration_lookup_item = {
+        **_item_key(registration_lookup_key(values.registration_id)),
+        "entityType": _s("REGISTRATION_LOOKUP"),
+        "schemaVersion": _n(1),
+        "registrationId": _s(values.registration_id),
+        "participantId": _s(values.caller_id),
+        "orgId": _s(values.org_id),
+        "eventId": _s(values.event_id),
+        "orderId": _s(values.order_id),
+        "createdAtEpoch": _n(values.now_epoch),
+    }
+
+    participant_count = values.reservation.participant_count
+    pricing = values.reservation.pricing
+    free_checkout = pricing.participant_payable_paise == 0
+    common_values = {
+        ":one": _n(1),
+        ":participants": _n(participant_count),
+        ":eventMetaVersion": _n(values.event_meta_version),
+        ":ticketMetaVersion": _n(values.ticket_meta_version),
+        ":eventInventoryVersion": _n(values.event_inventory_version),
+        ":ticketInventoryVersion": _n(values.ticket_inventory_version),
+        ":published": _s("published"),
+        ":true": _bool(True),
+        ":now": _n(values.now_epoch),
+    }
+
+    event_meta_condition = {
+        "ConditionCheck": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Key": event_meta_key(values.org_id, values.event_id),
+            "ConditionExpression": (
+                "#status = :published AND #registrationOpen = :true "
+                "AND #version = :eventMetaVersion AND #registrationStart <= :now "
+                "AND (attribute_not_exists(#registrationEnd) OR #registrationEnd > :now)"
+            ),
+            "ExpressionAttributeNames": {
+                "#status": "status",
+                "#registrationOpen": "registrationOpen",
+                "#version": "version",
+                "#registrationStart": "registrationStartEpoch",
+                "#registrationEnd": "registrationEndEpoch",
+            },
+            "ExpressionAttributeValues": common_values,
+        }
+    }
+
+    ticket_meta_condition = {
+        "ConditionCheck": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Key": {
+                "PK": f"ORG#{values.org_id}#EVENT#{values.event_id}",
+                "SK": f"TICKET#{values.ticket_id}",
+            },
+            "ConditionExpression": "#status = :active AND #version = :ticketMetaVersion",
+            "ExpressionAttributeNames": {
+                "#status": "status",
+                "#version": "version",
+            },
+            "ExpressionAttributeValues": {
+                ":active": _s("active"),
+                ":ticketMetaVersion": _n(values.ticket_meta_version),
+            },
+        }
+    }
+
+    event_inventory_update_expression = (
+        "SET #available = #available - :participants, "
+        "#confirmed = #confirmed + :participants, #version = #version + :one"
+        if free_checkout
+        else "SET #available = #available - :participants, "
+        "#held = #held + :participants, #version = #version + :one"
+    )
+    event_inventory_names = {
+        "#available": "available",
+        "#version": "version",
+        "#confirmed" if free_checkout else "#held": "confirmed" if free_checkout else "held",
+    }
+    event_inventory_update = {
+        "Update": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Key": event_key,
+            "UpdateExpression": event_inventory_update_expression,
+            "ConditionExpression": "#version = :eventInventoryVersion AND #available >= :participants",
+            "ExpressionAttributeNames": event_inventory_names,
+            "ExpressionAttributeValues": common_values,
+        }
+    }
+
+    ticket_values = {
+        ":one": _n(1),
+        ":ticketInventoryVersion": _n(values.ticket_inventory_version),
+    }
+    ticket_inventory_expression = (
+        "SET #available = #available - :one, #confirmed = #confirmed + :one, #version = #version + :one"
+        if free_checkout
+        else "SET #available = #available - :one, #held = #held + :one, #version = #version + :one"
+    )
+    ticket_inventory_names = {
+        "#available": "available",
+        "#version": "version",
+        "#confirmed" if free_checkout else "#held": "confirmed" if free_checkout else "held",
+    }
+    ticket_inventory_update = {
+        "Update": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Key": ticket_key,
+            "UpdateExpression": ticket_inventory_expression,
+            "ConditionExpression": "#version = :ticketInventoryVersion AND #available >= :one",
+            "ExpressionAttributeNames": ticket_inventory_names,
+            "ExpressionAttributeValues": ticket_values,
+        }
+    }
+
+    order_item = {
+        **_item_key(order_key),
+        "entityType": _s("ORDER"),
+        "schemaVersion": _n(1),
+        "version": _n(1),
+        "orgId": _s(values.org_id),
+        "eventId": _s(values.event_id),
+        "eventName": _s(values.event_name),
+        "registrationId": _s(values.registration_id),
+        "orderId": _s(values.order_id),
+        "ticketId": _s(values.ticket_id),
+        "status": _s("confirmed" if free_checkout else "awaiting_payment"),
+        "paymentStatus": _s("free" if free_checkout else "pending"),
+        "participantPayablePaise": _n(pricing.participant_payable_paise),
+        "organizerEntitlementPaise": _n(pricing.organizer_entitlement_paise),
+        "ticketSubtotalPaise": _n(pricing.ticket_subtotal_paise),
+        "addonsSubtotalPaise": _n(pricing.addons_subtotal_paise),
+        "discountPaise": _n(pricing.discount_paise),
+        "sportpassFeePaise": _n(pricing.sportpass_fee_paise),
+        "capturedPaise": _n(0),
+        "refundedPaise": _n(0),
+        "refundReservedPaise": _n(0),
+        "refundPolicyEnabled": _bool(values.refund_policy_enabled),
+        **_optional_string("refundPolicyType", values.refund_policy_type),
+        **_optional_number("refundCutoffAtEpoch", values.refund_cutoff_at_epoch),
+        **_optional_number("refundPercentage", values.refund_percentage),
+        "platformFeeRefundable": _bool(values.platform_fee_refundable),
+        "feeBearer": _s(pricing.fee_bearer),
+        "currency": _s(pricing.currency),
+        "pricingPolicyId": _s(pricing.policy_id),
+        "pricingPolicyVersion": _n(pricing.policy_version),
+        "holdExpiresAtEpoch": _n(values.reservation.hold_expires_at_epoch),
+        "createdAtEpoch": _n(values.now_epoch),
+    }
+    order_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": order_item,
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+    registration_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(registration_key),
+                "entityType": _s("REGISTRATION"),
+                "schemaVersion": _n(1),
+                "version": _n(1),
+                "orgId": _s(values.org_id),
+                "eventId": _s(values.event_id),
+                "ticketId": _s(values.ticket_id),
+                "orderId": _s(values.order_id),
+                "participantId": _s(values.caller_id),
+                "status": _s("confirmed" if free_checkout else "pending_payment"),
+                "paymentStatus": _s("free" if free_checkout else "pending"),
+                "participantCount": _n(participant_count),
+                "createdAtEpoch": _n(values.now_epoch),
+                "G2PK": _s(f"ORG#{values.org_id}#EVENT#{values.event_id}#REGS"),
+                "G2SK": _s(f"{values.now_epoch:013d}#{values.registration_id}"),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+    participant_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(participant_key),
+                "entityType": _s("PARTICIPANT_SNAPSHOT"),
+                "schemaVersion": _n(1),
+                "fullName": _s(values.participant.full_name),
+                "email": _s(values.participant.email),
+                "consentVersion": _s(values.participant.consent_version),
+                **_optional_string("phone", values.participant.phone),
+                **_optional_string("dateOfBirth", values.participant.date_of_birth),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+    command_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(command_item_key),
+                "entityType": _s("COMMAND"),
+                "schemaVersion": _n(1),
+                "callerId": _s(values.caller_id),
+                "payloadDigest": _s(values.payload_digest),
+                "idempotencyKeyHash": _s(idempotency_hash),
+                "commandId": _s(values.command_id),
+                "flow": _s("registration.create"),
+                "status": _s("completed"),
+                "resultType": _s("registration"),
+                "resultId": _s(values.registration_id),
+                "resultOrderId": _s(values.order_id),
+                "participantPayablePaise": _n(pricing.participant_payable_paise),
+                "currency": _s(pricing.currency),
+                "resultStatus": _s("confirmed" if free_checkout else "pending_payment"),
+                "paymentStatus": _s("free" if free_checkout else "pending"),
+                "createdAtEpoch": _n(values.now_epoch),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+    outbox_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(outbox_key),
+                "entityType": _s("JOB_INTENT"),
+                "schemaVersion": _n(1),
+                "jobType": _s("CREATE_PAYMENT_SESSION"),
+                "aggregateType": _s("ORDER"),
+                "aggregateId": _s(values.order_id),
+                "outboxId": _s(values.outbox_id),
+                "orgId": _s(values.org_id),
+                "eventId": _s(values.event_id),
+                "registrationId": _s(values.registration_id),
+                "ticketId": _s(values.ticket_id),
+                "status": _s("pending"),
+                "attempts": _n(0),
+                "availableAtEpoch": _n(values.now_epoch),
+                "createdAtEpoch": _n(values.now_epoch),
+                "G3PK": _s(_payment_work_partition(values.outbox_id, values.now_epoch)),
+                "G3SK": _s(f"{values.now_epoch}#{values.outbox_id}"),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+    ticket_put = build_ticket_intent(
+        org_id=values.org_id,
+        event_id=values.event_id,
+        registration_id=values.registration_id,
+        order_id=values.order_id,
+        outbox_id=values.outbox_id,
+        now_epoch=values.now_epoch,
+    )
+
+    actions: list[dict[str, Any]] = [
+            event_meta_condition,
+            ticket_meta_condition,
+            event_inventory_update,
+            ticket_inventory_update,
+            order_put,
+            registration_put,
+            participant_put,
+            command_put,
+            {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": registration_lookup_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+        ]
+    if not free_checkout:
+        actions.insert(-1, outbox_put)
+    else:
+        actions.insert(-1, ticket_put)
+    return RegistrationTransaction(transact_items=tuple(actions))
+
+
+def _validate_input(values: RegistrationTransactionInput) -> None:
+    identifiers = (
+        ("org_id", values.org_id),
+        ("event_id", values.event_id),
+        ("event_name", values.event_name),
+        ("ticket_id", values.ticket_id),
+        ("registration_id", values.registration_id),
+        ("order_id", values.order_id),
+        ("command_id", values.command_id),
+        ("outbox_id", values.outbox_id),
+        ("caller_id", values.caller_id),
+        ("payload_digest", values.payload_digest),
+    )
+    for name, value in identifiers:
+        if not isinstance(value, str) or not value.strip() or len(value) > 256:
+            raise InvalidRegistrationCommand(f"{name} must be a non-empty bounded string")
+    if values.reservation.event_id != values.event_id or values.reservation.ticket_id != values.ticket_id:
+        raise InvalidRegistrationCommand("reservation identifiers do not match command identifiers")
+    if values.event_inventory.capacity is not None and values.event_inventory.available is None:
+        raise InvalidRegistrationCommand("event inventory capacity is invalid")
+    if values.ticket_inventory.capacity is not None and values.ticket_inventory.available is None:
+        raise InvalidRegistrationCommand("ticket inventory capacity is invalid")
+    if values.event_inventory.available is not None and values.event_inventory.available < values.reservation.participant_count:
+        raise InvalidRegistrationCommand("event inventory is already unavailable")
+    if values.ticket_inventory.available is not None and values.ticket_inventory.available < 1:
+        raise InvalidRegistrationCommand("ticket inventory is already unavailable")
+    for name, version in (
+        ("event_meta_version", values.event_meta_version),
+        ("ticket_meta_version", values.ticket_meta_version),
+        ("event_inventory_version", values.event_inventory_version),
+        ("ticket_inventory_version", values.ticket_inventory_version),
+    ):
+        if not isinstance(version, int) or version < 1:
+            raise InvalidRegistrationCommand(f"{name} must be positive")
+    if not isinstance(values.now_epoch, int) or values.now_epoch < 0:
+        raise InvalidRegistrationCommand("now_epoch must be non-negative")
+
+
+def _require_text(name: str, value: str, minimum: int, maximum: int) -> None:
+    if not isinstance(value, str) or not minimum <= len(value) <= maximum or value.strip() != value:
+        raise ValueError(f"{name} must be a trimmed string of length {minimum} to {maximum}")
+
+
+def _s(value: str) -> dict[str, str]:
+    return {"S": value}
+
+
+def _n(value: int) -> dict[str, str]:
+    return {"N": str(value)}
+
+
+def _bool(value: bool) -> dict[str, bool]:
+    return {"BOOL": value}
+
+
+def _optional_string(name: str, value: str | None) -> dict[str, dict[str, str]]:
+    return {} if value is None else {name: _s(value)}
+
+
+def _optional_number(name: str, value: int | None) -> dict[str, dict[str, str]]:
+    return {} if value is None else {name: _n(value)}
+
+
+def _item_key(key: dict[str, str]) -> dict[str, dict[str, str]]:
+    """Convert a logical key into low-level DynamoDB Item attributes."""
+    return {name: _s(value) for name, value in key.items()}
+
+
+def _payment_work_partition(outbox_id: str, now_epoch: int) -> str:
+    bucket = now_epoch // 60
+    shard = int(hashlib.sha256(outbox_id.encode("utf-8")).hexdigest()[:2], 16) % 16
+    return f"WORK#PAYMENT#{bucket}#{shard:02d}"

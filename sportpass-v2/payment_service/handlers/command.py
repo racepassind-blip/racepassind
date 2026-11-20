@@ -1,0 +1,249 @@
+"""SQS command consumer for CreatePayment and RequestRefund."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from typing import Any
+
+try:
+    from payment_service.payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_service.payment_domain.errors import InvalidPaymentCommand
+    from payment_service.payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
+    from payment_service.payment_persistence.dynamodb_store import DynamoPaymentStore
+    from payment_service.payment_providers.cashfree import CashfreeProvider
+    from payment_service.payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
+    from payment_service.secrets import SecretManagerError, cashfree_environment
+except ModuleNotFoundError:  # Serverless packages this directory as the service root.
+    from payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_domain.errors import InvalidPaymentCommand
+    from payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
+    from payment_persistence.dynamodb_store import DynamoPaymentStore
+    from payment_providers.cashfree import CashfreeProvider
+    from payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
+    from secrets import SecretManagerError, cashfree_environment
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
+    import boto3
+
+    store = DynamoPaymentStore(
+        boto3.client("dynamodb"),
+        _required_environment("PAYMENTS_TABLE_NAME"),
+    )
+    failures: list[dict[str, str]] = []
+    for record in event.get("Records", []):
+        message_id = record.get("messageId", "unknown")
+        try:
+            _process_record(store, record)
+        except InvalidPaymentCommand as error:
+            # Invalid producer input is permanent; allow the queue message to
+            # leave the retry loop and retain only a sanitized diagnostic.
+            print(json.dumps({
+                "event": "payment_command_rejected",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+        except ProviderPermanentError as error:
+            # The payment intent/outbox remains durable for operator or
+            # reconciliation recovery; do not retry a permanently invalid
+            # provider configuration or request forever.
+            print(json.dumps({
+                "event": "payment_provider_rejected",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+        except Exception as error:  # pragma: no cover - AWS/runtime boundary
+            print(json.dumps({
+                "event": "payment_command_retry",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+            failures.append({"itemIdentifier": message_id})
+    return {"batchItemFailures": failures}
+
+
+def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
+    body = record.get("body")
+    if not isinstance(body, str):
+        raise InvalidPaymentCommand("SQS message body must be JSON")
+    try:
+        decoded = json.loads(body)
+    except json.JSONDecodeError as error:
+        raise InvalidPaymentCommand("SQS message body must be valid JSON") from error
+    if not isinstance(decoded, dict):
+        raise InvalidPaymentCommand("SQS message body must be an object")
+    envelope = _envelope(decoded.get("envelope"))
+    command_type = decoded.get("command_type", "CreatePayment")
+    if command_type == "RequestRefund":
+        _process_refund_record(store, envelope, decoded.get("command"))
+        return
+    if command_type != "CreatePayment":
+        raise InvalidPaymentCommand("unsupported payment command type")
+    command = _command(decoded.get("command"))
+
+    existing = store.get_command_result(envelope)
+    if existing is not None:
+        payment_id = existing
+        payment = store.get_payment(payment_id)
+    else:
+        existing_order = store.get_order_claim(envelope, command.product_order_id)
+        if existing_order is not None:
+            raise InvalidPaymentCommand("product order already has a payment")
+
+        payment_id = _deterministic_payment_id(envelope)
+        try:
+            payment = store.create_intent(
+                envelope,
+                command,
+                payment_id=payment_id,
+                now_epoch=int(time.time()),
+            )
+        except Exception:
+            # A concurrent duplicate may have committed the command while this
+            # consumer was running. Re-read before allowing SQS to retry.
+            committed = store.get_command_result(envelope)
+            if committed is None:
+                raise
+            payment_id = committed
+            payment = store.get_payment(payment_id)
+
+    if payment.provider_order_id is not None:
+        return
+    result = CheckoutWorker(store, _provider()).process(
+        CheckoutJob(payment_id, command.idempotency_key, payment.version)
+    )
+    if result.status == "retry":
+        raise ProviderTemporaryError("provider checkout requires queue retry")
+
+
+def _process_refund_record(
+    store: DynamoPaymentStore,
+    envelope: ServiceEnvelope,
+    value: Any,
+) -> None:
+    command = _refund_command(value)
+    existing = store.get_command_result(envelope)
+    if existing is None:
+        try:
+            refund_id = store.create_refund_request(
+                envelope,
+                command,
+                now_epoch=int(time.time()),
+            )
+        except Exception:
+            # A concurrent retry may have committed the reservation. Re-read
+            # the idempotency record before allowing the message to retry.
+            refund_id = store.get_command_result(envelope)
+            if refund_id is None:
+                raise
+    else:
+        refund_id = existing
+
+    refund = store.get_refund(command.payment_id, refund_id)
+    if refund is None or refund.refund_id != command.refund_id:
+        raise InvalidPaymentCommand("refund idempotency record does not match the refund")
+    if (
+        refund.payment_id != command.payment_id
+        or refund.product_order_id != command.product_order_id
+        or refund.amount_paise != command.amount_paise
+        or refund.currency != command.currency
+    ):
+        raise InvalidPaymentCommand("refund idempotency record does not match the command")
+    try:
+        provider = _provider()
+    except ProviderPermanentError as error:
+        store.mark_refund_failed(
+            command.payment_id,
+            refund.refund_id,
+            reason=str(error) or type(error).__name__,
+            now_epoch=int(time.time()),
+        )
+        return
+    result = RefundWorker(store, provider).process(
+        RefundJob(
+            payment_id=command.payment_id,
+            refund_id=refund.refund_id,
+            amount_paise=refund.amount_paise,
+            idempotency_key=command.idempotency_key,
+        )
+    )
+    if result.status == "retry":
+        raise ProviderTemporaryError("provider refund requires queue retry")
+
+
+def _provider():
+    provider_name = os.environ.get("PAYMENT_PROVIDER", "cashfree").strip().lower()
+    if provider_name != "cashfree":
+        raise ProviderPermanentError("unsupported payment provider")
+    try:
+        return CashfreeProvider(environment=cashfree_environment())
+    except SecretManagerError as error:
+        raise ProviderTemporaryError("Cashfree secret is temporarily unavailable") from error
+
+
+def _envelope(value: Any) -> ServiceEnvelope:
+    if not isinstance(value, dict):
+        raise InvalidPaymentCommand("envelope must be an object")
+    return ServiceEnvelope(
+        schema_version=value.get("schema_version"),
+        message_id=value.get("message_id"),
+        product_id=value.get("product_id"),
+        tenant_id=value.get("tenant_id"),
+        correlation_id=value.get("correlation_id"),
+        causation_id=value.get("causation_id"),
+        occurred_at_epoch=value.get("occurred_at_epoch"),
+        idempotency_key=value.get("idempotency_key"),
+        payload_digest=value.get("payload_digest"),
+        payload=value.get("payload", {}),
+    )
+
+
+def _command(value: Any) -> CreatePaymentCommand:
+    if not isinstance(value, dict):
+        raise InvalidPaymentCommand("command must be an object")
+    return CreatePaymentCommand(
+        product_order_id=value.get("product_order_id"),
+        amount_paise=value.get("amount_paise"),
+        currency=value.get("currency"),
+        merchant_account_id=value.get("merchant_account_id"),
+        provider_environment=value.get("provider_environment"),
+        idempotency_key=value.get("idempotency_key"),
+        payload_digest=value.get("payload_digest"),
+        customer_id=value.get("customer_id"),
+        customer_phone=value.get("customer_phone"),
+        customer_email=value.get("customer_email"),
+        customer_name=value.get("customer_name"),
+        return_url=value.get("return_url"),
+    )
+
+
+def _refund_command(value: Any) -> RequestRefundCommand:
+    if not isinstance(value, dict):
+        raise InvalidPaymentCommand("command must be an object")
+    return RequestRefundCommand(
+        payment_id=value.get("payment_id"),
+        product_order_id=value.get("product_order_id"),
+        refund_id=value.get("refund_id"),
+        amount_paise=value.get("amount_paise"),
+        currency=value.get("currency"),
+        idempotency_key=value.get("idempotency_key"),
+        payload_digest=value.get("payload_digest"),
+        reason=value.get("reason"),
+    )
+
+
+def _deterministic_payment_id(envelope: ServiceEnvelope) -> str:
+    digest = hashlib.sha256(
+        f"{envelope.product_id}\x00{envelope.tenant_id}\x00{envelope.idempotency_key}".encode()
+    ).hexdigest()
+    return f"pay_{digest[:32]}"
+
+
+def _required_environment(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"missing required environment setting: {name}")
+    return value

@@ -1,0 +1,433 @@
+service: sportpass-payment-service
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: python3.12
+  region: ap-south-1
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  deploymentMethod: changesets
+  httpApi:
+    cors: false
+  environment:
+    PAYMENT_STAGE: ${self:provider.stage}
+    PAYMENTS_TABLE_NAME:
+      Ref: PaymentsTable
+    PAYMENT_COMMAND_QUEUE_URL:
+      Ref: PaymentCommandQueue
+    PAYMENT_WEBHOOK_QUEUE_URL:
+      Ref: PaymentWebhookQueue
+    PAYMENT_RESULT_QUEUE_URL:
+      Fn::Join:
+        - ''
+        - - 'https://sqs.'
+          - Ref: AWS::Region
+          - '.amazonaws.com/'
+          - Ref: AWS::AccountId
+          - '/sportpass-v2-'
+          - ${self:provider.stage}
+          - '-payment-events'
+    PAYMENT_PROVIDER: ${env:PAYMENT_PROVIDER, 'cashfree'}
+    CASHFREE_ENVIRONMENT: ${env:CASHFREE_ENVIRONMENT, 'sandbox'}
+    CASHFREE_API_VERSION: ${env:CASHFREE_API_VERSION, '2026-01-01'}
+    CASHFREE_SECRET_NAME: ${env:CASHFREE_SECRET_NAME, ''}
+    CASHFREE_WEBHOOK_URL: ${env:CASHFREE_WEBHOOK_URL, ''}
+
+package:
+  patterns:
+    - '!**'
+    - payment_domain/__init__.py
+    - payment_domain/*.py
+    - payment_persistence/__init__.py
+    - payment_persistence/*.py
+    - handlers/__init__.py
+    - handlers/health.py
+    - handlers/command.py
+    - handlers/webhook.py
+    - handlers/webhook_consumer.py
+    - handlers/event_publisher.py
+    - payment_worker.py
+    - payment_providers/__init__.py
+    - payment_providers/*.py
+    - secrets.py
+
+functions:
+  health:
+    handler: handlers.health.handler
+    events:
+      - httpApi:
+          method: GET
+          path: /health
+  commandWorker:
+    handler: handlers.command.handler
+    role:
+      Fn::GetAtt:
+        - PaymentWorkerRole
+        - Arn
+    timeout: 30
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - PaymentCommandQueue
+              - Arn
+          batchSize: 5
+          functionResponseType: ReportBatchItemFailures
+  webhookIngress:
+    handler: handlers.webhook.handler
+    role:
+      Fn::GetAtt:
+        - PaymentWebhookIngressRole
+        - Arn
+    timeout: 5
+    events:
+      - httpApi:
+          method: POST
+          path: /webhooks/{provider}
+  webhookConsumer:
+    handler: handlers.webhook_consumer.handler
+    role:
+      Fn::GetAtt:
+        - PaymentWorkerRole
+        - Arn
+    timeout: 30
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - PaymentWebhookQueue
+              - Arn
+          batchSize: 5
+          functionResponseType: ReportBatchItemFailures
+  eventPublisher:
+    handler: handlers.event_publisher.handler
+    role:
+      Fn::GetAtt:
+        - PaymentEventPublisherRole
+        - Arn
+    timeout: 15
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt:
+              - PaymentsTable
+              - StreamArn
+          batchSize: 10
+          startingPosition: LATEST
+          maximumRetryAttempts: 5
+          bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+
+resources:
+  Resources:
+    PaymentWorkerRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-data-and-queue
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt:
+                        - PaymentsTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - PaymentsTable
+                              - Arn
+                          - '/index/*'
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentCommandQueue
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentWebhookQueue
+                      - Arn
+          - PolicyName: payment-worker-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+          - PolicyName: payment-provider-secret
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:sportpass/'
+                        - ${self:provider.stage}
+                        - '/payments/cashfree-*'
+
+    PaymentWebhookIngressRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-webhook-queue
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentWebhookQueue
+                      - Arn
+          - PolicyName: payment-webhook-receipts
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentsTable
+                      - Arn
+          - PolicyName: payment-webhook-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+          - PolicyName: payment-provider-secret
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:sportpass/'
+                        - ${self:provider.stage}
+                        - '/payments/cashfree-*'
+
+    PaymentEventPublisherRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-event-publisher-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentsTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-v2-'
+                        - ${self:provider.stage}
+                        - '-payment-events'
+          - PolicyName: payment-event-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    PaymentCommandDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    PaymentCommandQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-commands
+        VisibilityTimeout: 60
+        MessageRetentionPeriod: 345600
+        ReceiveMessageWaitTimeSeconds: 20
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - PaymentCommandDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    PaymentWebhookDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    PaymentWebhookQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        VisibilityTimeout: 60
+        MessageRetentionPeriod: 345600
+        ReceiveMessageWaitTimeSeconds: 20
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - PaymentWebhookDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    PaymentsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:service}-${self:provider.stage}-payments
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        SSESpecification:
+          SSEEnabled: true
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: G1PK
+            AttributeType: S
+          - AttributeName: G1SK
+            AttributeType: S
+          - AttributeName: G2PK
+            AttributeType: S
+          - AttributeName: G2SK
+            AttributeType: S
+          - AttributeName: G3PK
+            AttributeType: S
+          - AttributeName: G3SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: OrderIndex
+            KeySchema:
+              - AttributeName: G1PK
+                KeyType: HASH
+              - AttributeName: G1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          - IndexName: WorkIndex
+            KeySchema:
+              - AttributeName: G2PK
+                KeyType: HASH
+              - AttributeName: G2SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          - IndexName: ProviderOrderIndex
+            KeySchema:
+              - AttributeName: G3PK
+                KeyType: HASH
+              - AttributeName: G3SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        Tags:
+          - Key: service
+            Value: ${self:service}
+          - Key: environment
+            Value: ${self:provider.stage}
+
+  Outputs:
+    PaymentsTableName:
+      Value:
+        Ref: PaymentsTable
+    PaymentCommandQueueUrl:
+      Value:
+        Ref: PaymentCommandQueue
+    PaymentWebhookQueueUrl:
+      Value:
+        Ref: PaymentWebhookQueue

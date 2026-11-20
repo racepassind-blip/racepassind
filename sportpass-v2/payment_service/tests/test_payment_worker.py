@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+from payment_service.payment_domain import CheckoutSession, PaymentProvider, ProviderTemporaryError
+from payment_service.payment_domain.state_machine import PaymentAggregate
+from payment_service.payment_worker import CheckoutJob, CheckoutWorker
+
+
+def _payment() -> PaymentAggregate:
+    return PaymentAggregate(
+        payment_id="payment-1",
+        product_id="sportpass",
+        tenant_id="org-1",
+        product_order_id="order-1",
+        amount_paise=100,
+        currency="INR",
+        merchant_account_id="account",
+        provider_environment="sandbox",
+        merchant_reference="sportpass-payment-1",
+    )
+
+
+class FakeStore:
+    def __init__(self) -> None:
+        self.payment = _payment()
+        self.saved = None
+
+    def get_payment(self, payment_id: str) -> PaymentAggregate:
+        assert payment_id == self.payment.payment_id
+        return self.payment
+
+    def save_checkout_session(self, payment_id: str, expected_version: int, payment: PaymentAggregate, now_epoch=None) -> None:
+        self.saved = (payment_id, expected_version, payment)
+        self.payment = payment
+
+
+class FakeProvider:
+    def __init__(self) -> None:
+        self.keys: list[str] = []
+
+    def create_checkout(self, payment, *, idempotency_key):
+        self.keys.append(idempotency_key)
+        return CheckoutSession("provider-order-1", "https://provider.example/checkout/1", 100, "INR", "account", "sandbox")
+
+    def fetch_capture(self, payment):
+        return None
+
+    def verify_webhook(self, raw_body, headers):
+        raise NotImplementedError
+
+    def create_refund(self, payment, *, refund_id, amount_paise, idempotency_key):
+        raise NotImplementedError
+
+
+class TimeoutProvider(FakeProvider):
+    def create_checkout(self, payment, *, idempotency_key):
+        self.keys.append(idempotency_key)
+        raise ProviderTemporaryError("ambiguous")
+
+
+def test_worker_saves_bound_checkout_response_once() -> None:
+    store = FakeStore()
+    provider = FakeProvider()
+    worker = CheckoutWorker(store, provider)
+
+    result = worker.process(CheckoutJob("payment-1", "checkout-key-123456", 1))
+    replay = worker.process(CheckoutJob("payment-1", "checkout-key-123456", 2))
+
+    assert result.status == "ready"
+    assert replay.status == "already_ready"
+    assert provider.keys == ["checkout-key-123456"]
+    assert store.saved[1] == 1
+
+
+def test_provider_timeout_requests_retry_with_same_key() -> None:
+    store = FakeStore()
+    provider = TimeoutProvider()
+    worker = CheckoutWorker(store, provider)
+    job = CheckoutJob("payment-1", "checkout-key-123456", 1)
+
+    first = worker.process(job)
+    second = worker.process(job)
+
+    assert first.status == "retry"
+    assert second.status == "retry"
+    assert provider.keys == ["checkout-key-123456", "checkout-key-123456"]
+    assert store.saved is None

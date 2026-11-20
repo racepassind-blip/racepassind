@@ -1,0 +1,72 @@
+"""Build Core-owned notification job intents without calling a provider."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+
+def build_notification_intent(
+    *,
+    org_id: str,
+    event_id: str,
+    registration_id: str,
+    order_id: str,
+    outbox_id: str,
+    recipient_ref: str,
+    email: str,
+    phone: str | None,
+    template_id: str,
+    variables: dict[str, str],
+    dedupe_key: str,
+    now_epoch: int,
+) -> dict[str, Any]:
+    """Return a Core outbox Put request for a versioned email command."""
+
+    item: dict[str, Any] = {
+        "PK": {"S": f"ORG#{org_id}#OUTBOX#{outbox_id}"},
+        "SK": {"S": "META"},
+        "entityType": {"S": "JOB_INTENT"},
+        "schemaVersion": {"N": "1"},
+        "jobType": {"S": "SEND_NOTIFICATION"},
+        "aggregateType": {"S": "REGISTRATION"},
+        "aggregateId": {"S": registration_id},
+        "outboxId": {"S": outbox_id},
+        "orgId": {"S": org_id},
+        "eventId": {"S": event_id},
+        "registrationId": {"S": registration_id},
+        "orderId": {"S": order_id},
+        "notificationTemplateId": {"S": template_id},
+        "notificationTemplateVersion": {"N": "1"},
+        "notificationChannel": {"S": "email"},
+        "notificationLocale": {"S": "en-in"},
+        "notificationPurpose": {"S": "transactional"},
+        "notificationRecipientRef": {"S": recipient_ref},
+        "notificationEmail": {"S": email},
+        "notificationVariablesJson": {"S": json.dumps(variables, sort_keys=True, separators=(",", ":"))},
+        "notificationExpiresAtEpoch": {"N": str(now_epoch + 31_536_000)},
+        "notificationDedupeKey": {"S": dedupe_key},
+        "status": {"S": "pending"},
+        "attempts": {"N": "0"},
+        "availableAtEpoch": {"N": str(now_epoch)},
+        "createdAtEpoch": {"N": str(now_epoch)},
+    }
+    if phone is not None:
+        item["notificationPhone"] = {"S": _india_e164(phone)}
+    return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
+
+
+def ticket_url(registration_id: str) -> str:
+    return f"https://sportpassindia.com/registrations/{registration_id}"
+
+
+def format_paise(amount_paise: int) -> str:
+    return f"₹{amount_paise // 100}.{amount_paise % 100:02d}"
+
+
+def _india_e164(phone: str) -> str:
+    if phone.startswith("+"):
+        return phone
+    if len(phone) == 10 and phone.isdigit():
+        return f"+91{phone}"
+    return phone

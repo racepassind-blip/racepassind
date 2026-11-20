@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from backend.domain.inventory import InventoryState
+from backend.domain.pricing import OrderPricingInput, calculate_order_pricing
+from backend.domain.registration import RegistrationRequest, prepare_registration
+from backend.persistence.registration_transaction import (
+    ParticipantSnapshot,
+    RegistrationTransactionInput,
+    build_registration_transaction,
+)
+
+
+def _transaction_input() -> RegistrationTransactionInput:
+    reservation = prepare_registration(
+        RegistrationRequest(
+            event_id="event-1",
+            ticket_id="ticket-1",
+            participant_count=1,
+            pricing=OrderPricingInput(
+                ticket_subtotal_paise=50_000,
+                sportpass_fee_paise=2_000,
+                fee_bearer="participant",
+                policy_id="standard",
+                policy_version=3,
+            ),
+            inventory=InventoryState(capacity=500),
+            idempotency_key="checkout-key-123456",
+            now_epoch=1_700_000_000,
+            hold_expires_at_epoch=1_700_000_900,
+        )
+    )
+    return RegistrationTransactionInput(
+        org_id="org-1",
+        event_id="event-1",
+        event_name="Asha 5K",
+        ticket_id="ticket-1",
+        registration_id="registration-1",
+        order_id="order-1",
+        command_id="command-1",
+        outbox_id="outbox-1",
+        caller_id="user-1",
+        idempotency_key="checkout-key-123456",
+        payload_digest="digest-1",
+        event_meta_version=4,
+        ticket_meta_version=2,
+        event_inventory_version=1,
+        ticket_inventory_version=1,
+        event_inventory=InventoryState(capacity=500),
+        ticket_inventory=InventoryState(capacity=100),
+        reservation=reservation,
+        participant=ParticipantSnapshot(
+            full_name="Asha Rao",
+            email="asha@example.com",
+            phone="9876543210",
+            date_of_birth="1995-06-20",
+            consent_version="v1",
+        ),
+        now_epoch=1_700_000_000,
+        refund_policy_enabled=True,
+        refund_policy_type="partial_refund",
+        refund_cutoff_at_epoch=1_800_000_000,
+        refund_percentage=75,
+        platform_fee_refundable=False,
+    )
+
+
+def test_registration_transaction_is_bounded_and_atomic() -> None:
+    transaction = build_registration_transaction(_transaction_input())
+
+    assert len(transaction.transact_items) == 10
+    assert "ConditionCheck" in transaction.transact_items[0]
+    assert "ConditionCheck" in transaction.transact_items[1]
+    assert transaction.transact_items[2]["Update"]["ConditionExpression"] == (
+        "#version = :eventInventoryVersion AND #available >= :participants"
+    )
+    assert transaction.transact_items[4]["Put"]["Item"]["participantPayablePaise"] == {"N": "52000"}
+    assert transaction.transact_items[4]["Put"]["Item"]["refundPercentage"] == {"N": "75"}
+    assert transaction.transact_items[7]["Put"]["Item"]["flow"] == {"S": "registration.create"}
+    assert transaction.transact_items[8]["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
+    assert transaction.transact_items[9]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_LOOKUP"}
+
+
+def test_registration_transaction_uses_server_owned_tenant_keys() -> None:
+    transaction = build_registration_transaction(_transaction_input())
+    items = transaction.transact_items
+
+    for action in items:
+        payload = next(iter(action.values()))
+        if "Key" in payload:
+            key = payload["Key"]
+            assert key["PK"].startswith("ORG#org-1") or key["PK"].startswith("UNIQUE#REGISTRATION#")
+        if "Item" in payload:
+            assert (
+                payload["Item"]["PK"]["S"].startswith("ORG#org-1")
+                or payload["Item"]["PK"]["S"].startswith("UNIQUE#REGISTRATION#")
+            )
+
+
+def test_transaction_does_not_accept_stale_or_unavailable_inventory() -> None:
+    values = _transaction_input()
+    unavailable = replace(values, event_inventory=InventoryState(capacity=1, confirmed=1))
+
+    with pytest.raises(Exception, match="event inventory"):
+        build_registration_transaction(unavailable)
+
+
+def test_free_registration_confirms_inventory_without_payment_outbox() -> None:
+    values = _transaction_input()
+    free_reservation = prepare_registration(
+        RegistrationRequest(
+            event_id="event-1",
+            ticket_id="ticket-1",
+            participant_count=1,
+            pricing=OrderPricingInput(
+                ticket_subtotal_paise=0,
+                sportpass_fee_paise=0,
+                fee_bearer="participant",
+                policy_id="standard",
+                policy_version=3,
+            ),
+            inventory=InventoryState(capacity=500),
+            idempotency_key="checkout-key-free",
+            now_epoch=1_700_000_000,
+            hold_expires_at_epoch=1_700_000_900,
+        )
+    )
+    transaction = build_registration_transaction(replace(values, reservation=free_reservation))
+
+    assert len(transaction.transact_items) == 10
+    assert "#confirmed = #confirmed + :participants" in transaction.transact_items[2]["Update"]["UpdateExpression"]
+    assert transaction.transact_items[4]["Put"]["Item"]["status"] == {"S": "confirmed"}
+    assert transaction.transact_items[7]["Put"]["Item"]["paymentStatus"] == {"S": "free"}
+    assert transaction.transact_items[8]["Put"]["Item"]["jobType"] == {"S": "ISSUE_TICKET"}
+    assert all(
+        action[next(iter(action))].get("Item", {}).get("entityType") != {"S": "JOB_INTENT"}
+        for action in transaction.transact_items
+        if action is not transaction.transact_items[8]
+    )

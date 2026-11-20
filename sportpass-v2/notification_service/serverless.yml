@@ -1,0 +1,385 @@
+service: sportpass-notification-service
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: python3.12
+  region: ap-south-1
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  deploymentMethod: changesets
+  httpApi:
+    cors: false
+  environment:
+    NOTIFICATIONS_STAGE: ${self:provider.stage}
+    NOTIFICATIONS_TABLE_NAME:
+      Ref: NotificationsTable
+    NOTIFICATION_DELIVERY_QUEUE_URL:
+      Ref: NotificationDeliveryQueue
+    NOTIFICATION_RESULT_QUEUE_URL:
+      Ref: NotificationResultQueue
+    NOTIFICATION_FROM_EMAIL: ${env:NOTIFICATION_FROM_EMAIL, ''}
+    NOTIFICATION_REPLY_TO_EMAIL: ${env:NOTIFICATION_REPLY_TO_EMAIL, ''}
+    WHATSAPP_SECRET_NAME: ${env:WHATSAPP_SECRET_NAME, ''}
+    WHATSAPP_PHONE_NUMBER_ID: ${env:WHATSAPP_PHONE_NUMBER_ID, ''}
+    WHATSAPP_GRAPH_VERSION: ${env:WHATSAPP_GRAPH_VERSION, ''}
+
+package:
+  patterns:
+    - '!**'
+    - __init__.py
+    - handlers/__init__.py
+    - handlers/*.py
+    - notification_domain/__init__.py
+    - notification_domain/*.py
+    - notification_persistence/__init__.py
+    - notification_persistence/*.py
+    - notification_providers/__init__.py
+    - notification_providers/*.py
+    - secrets.py
+
+functions:
+  health:
+    handler: handlers.health.handler
+    events:
+      - httpApi:
+          method: GET
+          path: /health
+  commandIngress:
+    handler: handlers.command.handler
+    role:
+      Fn::GetAtt:
+        - NotificationCommandRole
+        - Arn
+    timeout: 20
+    reservedConcurrency: 2
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - NotificationCommandQueue
+              - Arn
+          batchSize: 5
+          maximumBatchingWindow: 2
+          maximumConcurrency: 2
+          functionResponseType: ReportBatchItemFailures
+  deliveryWorker:
+    handler: handlers.delivery.handler
+    role:
+      Fn::GetAtt:
+        - NotificationDeliveryRole
+        - Arn
+    timeout: 20
+    reservedConcurrency: 5
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - NotificationDeliveryQueue
+              - Arn
+          batchSize: 5
+          maximumBatchingWindow: 2
+          maximumConcurrency: 5
+          functionResponseType: ReportBatchItemFailures
+  outboxPublisher:
+    handler: handlers.outbox_publisher.handler
+    role:
+      Fn::GetAtt:
+        - NotificationPublisherRole
+        - Arn
+    timeout: 15
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt:
+              - NotificationsTable
+              - StreamArn
+          batchSize: 10
+          startingPosition: LATEST
+          maximumRetryAttempts: 5
+          bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+  recoveryWorker:
+    handler: handlers.recovery.handler
+    role:
+      Fn::GetAtt:
+        - NotificationRecoveryRole
+        - Arn
+    timeout: 20
+    reservedConcurrency: 1
+    events:
+      - schedule:
+          rate: rate(5 minutes)
+          enabled: true
+
+resources:
+  Resources:
+    NotificationsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: sportpass-notifications-${self:provider.stage}
+        BillingMode: PAY_PER_REQUEST
+        SSESpecification:
+          SSEEnabled: true
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        StreamSpecification:
+          StreamViewType: NEW_IMAGE
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+          - AttributeName: GSI1SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: StatusDueIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+              - AttributeName: GSI1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: INCLUDE
+              NonKeyAttributes:
+                - entityType
+                - jobId
+                - status
+                - availableAtEpoch
+
+    NotificationCommandDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-commands-dlq
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    NotificationCommandQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-commands
+        VisibilityTimeout: 120
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - NotificationCommandDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    NotificationDeliveryDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-delivery-dlq
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    NotificationDeliveryQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-delivery
+        VisibilityTimeout: 120
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - NotificationDeliveryDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    NotificationResultQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-results
+        VisibilityTimeout: 120
+        SqsManagedSseEnabled: true
+
+    NotificationCommandRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: notification-command-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt: [NotificationsTable, Arn]
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    - Fn::GetAtt: [NotificationCommandQueue, Arn]
+                - Effect: Allow
+                  Action: [sqs:SendMessage]
+                  Resource:
+                    - Fn::GetAtt: [NotificationDeliveryQueue, Arn]
+          - PolicyName: notification-command-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+
+    NotificationDeliveryRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: notification-delivery-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt: [NotificationsTable, Arn]
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    - Fn::GetAtt: [NotificationDeliveryQueue, Arn]
+                - Effect: Allow
+                  Action: [ses:SendEmail]
+                  Resource: '*'
+          - PolicyName: notification-delivery-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+          - PolicyName: notification-provider-secret
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:sportpass/'
+                        - ${self:provider.stage}
+                        - '/notifications/whatsapp-*'
+
+    NotificationPublisherRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: notification-result-publisher
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [dynamodb:UpdateItem]
+                  Resource:
+                    - Fn::GetAtt: [NotificationsTable, Arn]
+                - Effect: Allow
+                  Action:
+                    - dynamodb:DescribeStream
+                    - dynamodb:GetRecords
+                    - dynamodb:GetShardIterator
+                    - dynamodb:ListStreams
+                  Resource:
+                    Fn::GetAtt: [NotificationsTable, StreamArn]
+                - Effect: Allow
+                  Action: [sqs:SendMessage]
+                  Resource:
+                    - Fn::GetAtt: [NotificationResultQueue, Arn]
+          - PolicyName: notification-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+
+    NotificationRecoveryRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: notification-recovery
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [dynamodb:Query]
+                  Resource:
+                    - Fn::GetAtt: [NotificationsTable, Arn]
+                    - Fn::Join: ['', [Fn::GetAtt: [NotificationsTable, Arn], '/index/*']]
+                - Effect: Allow
+                  Action: [sqs:SendMessage]
+                  Resource:
+                    - Fn::GetAtt: [NotificationDeliveryQueue, Arn]
+          - PolicyName: notification-recovery-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+
+  Outputs:
+    NotificationCommandQueueUrl:
+      Value:
+        Ref: NotificationCommandQueue
+    NotificationResultQueueUrl:
+      Value:
+        Ref: NotificationResultQueue

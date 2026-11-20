@@ -1,0 +1,278 @@
+"""Canonical-read and transaction orchestration for registration creation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from backend.domain.errors import IdempotencyConflict, RegistrationUnavailable
+from backend.domain.pricing import OrderPricingInput
+from backend.domain.registration import RegistrationRequest, prepare_registration
+
+from .keys import (
+    command_key,
+    event_inventory_key,
+    event_lookup_key,
+    event_meta_key,
+    ticket_inventory_key,
+    ticket_meta_key,
+)
+from .registration_transaction import (
+    ParticipantSnapshot,
+    RegistrationTransactionInput,
+    build_registration_transaction,
+)
+
+
+class DynamoClient(Protocol):
+    """Small low-level client surface used by this service and its tests."""
+
+    def get_item(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def transact_write_items(self, **kwargs: Any) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationResult:
+    registration_id: str
+    order_id: str
+    participant_payable_paise: int
+    currency: str
+    reused_idempotent_result: bool = False
+    status: str = "pending_payment"
+
+
+def create_registration(
+    client: DynamoClient,
+    *,
+    core_table_name: str,
+    event_id: str,
+    ticket_id: str,
+    caller_id: str,
+    idempotency_key: str,
+    payload_digest: str,
+    participant: ParticipantSnapshot,
+    now_epoch: int | None = None,
+) -> RegistrationResult:
+    """Create one individual registration with an atomic inventory hold.
+
+    Event ownership is resolved from a server-owned lookup item. The caller
+    never supplies an organization ID, price, fee, version or DynamoDB key.
+    """
+
+    now = int(time.time()) if now_epoch is None else now_epoch
+    lookup = _get(client, core_table_name, event_lookup_key(event_id))
+    org_id = _required_text(lookup, "orgId")
+
+    existing_command_key, _ = command_key(org_id, caller_id, idempotency_key)
+    existing = _get(client, core_table_name, existing_command_key)
+    if existing is not None:
+        if _required_text(existing, "payloadDigest") != payload_digest:
+            raise IdempotencyConflict("idempotency key was reused with a different request")
+        return RegistrationResult(
+            registration_id=_required_text(existing, "resultId"),
+            order_id=_required_text(existing, "resultOrderId"),
+            participant_payable_paise=_required_number(existing, "participantPayablePaise"),
+            currency=_required_text(existing, "currency"),
+            reused_idempotent_result=True,
+            status=_optional_text(existing, "resultStatus", "pending_payment"),
+        )
+
+    event = _get_required(client, core_table_name, event_meta_key(org_id, event_id))
+    ticket = _get_required(client, core_table_name, ticket_meta_key(org_id, event_id, ticket_id))
+    event_inventory = _get_required(client, core_table_name, event_inventory_key(org_id, event_id))
+    ticket_inventory = _get_required(
+        client, core_table_name, ticket_inventory_key(org_id, event_id, ticket_id)
+    )
+
+    _validate_event(event, now)
+    _validate_ticket(ticket)
+    event_meta_version = _required_number(event, "version")
+    ticket_meta_version = _required_number(ticket, "version")
+    ticket_price = _required_number(ticket, "unitPricePaise")
+    currency = _required_text(ticket, "currency")
+    if currency != "INR":
+        raise RegistrationUnavailable("ticket currency is not supported")
+
+    reservation = prepare_registration(
+        RegistrationRequest(
+            event_id=event_id,
+            ticket_id=ticket_id,
+            participant_count=1,
+            pricing=OrderPricingInput(
+                ticket_subtotal_paise=ticket_price,
+                sportpass_fee_paise=_optional_number(event, "sportpassFeePaise", 0),
+                fee_bearer=_optional_text(event, "feeBearer", "participant"),
+                currency=currency,
+                policy_id=_required_text(event, "pricingPolicyId"),
+                policy_version=_required_number(event, "pricingPolicyVersion"),
+            ),
+            inventory=_inventory_state(ticket_inventory),
+            idempotency_key=idempotency_key,
+            now_epoch=now,
+            hold_expires_at_epoch=_required_number(event, "holdDurationSeconds") + now,
+        )
+    )
+
+    registration_id = uuid.uuid4().hex
+    order_id = uuid.uuid4().hex
+    transaction = build_registration_transaction(
+        RegistrationTransactionInput(
+            org_id=org_id,
+            event_id=event_id,
+            event_name=_required_text(event, "name"),
+            ticket_id=ticket_id,
+            registration_id=registration_id,
+            order_id=order_id,
+            command_id=uuid.uuid4().hex,
+            outbox_id=uuid.uuid4().hex,
+            caller_id=caller_id,
+            idempotency_key=idempotency_key,
+            payload_digest=payload_digest,
+            event_meta_version=event_meta_version,
+            ticket_meta_version=ticket_meta_version,
+            event_inventory_version=_required_number(event_inventory, "version"),
+            ticket_inventory_version=_required_number(ticket_inventory, "version"),
+            event_inventory=_inventory_state(event_inventory),
+            ticket_inventory=_inventory_state(ticket_inventory),
+            reservation=reservation,
+            participant=participant,
+            now_epoch=now,
+            refund_policy_enabled=_optional_bool(event, "refundPolicyEnabled", False),
+            refund_policy_type=_optional_text(event, "refundPolicyType", "") or None,
+            refund_cutoff_at_epoch=_optional_number_or_none(event, "refundCutoffAtEpoch"),
+            refund_percentage=_optional_number_or_none(event, "refundPercentage"),
+            platform_fee_refundable=_optional_bool(event, "platformFeeRefundable", False),
+        )
+    )
+    client.transact_write_items(
+        TransactItems=_replace_table_name(transaction.transact_items, core_table_name)
+    )
+    return RegistrationResult(
+        registration_id=registration_id,
+        order_id=order_id,
+        participant_payable_paise=reservation.pricing.participant_payable_paise,
+        currency=currency,
+        status="confirmed" if reservation.pricing.participant_payable_paise == 0 else "pending_payment",
+    )
+
+
+def canonical_payload_digest(*, event_id: str, ticket_id: str, participant: ParticipantSnapshot) -> str:
+    """Create a stable digest without storing the raw participant payload in logs."""
+
+    canonical = json.dumps(
+        [
+            event_id,
+            ticket_id,
+            participant.full_name,
+            participant.email,
+            participant.phone or "",
+            participant.date_of_birth or "",
+            participant.consent_version,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _get(client: DynamoClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
+    response = client.get_item(TableName=table_name, Key=key, ConsistentRead=True)
+    return response.get("Item")
+
+
+def _get_required(client: DynamoClient, table_name: str, key: dict[str, str]) -> dict[str, Any]:
+    item = _get(client, table_name, key)
+    if item is None:
+        raise RegistrationUnavailable("event or ticket is not available")
+    return item
+
+
+def _validate_event(item: dict[str, Any], now_epoch: int) -> None:
+    if _required_text(item, "status") != "published":
+        raise RegistrationUnavailable("event is not published")
+    if not _required_bool(item, "registrationOpen"):
+        raise RegistrationUnavailable("registration is closed")
+    start = _required_number(item, "registrationStartEpoch")
+    end = _required_number(item, "registrationEndEpoch")
+    if now_epoch < start or now_epoch >= end:
+        raise RegistrationUnavailable("registration is outside its allowed window")
+
+
+def _validate_ticket(item: dict[str, Any]) -> None:
+    if _required_text(item, "status") != "active":
+        raise RegistrationUnavailable("ticket is not available")
+
+
+def _inventory_state(item: dict[str, Any]):
+    from backend.domain.inventory import InventoryState
+
+    capacity = item.get("capacity")
+    return InventoryState(
+        capacity=None if capacity is None else int(capacity["N"]),
+        held=_required_number(item, "held"),
+        confirmed=_required_number(item, "confirmed"),
+    )
+
+
+def _required_text(item: dict[str, Any], name: str) -> str:
+    value = item.get(name)
+    if not value or "S" not in value or not value["S"]:
+        raise RegistrationUnavailable(f"canonical record is missing {name}")
+    return value["S"]
+
+
+def _optional_text(item: dict[str, Any], name: str, default: str) -> str:
+    value = item.get(name)
+    return default if value is None else _required_text(item, name)
+
+
+def _required_number(item: dict[str, Any], name: str) -> int:
+    value = item.get(name)
+    if not value or "N" not in value:
+        raise RegistrationUnavailable(f"canonical record is missing {name}")
+    try:
+        return int(value["N"])
+    except (TypeError, ValueError) as error:
+        raise RegistrationUnavailable(f"canonical record has invalid {name}") from error
+
+
+def _optional_number(item: dict[str, Any], name: str, default: int) -> int:
+    return default if name not in item else _required_number(item, name)
+
+
+def _optional_number_or_none(item: dict[str, Any], name: str) -> int | None:
+    return None if name not in item else _required_number(item, name)
+
+
+def _optional_bool(item: dict[str, Any], name: str, default: bool) -> bool:
+    value = item.get(name)
+    if value is None:
+        return default
+    if "BOOL" not in value or not isinstance(value["BOOL"], bool):
+        raise RegistrationUnavailable(f"canonical record has invalid {name}")
+    return value["BOOL"]
+
+
+def _required_bool(item: dict[str, Any], name: str) -> bool:
+    value = item.get(name)
+    if not value or "BOOL" not in value or not isinstance(value["BOOL"], bool):
+        raise RegistrationUnavailable(f"canonical record is missing {name}")
+    return value["BOOL"]
+
+
+def _replace_table_name(
+    actions: tuple[dict[str, Any], ...], table_name: str
+) -> tuple[dict[str, Any], ...]:
+    replaced: list[dict[str, Any]] = []
+    for action in actions:
+        action_name, action_payload = next(iter(action.items()))
+        cloned_payload = dict(action_payload)
+        if "TableName" in cloned_payload:
+            cloned_payload["TableName"] = table_name
+        replaced.append({action_name: cloned_payload})
+    return tuple(replaced)

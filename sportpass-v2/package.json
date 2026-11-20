@@ -1,0 +1,8 @@
+{
+  "name": "sportpass-v2-infrastructure",
+  "private": true,
+  "devDependencies": {
+    "serverless": "4.46.0",
+    "serverless-python-requirements": "3.1.0"
+  }
+}

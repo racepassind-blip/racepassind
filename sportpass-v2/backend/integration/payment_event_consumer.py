@@ -1,0 +1,458 @@
+"""Consume Payments results and apply registration effects atomically."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Any
+
+from backend.integration.notification_intent import build_notification_intent, format_paise
+from backend.integration.ticket_intent import build_ticket_intent
+from backend.persistence.keys import (
+    event_inventory_key,
+    order_meta_key,
+    payment_event_key,
+    refund_meta_key,
+    registration_meta_key,
+    ticket_inventory_key,
+)
+
+
+class PaymentEventReview(Exception):
+    """A signed payment result cannot be safely bound to the product order."""
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
+    import boto3
+
+    client = boto3.client("dynamodb")
+    failures: list[dict[str, str]] = []
+    for record in event.get("Records", []):
+        message_id = record.get("messageId", "unknown")
+        try:
+            _process_record(client, record)
+        except PaymentEventReview as error:
+            _record_review(client, record, str(error))
+            print(json.dumps({"event": "payment_event_review", "messageId": message_id}))
+        except (ValueError, KeyError) as error:
+            _record_review(client, record, type(error).__name__)
+            print(json.dumps({
+                "event": "payment_event_rejected",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+        except Exception as error:  # pragma: no cover - AWS/runtime boundary
+            print(json.dumps({
+                "event": "payment_event_retry",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+            failures.append({"itemIdentifier": message_id})
+    return {"batchItemFailures": failures}
+
+
+def _process_record(client: Any, record: dict[str, Any]) -> None:
+    message = _message(record)
+    tenant_id = _text(message, "tenant_id")
+    event_id = _text(message, "event_id")
+    table_name = _required_environment("CORE_TABLE_NAME")
+    if _get(client, table_name, payment_event_key(tenant_id, event_id)) is not None:
+        return
+    if _text(message, "product_id") != "sportpass":
+        raise PaymentEventReview("payment event product is not authorized")
+    order_id = _text(message, "product_order_id")
+    order = _get(client, table_name, order_meta_key(tenant_id, order_id))
+    if order is None:
+        raise RuntimeError("payment event order is not available yet")
+    event_type = _text(message, "event_type")
+    payment_id = _text(message, "payment_id")
+    if _optional_text(order, "paymentId") not in (None, payment_id):
+        raise PaymentEventReview("payment event does not match the order payment")
+
+    if event_type == "PaymentSessionReady":
+        _apply_session(client, table_name, message, order)
+    elif event_type == "PaymentCaptured":
+        _apply_capture(client, table_name, message, order)
+    elif event_type == "PaymentCaptureNeedsReview":
+        _apply_capture_review(client, table_name, message, order)
+    elif event_type in {"RefundConfirmed", "RefundFailed", "RefundNeedsReview"}:
+        _apply_refund(client, table_name, message, order)
+    else:
+        raise PaymentEventReview("payment event type is unsupported")
+
+
+def _apply_session(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, message, "duplicate")
+        return
+    if _optional_text(order, "status") == "cancelled":
+        raise PaymentEventReview("checkout session arrived after cancellation")
+    extra = {
+        "providerOrderId": _text(message, "provider_order_id"),
+        "checkoutToken": _text(message, "checkout_token"),
+    }
+    checkout_url = _optional_text(message, "checkout_url")
+    if checkout_url is not None:
+        extra["checkoutUrl"] = checkout_url
+    extra["paymentProviderEnvironment"] = _text(message, "provider_environment")
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status="awaiting_payment",
+                payment_status="pending",
+                extra=extra,
+            ),
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    amount = _number(message, "amount_paise")
+    if amount != _number(order, "participantPayablePaise") or _text(message, "currency") != _text(order, "currency"):
+        raise PaymentEventReview("captured amount does not match the order")
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, message, "duplicate")
+        return
+    if _optional_text(order, "status") not in {"awaiting_payment", "payment_pending"}:
+        raise PaymentEventReview("order is not awaiting payment")
+    org_id = _text(order, "orgId")
+    event_id = _text(order, "eventId")
+    ticket_id = _text(order, "ticketId")
+    registration_id = _text(order, "registrationId")
+    event_inventory = _get(client, table_name, event_inventory_key(org_id, event_id))
+    ticket_inventory = _get(client, table_name, ticket_inventory_key(org_id, event_id, ticket_id))
+    registration = _get(client, table_name, registration_meta_key(org_id, registration_id))
+    if event_inventory is None or ticket_inventory is None or registration is None:
+        raise RuntimeError("payment event product records are not available yet")
+    ticket_put = build_ticket_intent(
+        org_id=org_id,
+        event_id=event_id,
+        registration_id=registration_id,
+        order_id=_text(message, "product_order_id"),
+        outbox_id=f"ticket-{registration_id}",
+        now_epoch=int(time.time()),
+    )
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status="confirmed",
+                payment_status="captured",
+                extra={
+                    "providerOrderId": _text(message, "provider_order_id"),
+                    "providerPaymentId": _text(message, "provider_payment_id"),
+                    "capturedPaise": amount,
+                },
+            ),
+            {
+                "Update": {
+                    "TableName": table_name,
+                    "Key": registration_meta_key(org_id, registration_id),
+                    "UpdateExpression": (
+                        "SET #status = :confirmed, paymentStatus = :captured, "
+                        "#version = #version + :one"
+                    ),
+                    "ConditionExpression": "#version = :version AND #status = :pending",
+                    "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
+                    "ExpressionAttributeValues": {
+                        ":confirmed": {"S": "confirmed"},
+                        ":captured": {"S": "captured"},
+                        ":version": {"N": str(_number(registration, "version"))},
+                        ":pending": {"S": "pending_payment"},
+                        ":one": {"N": "1"},
+                    },
+                }
+            },
+            _inventory_update(table_name, event_inventory_key(org_id, event_id), event_inventory),
+            _inventory_update(table_name, ticket_inventory_key(org_id, event_id, ticket_id), ticket_inventory),
+            ticket_put,
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_capture_review(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, message, "duplicate")
+        return
+    if _optional_text(order, "status") == "cancelled":
+        raise PaymentEventReview("payment review arrived after cancellation")
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status="payment_review",
+                payment_status="needs_review",
+                extra={"providerPaymentId": _text(message, "provider_payment_id")},
+            ),
+            _receipt_put(table_name, message, "needs_review"),
+        ],
+    )
+
+
+def _apply_refund(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    event_type = _text(message, "event_type")
+    status = {
+        "RefundConfirmed": "confirmed",
+        "RefundFailed": "failed",
+        "RefundNeedsReview": "needs_review",
+    }[event_type]
+    refund_id = _text(message, "refund_id")
+    amount = _number(message, "amount_paise")
+    org_id = _text(order, "orgId")
+    order_id = _text(message, "product_order_id")
+    refund = _get(client, table_name, refund_meta_key(org_id, order_id, refund_id))
+    if refund is None:
+        raise PaymentEventReview("payment refund does not have a local reservation")
+    if amount != _number(refund, "amountPaise") or _text(message, "currency") != _text(refund, "currency"):
+        raise PaymentEventReview("refund amount does not match the local reservation")
+    registration_id = _text(refund, "registrationId")
+    registration = _get(client, table_name, registration_meta_key(org_id, registration_id))
+    participant = _get(client, table_name, registration_meta_key(org_id, registration_id) | {"SK": "PERSON#PRIMARY"})
+    if registration is None or participant is None:
+        raise RuntimeError("refund notification participant is not available yet")
+    current_refund_status = _optional_text(refund, "status")
+    if current_refund_status in {"confirmed", "failed"}:
+        if current_refund_status == status:
+            _record_receipt(client, table_name, message, "duplicate")
+            return
+        raise PaymentEventReview("refund result would regress a terminal state")
+    money_transition = "confirm" if status == "confirmed" else "release" if status == "failed" else None
+    notification_template = "refund.confirmed" if status == "confirmed" else "refund.failed"
+    notification_variables = {
+        "event_name": _text(order, "eventName"),
+        "participant_name": _text(participant, "fullName"),
+        "order_id": order_id,
+        "refund_amount_display": format_paise(amount),
+    }
+    if notification_template == "refund.failed":
+        notification_variables["refund_status"] = status
+    notification_put = build_notification_intent(
+        org_id=org_id,
+        event_id=_text(order, "eventId"),
+        registration_id=registration_id,
+        order_id=order_id,
+        outbox_id=f"refund-notification-{refund_id}-{status}",
+        recipient_ref=_text(registration, "participantId"),
+        email=_text(participant, "email"),
+        phone=_optional_text(participant, "phone"),
+        template_id=notification_template,
+        variables=notification_variables,
+        dedupe_key=f"refund-{refund_id}-{status}",
+        now_epoch=int(time.time()),
+    )
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status=_optional_text(order, "status") or "awaiting_payment",
+                payment_status=_optional_text(order, "paymentStatus") or "pending",
+                extra={
+                    "refundStatus": status,
+                    "refundId": refund_id,
+                    "refundAmountPaise": amount,
+                },
+                allow_captured=True,
+                money_transition=money_transition,
+            ),
+            {
+                "Update": {
+                    "TableName": table_name,
+                    "Key": refund_meta_key(org_id, order_id, refund_id),
+                    "UpdateExpression": (
+                        "SET #status = :status, providerRefundId = :providerRefundId, "
+                        "updatedAtEpoch = :now"
+                    ),
+                    "ConditionExpression": "#status IN (:requested, :pending, :needsReview)",
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {
+                        ":status": {"S": status},
+                        ":providerRefundId": {"S": _optional_text(message, "provider_refund_id") or ""},
+                        ":now": {"N": str(int(time.time()))},
+                        ":requested": {"S": "requested"},
+                        ":pending": {"S": "pending"},
+                        ":needsReview": {"S": "needs_review"},
+                    },
+                }
+            },
+            notification_put,
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _update_order(
+    table_name: str,
+    order: dict[str, Any],
+    message: dict[str, Any],
+    *,
+    status: str,
+    payment_status: str,
+    extra: dict[str, str | int],
+    allow_captured: bool = False,
+    money_transition: str | None = None,
+) -> dict[str, Any]:
+    names = {"#status": "status", "#paymentStatus": "paymentStatus", "#version": "version"}
+    values = {
+        ":status": {"S": status},
+        ":paymentStatus": {"S": payment_status},
+        ":version": {"N": str(_number(order, "version"))},
+        ":one": {"N": "1"},
+        ":paymentId": {"S": _text(message, "payment_id")},
+    }
+    assignments = [
+        "#status = :status",
+        "#paymentStatus = :paymentStatus",
+        "paymentId = :paymentId",
+        "#version = #version + :one",
+    ]
+    for key, value in extra.items():
+        names[f"#{key}"] = key
+        value_key = f":{key}"
+        values[value_key] = {"N": str(value)} if key.endswith("Paise") else {"S": value}
+        assignments.append(f"#{key} = {value_key}")
+    if money_transition in {"confirm", "release"}:
+        names["#refundReserved"] = "refundReservedPaise"
+        values[":refundAmount"] = {"N": str(_number(message, "amount_paise"))}
+        assignments.append("#refundReserved = #refundReserved - :refundAmount")
+        if money_transition == "confirm":
+            names["#refunded"] = "refundedPaise"
+            assignments.append("#refunded = #refunded + :refundAmount")
+    condition = (
+        "#version = :version"
+        if allow_captured
+        else "#version = :version AND #paymentStatus <> :captured"
+    )
+    if money_transition in {"confirm", "release"}:
+        condition += " AND #refundReserved >= :refundAmount"
+    return {
+        "Update": {
+            "TableName": table_name,
+            "Key": {"PK": order["PK"], "SK": order["SK"]},
+            "UpdateExpression": "SET " + ", ".join(assignments),
+            "ConditionExpression": condition,
+            "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": (
+                values if allow_captured else {**values, ":captured": {"S": "captured"}}
+            ),
+        }
+    }
+
+
+def _inventory_update(table_name: str, key: dict[str, str], item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "Update": {
+            "TableName": table_name,
+            "Key": key,
+            "UpdateExpression": "SET #held = #held - :one, #confirmed = #confirmed + :one, #version = #version + :one",
+            "ConditionExpression": "#version = :version AND #held >= :one",
+            "ExpressionAttributeNames": {"#held": "held", "#confirmed": "confirmed", "#version": "version"},
+            "ExpressionAttributeValues": {
+                ":one": {"N": "1"},
+                ":version": {"N": str(_number(item, "version"))},
+            },
+        }
+    }
+
+
+def _receipt_put(table_name: str, message: dict[str, Any], status: str) -> dict[str, Any]:
+    return {
+        "Put": {
+            "TableName": table_name,
+            "Item": {
+                **_attribute_key(payment_event_key(_text(message, "tenant_id"), _text(message, "event_id"))),
+                "entityType": {"S": "PAYMENT_EVENT_RECEIPT"},
+                "schemaVersion": {"N": "1"},
+                "eventId": {"S": _text(message, "event_id")},
+                "eventType": {"S": _text(message, "event_type")},
+                "paymentId": {"S": _text(message, "payment_id")},
+                "status": {"S": status},
+                "createdAtEpoch": {"N": str(int(time.time()))},
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
+
+def _record_receipt(client: Any, record: dict[str, Any], status: str) -> None:
+    message = _message(record)
+    _transact(client, [_receipt_put(_required_environment("CORE_TABLE_NAME"), message, status)])
+
+
+def _record_review(client: Any, record: dict[str, Any], reason: str) -> None:
+    try:
+        message = _message(record)
+        _transact(client, [_receipt_put(_required_environment("CORE_TABLE_NAME"), message, "needs_review")])
+    except Exception:
+        pass
+
+
+def _transact(client: Any, actions: list[dict[str, Any]]) -> None:
+    client.transact_write_items(TransactItems=actions)
+
+
+def _message(record: dict[str, Any]) -> dict[str, Any]:
+    body = record.get("body")
+    if not isinstance(body, str):
+        raise ValueError("payment event body is invalid")
+    message = json.loads(body)
+    if not isinstance(message, dict):
+        raise ValueError("payment event body must be an object")
+    return message
+
+
+def _get(client: Any, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
+    return client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
+
+
+def _text(item: dict[str, Any], name: str) -> str:
+    value = _optional_text(item, name)
+    if value is None:
+        raise PaymentEventReview(f"payment event is missing {name}")
+    return value
+
+
+def _optional_text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    if isinstance(value, dict):
+        value = value.get("S")
+    return value if isinstance(value, str) and value else None
+
+
+def _number(item: dict[str, Any], name: str) -> int:
+    value = item.get(name)
+    if isinstance(value, dict):
+        value = value.get("N")
+        try:
+            return int(value)
+        except (TypeError, ValueError) as error:
+            raise PaymentEventReview(f"payment event has invalid {name}") from error
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise PaymentEventReview(f"payment event has invalid {name}")
+    return value
+
+
+def _attribute_key(key: dict[str, str]) -> dict[str, dict[str, str]]:
+    return {name: {"S": value} for name, value in key.items()}
+
+
+def _required_environment(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"missing required environment setting: {name}")
+    return value
