@@ -41,6 +41,82 @@ production event registration data or silently connect them to the core API.
 
 ## System shape
 
+### Separately scoped SportPass rebuild
+
+The current rebuild uses three independent Serverless Framework deployments in the same
+repository: SportPass, shared Payments and shared Notifications (email/WhatsApp).
+`sportpass/shared-services-design.md` defines ownership and versioned contracts.
+Each service owns its persistence and provider credentials; products communicate
+through authorized commands/events with durable outbox/inbox recovery. SportPass
+retains inventory, fee policy, cancellation eligibility and product accounting.
+This approved specification does not claim the shared deployments are deployed or
+production-ready. The Payments scaffold now contains provider-neutral payment
+contracts, a Cashfree adapter, signed webhook queue ingress, receipt consumption,
+checkout/refund workers and initial cross-service command/result publishers;
+the initial participant cancellation/refund producer and Cognito-backed HTTP API
+JWT authorizer scaffold are also implemented; privileged helpers require an MFA
+claim. The frontend now has a dependency-light Cognito signup, verification,
+MFA challenge, recovery, memory-only session and `/me` profile shell. User
+MFA enrollment is implemented in that shell, and server-owned admin organization
+creation plus organizer membership provisioning now write Identity/Core records
+transactionally with Cognito group assignment as a non-authoritative hint. Event
+setup now has organizer-scoped draft creation/listing, conditional publication
+and a published public projection with server-owned fee defaults. Dashboard
+parity now also has the participant checkout shell, atomic free checkout,
+participant-owned status reads and a Cashfree session-token handoff; signed
+payment events remain authoritative for paid confirmation. The separate
+Notifications deployment now has versioned command contracts, an on-demand job
+table, transactional email/WhatsApp adapters, bounded delivery queues, DLQs,
+suppression/cancellation records, scheduled recovery and result outbox events.
+SportPass notification intents cover free confirmation, paid capture receipt,
+cancellation and refund outcomes; delivery does not determine financial or
+registration state. The service stacks remain undeployed and provider sandbox,
+IAM, delivery-webhook and recovery acceptance gates remain pending.
+Confirmed registrations now also create durable ticket-issuance work. The
+ticket worker renders a signed QR/PDF into private encrypted S3, and the
+participant ticket route returns a short-lived download URL only after ownership
+and confirmed-state checks; cancellation blocks retrieval. Organizer/admin
+event-day check-in now accepts a signed QR token or manual registration ID and
+atomically creates one registration/checkpoint admission record while guarding
+the registration version. Duplicate scans are safe and cancelled/unconfirmed,
+expired or cross-organization entries are rejected. Offline compatibility
+packaging now validates all three stacks and their handler/IAM/resource shapes;
+Linux/Docker dependency packaging under the canonical Serverless v4 config,
+provider sandbox acceptance and camera capture remain release gates. The
+organizer slice also has a paginated event-scoped registration roster: status,
+payment and check-in fields come from the EventIndex projection while participant
+contact details are fetched from private snapshot keys, so PII is not copied
+into the roster index. Attendee filters and export remain release work.
+
+The approved dev execution path is cloud-only: GitHub Actions uses a Linux
+runner and GitHub OIDC to package and deploy the three dev Serverless stacks,
+then runs read-only API health checks. Local Docker Desktop is not required for
+this path. Provider credentials and the ticket-signing secret are loaded at
+Lambda runtime from AWS Secrets Manager; non-secret deployment configuration
+remains environment configuration. The workflow is manually dispatched while
+the dev OIDC role, secret records and provider gates are being established;
+this does not authorize staging, production or cutover deployment. The
+static frontend is hosted independently on Cloudflare Pages at a stable HTTPS
+custom domain; its Vite build variables contain only public Cognito/API
+configuration, while AWS remains the backend, data and secret boundary.
+
+The user-approved rebuild planning area is `sportpass/` inside this repository;
+do not create a nested/separate repository for this phase. Its agreed requirements
+are in `sportpass/product-specification.md`, with mandatory implementation
+guidance in `sportpass/engineering-standard.md`. The rebuild targets Lambda and DynamoDB
+on-demand with private S3, durable queued jobs and full eventual feature/dashboard
+parity. The PostgreSQL requirement below continues to govern the legacy architecture;
+the rebuild persistence
+is an explicit separate replacement design, not a change to current production.
+Preserve tenant isolation, consent, provider boundaries and all payment, fee,
+cancellation, refund and accounting invariants. The Payments deployment now
+supports durable RequestRefund reservation/submission commands and releases a
+reserved balance exactly once on definitive provider rejection; SportPass still
+owns cancellation eligibility, line/fee policy and the authenticated command
+producer. Build order is not permission to drop existing features. Database
+design, workload/cost tests and migration/parity gates must pass before
+retirement; deployment/cutover requires explicit approval.
+
 - `frontend/` is a Vite + React + TypeScript single-page application.
 - `backend/` is a FastAPI application served by `uvicorn`.
 - SQLAlchemy models live in `backend/models.py`; request/response schemas live

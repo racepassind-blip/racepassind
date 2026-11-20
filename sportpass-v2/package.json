@@ -1,7 +1,0 @@
-{
-  "name": "sportpass-v2-infrastructure",
-  "private": true,
-  "devDependencies": {
-    "serverless": "4.46.0"
-  }
-}

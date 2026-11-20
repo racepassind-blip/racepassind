@@ -1,0 +1,104 @@
+# Cloud-only dev deployment
+
+The SportPass development loop is intentionally cloud-based:
+
+1. Edit code locally and push it to GitHub.
+2. Run **Deploy SportPass dev to AWS** from GitHub Actions.
+3. The Ubuntu runner installs the pinned Serverless CLI and builds the Python
+   Lambda bundle on Linux. Docker Desktop is not required on the developer
+   laptop.
+4. GitHub Actions deploys Notifications, Payments, and Core in that order.
+5. Read-only `/health` checks run against all three API Gateway endpoints.
+
+The workflow is manual (`workflow_dispatch`) until the first dev deployment is
+verified. This avoids an AWS write on every push while the account-level
+permissions and SES/Cashfree gates are being established.
+
+## Frontend on Cloudflare Pages
+
+The frontend is a static React/Vite application, so it will be hosted
+separately on Cloudflare Pages. Connect the repository to Cloudflare Pages with
+these settings:
+
+- Root directory: `sportpass/frontend`
+- Build command: `npm run build`
+- Build output directory: `dist`
+- Node.js: 22
+- Custom domain: `dev.sportpassindia.com`
+
+Set these Pages environment variables for the production environment:
+
+```text
+VITE_COGNITO_REGION=ap-south-1
+VITE_COGNITO_USER_POOL_CLIENT_ID=<UserPoolClientId from the Core stack>
+VITE_API_BASE_URL=<Core API Gateway endpoint>
+```
+
+These `VITE_*` values are intentionally public browser configuration. Never put
+Cashfree credentials, ticket-signing material, WhatsApp tokens, AWS keys, or
+Secrets Manager values in Cloudflare Pages variables. Pages can build on pushes
+through its Git integration; the AWS workflow remains responsible only for the
+three backend stacks. Use the stable custom domain for CORS rather than a
+changing preview URL, then set `SPORTPASS_DEV_ALLOWED_ORIGIN` to
+`https://dev.sportpassindia.com`.
+
+## AWS Secrets Manager contract
+
+Create these Secrets Manager secrets in `ap-south-1`. The values are JSON
+objects, and the names below must match the GitHub variables or the workflow
+defaults:
+
+| Secret name | JSON keys | Used by |
+| --- | --- | --- |
+| `sportpass/dev/core/ticket-signing` | `TICKET_SIGNING_SECRET` | Core check-in API and ticket worker |
+| `sportpass/dev/payments/cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` | Payment worker and Cashfree webhook ingress |
+| `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN` | Optional WhatsApp delivery |
+
+The ticket signing value should be a randomly generated value of at least 32
+characters. Do not place these values in GitHub variables, repository files,
+Lambda environment variables, logs, or the Serverless configuration. Lambda
+roles receive only `secretsmanager:GetSecretValue` for their service-specific
+secret name pattern. The secret loader caches the value for the lifetime of a
+Lambda execution environment and never logs it.
+
+Non-secret configuration remains normal deployment configuration: AWS region,
+stage, API origin, SES sender/reply-to addresses, Cashfree sandbox/production
+mode, webhook URL, WhatsApp phone-number ID, and Graph API version.
+
+SES sending uses the Lambda execution role (`ses:SendEmail`); it does not need
+an SES API key in Secrets Manager. The `sportpassindia.com` identity must still
+finish DKIM verification before email delivery is expected to succeed.
+
+## GitHub configuration
+
+Create these GitHub Actions values for the repository:
+
+- Variable `SPORTPASS_DEV_AWS_ROLE_ARN`: the dev deployment role trusted by
+  GitHub's OIDC provider.
+- Secret `SERVERLESS_ACCESS_KEY`: the Serverless Framework v4 access key.
+- Variables `SPORTPASS_DEV_ALLOWED_ORIGIN`,
+  `SPORTPASS_DEV_BUDGET_ALERT_EMAIL`, and
+  `SPORTPASS_DEV_NOTIFICATION_FROM_EMAIL`.
+- Optional variables for reply-to, Cashfree mode/API version/webhook URL, and
+  WhatsApp configuration. The workflow defaults Cashfree to sandbox and uses
+  the secret names shown above.
+
+The OIDC trust policy must restrict `sts:AssumeRoleWithWebIdentity` to this
+repository and the intended deployment branch or environment. The role needs
+the least privilege required to update the three dev CloudFormation stacks,
+their declared resources, and to describe the two required Secrets Manager
+secrets. Do not use long-lived AWS access keys in GitHub.
+
+## What is deliberately not automated yet
+
+- No production or staging deployment is present in this workflow.
+- Cloudflare Pages project creation and custom-domain association remain a
+  one-time Cloudflare dashboard setup; subsequent frontend pushes can use Pages
+  Git integration.
+- SES sandbox approval, domain verification, Cashfree credentials/webhook
+  configuration, and WhatsApp template approval remain provider gates.
+
+The existing `infra/deploy-dev.sh` helper remains a local/manual compatibility
+path. The GitHub workflow uses `infra/deploy-cloud-dev.sh`, which does not
+accept raw secret values and verifies the required Secrets Manager metadata
+before deploying.

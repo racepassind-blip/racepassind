@@ -1,0 +1,1266 @@
+service: sportpass
+frameworkVersion: '4'
+
+custom:
+  monthlyBudgetUsd: ${env:SPORTPASS_MONTHLY_BUDGET_USD, '10'}
+  budgetAlertEmail: ${env:SPORTPASS_BUDGET_ALERT_EMAIL, ''}
+  pythonRequirements:
+    dockerizePip: true
+    zip: true
+    slim: true
+    strip: false
+
+provider:
+  name: aws
+  runtime: python3.12
+  region: ap-south-1
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  deploymentMethod: changesets
+  httpApi:
+    cors:
+      allowedOrigins:
+        - ${env:SPORTPASS_ALLOWED_ORIGIN}
+      allowedHeaders:
+        - authorization
+        - cache-control
+        - content-type
+        - idempotency-key
+      allowedMethods:
+        - GET
+        - POST
+        - OPTIONS
+      allowCredentials: false
+      exposedResponseHeaders:
+        - x-request-id
+      maxAge: 300
+    authorizers:
+      sportpassJwt:
+        type: jwt
+        identitySource: $request.header.Authorization
+        issuerUrl:
+          Fn::Join:
+            - ''
+            - - 'https://cognito-idp.'
+              - Ref: AWS::Region
+              - '.amazonaws.com/'
+              - Ref: SportPassUserPool
+        audience:
+          - Ref: SportPassUserPoolClient
+  environment:
+    SPORTPASS_STAGE: ${self:provider.stage}
+    COGNITO_USER_POOL_ID:
+      Ref: SportPassUserPool
+    COGNITO_USER_POOL_CLIENT_ID:
+      Ref: SportPassUserPoolClient
+    IDENTITY_TABLE_NAME:
+      Ref: IdentityTable
+    CORE_TABLE_NAME:
+      Ref: CoreTable
+    OPERATIONS_TABLE_NAME:
+      Ref: OperationsTable
+    TICKETS_BUCKET:
+      Ref: TicketBucket
+    TICKET_QUEUE_URL:
+      Ref: TicketQueue
+    TICKET_SIGNING_SECRET_NAME: ${env:TICKET_SIGNING_SECRET_NAME, ''}
+    SPORTPASS_DEFAULT_FEE_PAISE: ${env:SPORTPASS_DEFAULT_FEE_PAISE, '0'}
+    SPORTPASS_DEFAULT_FEE_BEARER: ${env:SPORTPASS_DEFAULT_FEE_BEARER, 'participant'}
+    SPORTPASS_PRICING_POLICY_ID: ${env:SPORTPASS_PRICING_POLICY_ID, 'default-v1'}
+    SPORTPASS_PRICING_POLICY_VERSION: ${env:SPORTPASS_PRICING_POLICY_VERSION, '1'}
+    PAYMENT_COMMAND_QUEUE_URL:
+      Fn::Join:
+        - ''
+        - - 'https://sqs.'
+          - Ref: AWS::Region
+          - '.amazonaws.com/'
+          - Ref: AWS::AccountId
+          - '/sportpass-payment-service-'
+          - ${self:provider.stage}
+          - '-commands'
+    PAYMENT_EVENTS_QUEUE_URL:
+      Ref: PaymentEventsQueue
+    NOTIFICATION_COMMAND_QUEUE_URL:
+      Fn::Join:
+        - ''
+        - - 'https://sqs.'
+          - Ref: AWS::Region
+          - '.amazonaws.com/'
+          - Ref: AWS::AccountId
+          - '/sportpass-notifications-'
+          - ${self:provider.stage}
+          - '-commands'
+
+# Start with a dependency-free health handler. Add business functions/resources
+# only with their IAM, transaction contracts and tests. This is not a full stack.
+package:
+  include:
+    - .requirements.zip
+    - unzip_requirements.py
+  patterns:
+    - backend/__init__.py
+    - backend/api/__init__.py
+    - backend/api/health.py
+    - backend/api/auth.py
+    - backend/api/profile.py
+    - backend/api/organization.py
+    - backend/api/event.py
+    - backend/api/organizer.py
+    - backend/api/registration.py
+    - backend/api/cancellation.py
+    - backend/api/checkin.py
+    - backend/domain/*.py
+    - backend/persistence/*.py
+    - backend/integration/__init__.py
+    - backend/integration/payment_command_publisher.py
+    - backend/integration/notification_intent.py
+    - backend/integration/notification_command_publisher.py
+    - backend/integration/ticket_intent.py
+    - backend/integration/ticket_command_publisher.py
+    - backend/integration/ticket_worker.py
+    - backend/secrets.py
+    - backend/integration/payment_event_consumer.py
+    - backend/persistence/ticket_service.py
+    - backend/ticket_pdf.py
+    - '!**/__pycache__/**'
+    - '!**/*.pyc'
+    - '!**/.pytest_cache/**'
+    - '!.git/**'
+    - '!.kiro/**'
+    - '!.serverless/**'
+    - '!.requirements/**'
+    - '!.env*'
+    - '!frontend/**'
+    - '!infra/**'
+    - '!notification_service/**'
+    - '!payment_service/**'
+    - '!tests/**'
+    - '!node_modules/**'
+    - '!package.json'
+    - '!package-lock.json'
+    - '!requirements.txt'
+    - '!serverless.yml'
+    - '!*.md'
+
+functions:
+  applicationApi:
+    handler: backend.api.health.handler
+    events:
+      - httpApi:
+          method: GET
+          path: /health
+  profileApi:
+    handler: backend.api.profile.handler
+    role:
+      Fn::GetAtt:
+        - ProfileApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /me
+          authorizer:
+            name: sportpassJwt
+  organizationApi:
+    handler: backend.api.organization.handler
+    role:
+      Fn::GetAtt:
+        - OrganizationApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /organizations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizations/{organizationId}/memberships
+          authorizer:
+            name: sportpassJwt
+  eventApi:
+    handler: backend.api.event.handler
+    role:
+      Fn::GetAtt:
+        - EventApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /events/{eventId}
+      - httpApi:
+          method: GET
+          path: /organizations/{organizationId}/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizations/{organizationId}/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizations/{organizationId}/events/{eventId}/publish
+          authorizer:
+            name: sportpassJwt
+  organizerRegistrationApi:
+    handler: backend.api.organizer.handler
+    role:
+      Fn::GetAtt:
+        - OrganizerRegistrationApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /organizations/{organizationId}/events/{eventId}/registrations
+          authorizer:
+            name: sportpassJwt
+  registrationApi:
+    handler: backend.api.registration.handler
+    role:
+      Fn::GetAtt:
+        - RegistrationApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /registrations/{registrationId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /registrations/{registrationId}/ticket
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /events/{eventId}/registrations
+          authorizer:
+            name: sportpassJwt
+  cancellationApi:
+    handler: backend.api.cancellation.handler
+    role:
+      Fn::GetAtt:
+        - RegistrationApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: POST
+          path: /events/{eventId}/registrations/{registrationId}/cancel
+          authorizer:
+            name: sportpassJwt
+  checkinApi:
+    handler: backend.api.checkin.handler
+    role:
+      Fn::GetAtt:
+        - CheckInApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: POST
+          path: /organizations/{organizationId}/events/{eventId}/check-ins
+          authorizer:
+            name: sportpassJwt
+  paymentCommandPublisher:
+    handler: backend.integration.payment_command_publisher.handler
+    role:
+      Fn::GetAtt:
+        - PaymentCommandPublisherRole
+        - Arn
+    timeout: 15
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt:
+              - CoreTable
+              - StreamArn
+          batchSize: 10
+          startingPosition: LATEST
+          maximumRetryAttempts: 5
+          bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+  paymentEventConsumer:
+    handler: backend.integration.payment_event_consumer.handler
+    role:
+      Fn::GetAtt:
+        - PaymentEventConsumerRole
+        - Arn
+    timeout: 15
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - PaymentEventsQueue
+              - Arn
+          batchSize: 5
+          functionResponseType: ReportBatchItemFailures
+  notificationCommandPublisher:
+    handler: backend.integration.notification_command_publisher.handler
+    role:
+      Fn::GetAtt:
+        - NotificationCommandPublisherRole
+        - Arn
+    timeout: 15
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt:
+              - CoreTable
+              - StreamArn
+          batchSize: 10
+          startingPosition: LATEST
+          maximumRetryAttempts: 5
+          bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+  ticketCommandPublisher:
+    handler: backend.integration.ticket_command_publisher.handler
+    role:
+      Fn::GetAtt:
+        - TicketCommandPublisherRole
+        - Arn
+    timeout: 15
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt:
+              - CoreTable
+              - StreamArn
+          batchSize: 10
+          startingPosition: LATEST
+          maximumRetryAttempts: 5
+          bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+  ticketWorker:
+    handler: backend.integration.ticket_worker.handler
+    role:
+      Fn::GetAtt:
+        - TicketWorkerRole
+        - Arn
+    timeout: 30
+    # Temporarily use the account's shared concurrency pool in dev while the
+    # Lambda account quota increase is pending. Restore after approval.
+    # reservedConcurrency: 3
+    events:
+      - sqs:
+          arn:
+            Fn::GetAtt:
+              - TicketQueue
+              - Arn
+          batchSize: 2
+          maximumBatchingWindow: 2
+          maximumConcurrency: 3
+          functionResponseType: ReportBatchItemFailures
+
+resources:
+  Conditions:
+    CreateSportPassBudget:
+      Fn::Not:
+        - Fn::Equals:
+            - ${self:custom.budgetAlertEmail}
+            - ''
+  Resources:
+    SportPassMonthlyBudget:
+      Type: AWS::Budgets::Budget
+      Condition: CreateSportPassBudget
+      Properties:
+        Budget:
+          BudgetName: ${self:service}-${self:provider.stage}-monthly
+          BudgetLimit:
+            Amount: ${self:custom.monthlyBudgetUsd}
+            Unit: USD
+          TimeUnit: MONTHLY
+          BudgetType: COST
+        NotificationsWithSubscribers:
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 50
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - SubscriptionType: EMAIL
+                Address: ${self:custom.budgetAlertEmail}
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 80
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - SubscriptionType: EMAIL
+                Address: ${self:custom.budgetAlertEmail}
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 100
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - SubscriptionType: EMAIL
+                Address: ${self:custom.budgetAlertEmail}
+        ResourceTags:
+          - Key: service
+            Value: ${self:service}
+          - Key: environment
+            Value: ${self:provider.stage}
+
+    SportPassUserPool:
+      Type: AWS::Cognito::UserPool
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        UserPoolName: ${self:service}-${self:provider.stage}-users
+        UsernameAttributes:
+          - email
+        AutoVerifiedAttributes:
+          - email
+        MfaConfiguration: OPTIONAL
+        EnabledMfas:
+          - SOFTWARE_TOKEN_MFA
+        AccountRecoverySetting:
+          RecoveryMechanisms:
+            - Name: verified_email
+              Priority: 1
+        Policies:
+          PasswordPolicy:
+            MinimumLength: 12
+            RequireLowercase: true
+            RequireNumbers: true
+            RequireSymbols: true
+            RequireUppercase: true
+            TemporaryPasswordValidityDays: 1
+        UserPoolTags:
+          service: ${self:service}
+          environment: ${self:provider.stage}
+
+    SportPassUserPoolClient:
+      Type: AWS::Cognito::UserPoolClient
+      Properties:
+        UserPoolId:
+          Ref: SportPassUserPool
+        ClientName: ${self:service}-${self:provider.stage}-web
+        GenerateSecret: false
+        PreventUserExistenceErrors: ENABLED
+        EnableTokenRevocation: true
+        ExplicitAuthFlows:
+          - ALLOW_USER_PASSWORD_AUTH
+          - ALLOW_USER_SRP_AUTH
+          - ALLOW_REFRESH_TOKEN_AUTH
+        RefreshTokenValidity: 30
+        TokenValidityUnits:
+          RefreshToken: days
+
+    ParticipantUserGroup:
+      Type: AWS::Cognito::UserPoolGroup
+      Properties:
+        GroupName: participant
+        Description: SportPass participant access
+        Precedence: 30
+        UserPoolId:
+          Ref: SportPassUserPool
+
+    OrganizerUserGroup:
+      Type: AWS::Cognito::UserPoolGroup
+      Properties:
+        GroupName: organizer
+        Description: SportPass organizer access
+        Precedence: 20
+        UserPoolId:
+          Ref: SportPassUserPool
+
+    AdminUserGroup:
+      Type: AWS::Cognito::UserPoolGroup
+      Properties:
+        GroupName: admin
+        Description: SportPass platform administration access
+        Precedence: 10
+        UserPoolId:
+          Ref: SportPassUserPool
+
+    RegistrationApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: registration-core-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [TicketBucket, Arn], '/*']]
+          - PolicyName: registration-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:logs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':log-group:/aws/lambda/'
+                        - ${self:service}
+                        - '-'
+                        - ${self:provider.stage}
+                        - '-*:*'
+
+    OrganizerRegistrationApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: organizer-roster-identity-read
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: organizer-roster-core-read
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:BatchGetItem
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+          - PolicyName: organizer-roster-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    ProfileApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: profile-identity-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: profile-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    OrganizationApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: organization-identity-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: organization-core-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+          - PolicyName: organization-cognito-membership
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminAddUserToGroup
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
+          - PolicyName: organization-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    EventApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: event-identity-access
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: event-core-access
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+          - PolicyName: event-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    CheckInApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: checkin-identity-access
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: checkin-core-access
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+          - PolicyName: checkin-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+          - PolicyName: checkin-ticket-secret
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:sportpass/'
+                        - ${self:provider.stage}
+                        - '/core/ticket-signing-*'
+
+    PaymentCommandPublisherRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-command-publisher-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-payment-service-'
+                        - ${self:provider.stage}
+                        - '-commands'
+          - PolicyName: payment-command-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    PaymentEventConsumerRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-event-consumer-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    Fn::GetAtt:
+                      - PaymentEventsQueue
+                      - Arn
+          - PolicyName: payment-event-consumer-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    NotificationCommandPublisherRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: notification-command-publisher-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - dynamodb:DescribeStream
+                    - dynamodb:GetRecords
+                    - dynamodb:GetShardIterator
+                    - dynamodb:ListStreams
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - StreamArn
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-notifications-'
+                        - ${self:provider.stage}
+                        - '-commands'
+          - PolicyName: notification-command-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    TicketCommandPublisherRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: ticket-command-publisher-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [dynamodb:UpdateItem]
+                  Resource:
+                    Fn::GetAtt: [CoreTable, Arn]
+                - Effect: Allow
+                  Action:
+                    - dynamodb:DescribeStream
+                    - dynamodb:GetRecords
+                    - dynamodb:GetShardIterator
+                    - dynamodb:ListStreams
+                  Resource:
+                    Fn::GetAtt: [CoreTable, StreamArn]
+                - Effect: Allow
+                  Action: [sqs:SendMessage]
+                  Resource:
+                    Fn::GetAtt: [TicketQueue, Arn]
+          - PolicyName: ticket-command-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+
+    TicketWorkerRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: ticket-worker-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt: [CoreTable, Arn]
+                - Effect: Allow
+                  Action: [s3:PutObject]
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [TicketBucket, Arn], '/*']]
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    Fn::GetAtt: [TicketQueue, Arn]
+          - PolicyName: ticket-worker-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+          - PolicyName: ticket-worker-secret
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:sportpass/'
+                        - ${self:provider.stage}
+                        - '/core/ticket-signing-*'
+
+    IdentityTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:service}-${self:provider.stage}-identity
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        SSESpecification:
+          SSEEnabled: true
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        Tags:
+          - Key: service
+            Value: ${self:service}
+          - Key: environment
+            Value: ${self:provider.stage}
+
+    CoreTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:service}-${self:provider.stage}-core
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        SSESpecification:
+          SSEEnabled: true
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: G1PK
+            AttributeType: S
+          - AttributeName: G1SK
+            AttributeType: S
+          - AttributeName: G2PK
+            AttributeType: S
+          - AttributeName: G2SK
+            AttributeType: S
+          - AttributeName: G3PK
+            AttributeType: S
+          - AttributeName: G3SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: OwnerIndex
+            KeySchema:
+              - AttributeName: G1PK
+                KeyType: HASH
+              - AttributeName: G1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          - IndexName: EventIndex
+            KeySchema:
+              - AttributeName: G2PK
+                KeyType: HASH
+              - AttributeName: G2SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          - IndexName: WorkIndex
+            KeySchema:
+              - AttributeName: G3PK
+                KeyType: HASH
+              - AttributeName: G3SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        Tags:
+          - Key: service
+            Value: ${self:service}
+          - Key: environment
+            Value: ${self:provider.stage}
+
+    OperationsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:service}-${self:provider.stage}-operations
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        SSESpecification:
+          SSEEnabled: true
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: G1PK
+            AttributeType: S
+          - AttributeName: G1SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: DueWorkIndex
+            KeySchema:
+              - AttributeName: G1PK
+                KeyType: HASH
+              - AttributeName: G1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        Tags:
+          - Key: service
+            Value: ${self:service}
+          - Key: environment
+            Value: ${self:provider.stage}
+
+    PaymentEventsDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    PaymentEventsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-payment-events
+        VisibilityTimeout: 60
+        MessageRetentionPeriod: 345600
+        ReceiveMessageWaitTimeSeconds: 20
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - PaymentEventsDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    TicketBucket:
+      Type: AWS::S3::Bucket
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:service}-${self:provider.stage}-tickets
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        VersioningConfiguration:
+          Status: Enabled
+
+    TicketQueueDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-tickets-dlq
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    TicketQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-${self:provider.stage}-tickets
+        VisibilityTimeout: 180
+        MessageRetentionPeriod: 345600
+        SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - TicketQueueDLQ
+              - Arn
+          maxReceiveCount: 5
+
+  Outputs:
+    IdentityTableName:
+      Value:
+        Ref: IdentityTable
+    CoreTableName:
+      Value:
+        Ref: CoreTable
+    OperationsTableName:
+      Value:
+        Ref: OperationsTable
+    PaymentEventsQueueUrl:
+      Value:
+        Ref: PaymentEventsQueue
+    TicketBucketName:
+      Value:
+        Ref: TicketBucket
+    TicketQueueUrl:
+      Value:
+        Ref: TicketQueue
+    UserPoolId:
+      Value:
+        Ref: SportPassUserPool
+    UserPoolClientId:
+      Value:
+        Ref: SportPassUserPoolClient
+

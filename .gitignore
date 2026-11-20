@@ -20,6 +20,10 @@ frontend/.vite/
 frontend/test-results/
 frontend/playwright-report/
 
+# SportPass deployment environment files
+sportpass/.env
+sportpass/.env.*
+
 # Preserved metadata from the former nested frontend repository
 frontend/.git-frontend-history/
 

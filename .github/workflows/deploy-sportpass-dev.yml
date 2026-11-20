@@ -1,0 +1,80 @@
+name: Deploy SportPass dev to AWS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sportpass-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Package, deploy, and smoke-test cloud dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      AWS_REGION: ap-south-1
+      SPORTPASS_ALLOWED_ORIGIN: ${{ vars.SPORTPASS_DEV_ALLOWED_ORIGIN || 'https://dev.sportpassindia.com' }}
+      SPORTPASS_BUDGET_ALERT_EMAIL: ${{ vars.SPORTPASS_DEV_BUDGET_ALERT_EMAIL }}
+      SPORTPASS_MONTHLY_BUDGET_USD: ${{ vars.SPORTPASS_DEV_MONTHLY_BUDGET_USD || '10' }}
+      TICKET_SIGNING_SECRET_NAME: ${{ vars.SPORTPASS_DEV_TICKET_SECRET_NAME || 'sportpass/dev/core/ticket-signing' }}
+      PAYMENT_PROVIDER: cashfree
+      CASHFREE_ENVIRONMENT: ${{ vars.SPORTPASS_DEV_CASHFREE_ENVIRONMENT || 'sandbox' }}
+      CASHFREE_API_VERSION: ${{ vars.SPORTPASS_DEV_CASHFREE_API_VERSION || '2026-01-01' }}
+      CASHFREE_SECRET_NAME: ${{ vars.SPORTPASS_DEV_PAYMENT_SECRET_NAME || 'sportpass/dev/payments/cashfree' }}
+      CASHFREE_WEBHOOK_URL: ${{ vars.SPORTPASS_DEV_CASHFREE_WEBHOOK_URL }}
+      NOTIFICATION_FROM_EMAIL: ${{ vars.SPORTPASS_DEV_NOTIFICATION_FROM_EMAIL }}
+      NOTIFICATION_REPLY_TO_EMAIL: ${{ vars.SPORTPASS_DEV_NOTIFICATION_REPLY_TO_EMAIL }}
+      WHATSAPP_SECRET_NAME: ${{ vars.SPORTPASS_DEV_WHATSAPP_SECRET_NAME }}
+      WHATSAPP_PHONE_NUMBER_ID: ${{ vars.SPORTPASS_DEV_WHATSAPP_PHONE_NUMBER_ID }}
+      WHATSAPP_GRAPH_VERSION: ${{ vars.SPORTPASS_DEV_WHATSAPP_GRAPH_VERSION || 'v23.0' }}
+      SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: sportpass/requirements.txt
+
+      - name: Install Python test dependencies
+        working-directory: sportpass
+        run: pip install -r requirements.txt pytest
+
+      - name: Run SportPass tests before deployment
+        working-directory: sportpass
+        run: pytest -q tests
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sportpass/package-lock.json
+
+      - name: Install pinned infrastructure dependencies
+        working-directory: sportpass
+        run: npm ci
+
+      - name: Configure AWS credentials with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.SPORTPASS_DEV_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: github-${{ github.run_id }}
+
+      - name: Verify Serverless authentication
+        working-directory: sportpass
+        run: npx --no-install serverless --version
+
+      - name: Deploy all Serverless stacks and run cloud smoke tests
+        working-directory: sportpass
+        run: bash infra/deploy-cloud-dev.sh
