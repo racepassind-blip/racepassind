@@ -24,3 +24,5 @@ VITE_API_URL=https://api-placeholder.example npm run build
 ```
 
 Configure the static host to publish `dist/` and serve `index.html` as the SPA fallback for client-side routes.
+
+Cloud dev frontend is deployed from sportpass/frontend.
