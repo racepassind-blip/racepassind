@@ -824,6 +824,16 @@ resources:
                       - Arn
                 - Effect: Allow
                   Action:
+                    - dynamodb:DescribeStream
+                    - dynamodb:GetRecords
+                    - dynamodb:GetShardIterator
+                    - dynamodb:ListStreams
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - StreamArn
+                - Effect: Allow
+                  Action:
                     - sqs:SendMessage
                   Resource:
                     Fn::Join:
