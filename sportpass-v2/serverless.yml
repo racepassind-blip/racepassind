@@ -429,6 +429,8 @@ resources:
         AutoVerifiedAttributes:
           - email
         MfaConfiguration: OPTIONAL
+        EnabledMfas:
+          - SOFTWARE_TOKEN_MFA
         AccountRecoverySetting:
           RecoveryMechanisms:
             - Name: verified_email
