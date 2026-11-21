@@ -6,7 +6,7 @@ export type AuthSession = {
 };
 
 export type AuthChallenge = {
-  name: "SMS_MFA" | "SOFTWARE_TOKEN_MFA";
+  name: "SMS_MFA" | "SOFTWARE_TOKEN_MFA" | "NEW_PASSWORD_REQUIRED";
   session: string;
   username: string;
 };
@@ -108,6 +108,19 @@ export async function respondToMfa(challenge: AuthChallenge, code: string) {
     ChallengeResponses: {
       USERNAME: challenge.username,
       ...(challenge.name === "SMS_MFA" ? { SMS_MFA_CODE: code } : { SOFTWARE_TOKEN_MFA_CODE: code }),
+    },
+  });
+  return completeAuthResponse(response, challenge.username);
+}
+
+export async function respondToNewPassword(challenge: AuthChallenge, newPassword: string) {
+  const response = await request<CognitoResponse>("AWSCognitoIdentityProviderService.RespondToAuthChallenge", {
+    ClientId: required(clientId, "Cognito client ID"),
+    ChallengeName: "NEW_PASSWORD_REQUIRED",
+    Session: challenge.session,
+    ChallengeResponses: {
+      USERNAME: challenge.username,
+      NEW_PASSWORD: newPassword,
     },
   });
   return completeAuthResponse(response, challenge.username);
@@ -225,7 +238,9 @@ function completeAuthResponse(
     return { session: currentSession };
   }
   if (
-    (response.ChallengeName === "SMS_MFA" || response.ChallengeName === "SOFTWARE_TOKEN_MFA") &&
+    (response.ChallengeName === "SMS_MFA" ||
+      response.ChallengeName === "SOFTWARE_TOKEN_MFA" ||
+      response.ChallengeName === "NEW_PASSWORD_REQUIRED") &&
     response.Session
   ) {
     return {
