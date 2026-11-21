@@ -140,3 +140,53 @@ def test_free_registration_confirms_inventory_without_payment_outbox() -> None:
         for action in transaction.transact_items
         if action is not transaction.transact_items[8]
     )
+
+
+def test_group_registration_writes_all_participant_snapshots_and_counts_inventory() -> None:
+    values = _transaction_input()
+    second = ParticipantSnapshot(
+        full_name="Ravi Rao",
+        email="ravi@example.com",
+        phone="9876543211",
+        consent_version="sportpass-v1-ui",
+        responses_json='{"full_name":"Ravi Rao","role":"runner"}',
+    )
+    reservation = prepare_registration(
+        RegistrationRequest(
+            event_id="event-1",
+            ticket_id="ticket-1",
+            participant_count=2,
+            pricing=OrderPricingInput(
+                ticket_subtotal_paise=50_000,
+                sportpass_fee_paise=2_000,
+                fee_bearer="participant",
+                policy_id="standard",
+                policy_version=3,
+            ),
+            inventory=InventoryState(capacity=500),
+            idempotency_key="checkout-key-group",
+            now_epoch=1_700_000_000,
+            hold_expires_at_epoch=1_700_000_900,
+        )
+    )
+    transaction = build_registration_transaction(
+        replace(
+            values,
+            reservation=reservation,
+            participants=(values.participant, second),
+        )
+    )
+
+    participant_items = [
+        action["Put"]["Item"]
+        for action in transaction.transact_items
+        if "Put" in action and action["Put"]["Item"].get("entityType") == {"S": "PARTICIPANT_SNAPSHOT"}
+    ]
+    assert [item["SK"] for item in participant_items] == [{"S": "PERSON#PRIMARY"}, {"S": "PERSON#2"}]
+    registration_item = next(
+        action["Put"]["Item"]
+        for action in transaction.transact_items
+        if "Put" in action and action["Put"]["Item"].get("entityType") == {"S": "REGISTRATION"}
+    )
+    assert registration_item["participantCount"] == {"N": "2"}
+    assert transaction.transact_items[2]["Update"]["ExpressionAttributeValues"][":participants"] == {"N": "2"}

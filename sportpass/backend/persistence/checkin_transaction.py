@@ -20,6 +20,7 @@ def build_checkin_transaction(
     event_version: int,
     registration_version: int,
     now_epoch: int,
+    registration_already_checked_in: bool = False,
 ) -> list[dict[str, Any]]:
     """Build a bounded, conditional check-in transaction.
 
@@ -49,23 +50,35 @@ def build_checkin_transaction(
         **registration_values,
         ":notCheckedIn": {"S": "not_checked_in"},
     }
-    registration_update = {
-        "Update": {
-            "TableName": core_table_name,
-            "Key": _item_key(registration_key),
-            "UpdateExpression": (
-                "SET checkInStatus = :checkedIn, checkInAtEpoch = :now, "
-                "checkInActorId = :actor, checkInCheckpointId = :checkpoint, "
-                "#version = #version + :one"
-            ),
-            "ConditionExpression": (
-                "#version = :registrationVersion AND #status = :confirmed "
-                "AND (attribute_not_exists(checkInStatus) OR checkInStatus = :notCheckedIn)"
-            ),
-            "ExpressionAttributeNames": names,
-            "ExpressionAttributeValues": registration_update_values,
+    registration_update = (
+        {
+            "ConditionCheck": {
+                "TableName": core_table_name,
+                "Key": _item_key(registration_key),
+                "ConditionExpression": "#version = :registrationVersion AND #status = :confirmed AND checkInStatus = :checkedIn",
+                "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": {**registration_update_values, ":checkedIn": {"S": "checked_in"}},
+            }
         }
-    }
+        if registration_already_checked_in
+        else {
+            "Update": {
+                "TableName": core_table_name,
+                "Key": _item_key(registration_key),
+                "UpdateExpression": (
+                    "SET checkInStatus = :checkedIn, checkInAtEpoch = :now, "
+                    "checkInActorId = :actor, checkInCheckpointId = :checkpoint, "
+                    "#version = #version + :one"
+                ),
+                "ConditionExpression": (
+                    "#version = :registrationVersion AND #status = :confirmed "
+                    "AND (attribute_not_exists(checkInStatus) OR checkInStatus = :notCheckedIn)"
+                ),
+                "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": registration_update_values,
+            }
+        }
+    )
     checkin_item: dict[str, Any] = {
         **_item_key(admission_key),
         "entityType": {"S": "CHECKIN"},

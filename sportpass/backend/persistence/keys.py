@@ -60,6 +60,12 @@ def ticket_inventory_key(org_id: str, event_id: str, ticket_id: str) -> dict[str
     return _event_key(org_id, event_id, f"INVENTORY#TICKET#{_identifier(ticket_id)}")
 
 
+def event_checkpoint_key(org_id: str, event_id: str, checkpoint_id: str) -> dict[str, str]:
+    """Return the canonical event-scoped checkpoint record key."""
+
+    return _event_key(org_id, event_id, f"CHECKPOINT#{_identifier(checkpoint_id)}")
+
+
 def registration_meta_key(org_id: str, registration_id: str) -> dict[str, str]:
     identifier = _identifier(registration_id)
     return {"PK": f"ORG#{_identifier(org_id)}#REG#{identifier}", "SK": "META"}

@@ -59,7 +59,11 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
     table_name = _required_environment("CORE_TABLE_NAME")
     if _get(client, table_name, payment_event_key(tenant_id, event_id)) is not None:
         return
-    if _text(message, "product_id") != "sportpass":
+    product_id = _text(message, "product_id")
+    if product_id == "sportpass-merchandise":
+        _process_merchandise_record(client, table_name, message)
+        return
+    if product_id != "sportpass":
         raise PaymentEventReview("payment event product is not authorized")
     order_id = _text(message, "product_order_id")
     order = _get(client, table_name, order_meta_key(tenant_id, order_id))
@@ -80,6 +84,154 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
         _apply_refund(client, table_name, message, order)
     else:
         raise PaymentEventReview("payment event type is unsupported")
+
+
+def _process_merchandise_record(client: Any, table_name: str, message: dict[str, Any]) -> None:
+    order_key = {"PK": f"MERCH#ORDER#{_text(message, 'product_order_id')}", "SK": "META"}
+    order = _get(client, table_name, order_key)
+    if order is None:
+        raise RuntimeError("merchandise payment event order is not available yet")
+    payment_id = _text(message, "payment_id")
+    if _optional_text(order, "paymentId") not in (None, payment_id):
+        raise PaymentEventReview("payment event does not match the merchandise order payment")
+    event_type = _text(message, "event_type")
+    if event_type == "PaymentSessionReady":
+        _apply_merchandise_session(client, table_name, message, order)
+    elif event_type == "PaymentCaptured":
+        _apply_merchandise_capture(client, table_name, message, order)
+    elif event_type == "PaymentCaptureNeedsReview":
+        _apply_merchandise_review(client, table_name, message, order)
+    else:
+        raise PaymentEventReview("merchandise payment event type is unsupported")
+
+
+def _apply_merchandise_session(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, {"body": json.dumps(message)}, "duplicate")
+        return
+    if _optional_text(order, "status") in {"cancelled", "rejected", "fulfilled"}:
+        raise PaymentEventReview("merchandise checkout session arrived after order closure")
+    extra = {
+        "providerOrderId": _text(message, "provider_order_id"),
+        "checkoutToken": _text(message, "checkout_token"),
+        "paymentProviderEnvironment": _text(message, "provider_environment"),
+    }
+    checkout_url = _optional_text(message, "checkout_url")
+    if checkout_url is not None:
+        extra["checkoutUrl"] = checkout_url
+    _transact(
+        client,
+        [
+            _merchandise_update(table_name, order, message, status="awaiting_payment", payment_status="pending", extra=extra),
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_merchandise_capture(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    amount = _number(message, "amount_paise")
+    snapshot = _merchandise_snapshot(order)
+    if amount != snapshot.get("total_paise") or _text(message, "currency") != "INR":
+        raise PaymentEventReview("captured merchandise amount does not match the order")
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, {"body": json.dumps(message)}, "duplicate")
+        return
+    if _optional_text(order, "status") not in {"awaiting_payment", "payment_pending"}:
+        raise PaymentEventReview("merchandise order is not awaiting payment")
+    _transact(
+        client,
+        [
+            _merchandise_update(
+                table_name,
+                order,
+                message,
+                status="confirmed",
+                payment_status="captured",
+                extra={
+                    "providerOrderId": _text(message, "provider_order_id"),
+                    "providerPaymentId": _text(message, "provider_payment_id"),
+                    "capturedPaise": amount,
+                },
+            ),
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_merchandise_review(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, {"body": json.dumps(message)}, "duplicate")
+        return
+    if _optional_text(order, "status") in {"cancelled", "rejected", "fulfilled"}:
+        raise PaymentEventReview("merchandise review arrived after order closure")
+    _transact(
+        client,
+        [
+            _merchandise_update(
+                table_name,
+                order,
+                message,
+                status="payment_review",
+                payment_status="needs_review",
+                extra={"providerPaymentId": _text(message, "provider_payment_id")},
+            ),
+            _receipt_put(table_name, message, "needs_review"),
+        ],
+    )
+
+
+def _merchandise_update(
+    table_name: str,
+    order: dict[str, Any],
+    message: dict[str, Any],
+    *,
+    status: str,
+    payment_status: str,
+    extra: dict[str, str | int],
+) -> dict[str, Any]:
+    names = {"#status": "status", "#paymentStatus": "paymentStatus"}
+    values: dict[str, Any] = {
+        ":status": {"S": status},
+        ":paymentStatus": {"S": payment_status},
+        ":paymentId": {"S": _text(message, "payment_id")},
+        ":now": {"N": str(int(time.time()))},
+        ":samePayment": {"S": _text(message, "payment_id")},
+    }
+    assignments = ["#status = :status", "#paymentStatus = :paymentStatus", "paymentId = :paymentId", "updatedAtEpoch = :now"]
+    for key, value in extra.items():
+        names[f"#{key}"] = key
+        value_key = f":{key}"
+        values[value_key] = {"N": str(value)} if key.endswith("Paise") else {"S": value}
+        assignments.append(f"#{key} = {value_key}")
+    condition = "attribute_not_exists(paymentId) OR paymentId = :samePayment"
+    if status == "confirmed":
+        condition += " AND #status IN (:awaiting, :pending)"
+        values[":awaiting"] = {"S": "awaiting_payment"}
+        values[":pending"] = {"S": "payment_pending"}
+    return {
+        "Update": {
+            "TableName": table_name,
+            "Key": order["PK"],
+            "UpdateExpression": "SET " + ", ".join(assignments),
+            "ConditionExpression": condition,
+            "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": values,
+        }
+    }
+
+
+def _merchandise_snapshot(order: dict[str, Any]) -> dict[str, Any]:
+    raw = order.get("snapshotJson")
+    raw = raw.get("S") if isinstance(raw, dict) else None
+    if not isinstance(raw, str):
+        raise PaymentEventReview("merchandise order snapshot is missing")
+    try:
+        snapshot = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise PaymentEventReview("merchandise order snapshot is invalid") from error
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("total_paise"), int):
+        raise PaymentEventReview("merchandise order total is invalid")
+    return snapshot
 
 
 def _apply_session(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
@@ -119,7 +271,7 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
     if _optional_text(order, "paymentStatus") == "captured":
         _record_receipt(client, table_name, message, "duplicate")
         return
-    if _optional_text(order, "status") not in {"awaiting_payment", "payment_pending"}:
+    if _optional_text(order, "status") not in {"awaiting_payment", "payment_pending", "payment_review"}:
         raise PaymentEventReview("order is not awaiting payment")
     org_id = _text(order, "orgId")
     event_id = _text(order, "eventId")

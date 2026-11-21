@@ -1,193 +1,319 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { loadOrganizations, loadProfile, type OrganizationMembership, type UserProfile } from "./api/client";
-import { isConfigured, type MfaSetup } from "./auth/cognito";
-import { useAuth } from "./auth/AuthProvider";
-import { ParticipantCheckout } from "./checkout/ParticipantCheckout";
-import { OrganizerWorkspace } from "./events/OrganizerWorkspace";
-import { PublicSite, SiteChrome } from "./public/PublicSite";
-import { TicketPage } from "./tickets/TicketPage";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { Toaster } from "@/components/ui/toaster";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { ScrollToTop } from "@/components/ScrollToTop";
+import { GlobalLoadingIndicator } from "@/components/GlobalLoadingIndicator";
+import { AuthProvider } from "@/contexts/AuthContext";
+import Index from "./pages/Index";
+import Login from "./pages/Login";
+import EventDetail from "./pages/EventDetail";
+import PublicEventResults from "./pages/PublicEventResults";
+import ResultAdapter from "./results/ResultAdapter";
+import Checkout from "./pages/Checkout";
+import Dashboard from "./pages/Dashboard";
+import Events from "./pages/Events";
+import DashboardUpcoming from "./pages/DashboardUpcoming";
+import DashboardPast from "./pages/DashboardPast";
+import DashboardProfile from "./pages/DashboardProfile";
+import ParticipantRegistrations from "./pages/ParticipantRegistrations";
+import OrganizerInfo from "./pages/OrganizerInfo";
+import OrganizerDashboard from "./pages/OrganizerDashboard";
+import OrganizerCheckin from "./pages/OrganizerCheckin";
+import OrganizerRegistrations from "./pages/OrganizerRegistrations";
+import OrganizerEventCreate from "./pages/OrganizerEventCreate";
+import OrganizerEventDashboard from "./pages/OrganizerEventDashboard";
+import OrganizerEventAddons from "./pages/OrganizerEventAddons";
+import OrganizerEventCheckpoints from "./pages/OrganizerEventCheckpoints";
+import OrganizerCheckinMatrix from "./pages/OrganizerCheckinMatrix";
+import OrganizerManualParticipant from "./pages/OrganizerManualParticipant";
+import OrganizerEventCommunications from "./pages/OrganizerEventCommunications";
+import OrganizerEventTournament from "./pages/OrganizerEventTournament";
+import OrganizerEventTournamentMatches from "./pages/OrganizerEventTournamentMatches";
+import OrganizerEventTournamentScoring from "./pages/OrganizerEventTournamentScoring";
+import OrganizerEventTournamentResults from "./pages/OrganizerEventTournamentResults";
+import OrganizerEventTournamentBracket from "./pages/OrganizerEventTournamentBracket";
+import OrganizerEventAllocations from "./pages/OrganizerEventAllocations";
+import PublicEventNumberList from "./pages/PublicEventNumberList";
+import FederationsAssociationsComingSoon from "./pages/FederationsAssociationsComingSoon";
+import OrganizerSetup from "./pages/OrganizerSetup";
+import AdminDashboard from "./pages/AdminDashboard";
+import AdminObservability from "./pages/AdminObservability";
+import AdminEventRecovery from "./pages/AdminEventRecovery";
+import AdminEventFeatures from "./pages/AdminEventFeatures";
+import AdminOrganizerFees from "./pages/AdminOrganizerFees";
+import AdminOrganizerApplications from "./pages/AdminOrganizerApplications";
+import AdminOrganizers from "./pages/AdminOrganizers";
+import AdminOrganizationEvents from "./pages/AdminOrganizationEvents";
+import AdminOrganizerDetail from "./pages/AdminOrganizerDetail";
+import AdminCommunication from "./pages/AdminCommunication";
+import AdminWhatsAppUsage from "./pages/AdminWhatsAppUsage";
+import AdminPayments from "./pages/AdminPayments";
+import AdminMfaSetup from "./pages/AdminMfaSetup";
+import OrganizerCredits from "./pages/OrganizerCredits";
+import OrganizerEventRaceResults from "./pages/OrganizerEventRaceResults";
+import Signup from "./pages/Signup";
+import Confirmation from "./pages/Confirmation";
+import NotFound from "./pages/NotFound";
+import PrivacyPolicy from "./pages/TermsAndConditions";
+import TermsOfService from "./pages/TermsOfService";
+import PrivacyRequest from "./pages/PrivacyRequest";
+import AdminPrivacyRequests from "./pages/AdminPrivacyRequests";
+import OurStory from "./pages/OurStory";
+import OrganizerProducts from "./pages/OrganizerProducts";
+import ProductStorefront from "./pages/ProductStorefront";
+import Merchandise from "./pages/Merchandise";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
+import PublicEventAnnouncements from "./pages/PublicEventAnnouncements";
+import OrganizerEventAnnouncements from "./pages/OrganizerEventAnnouncements";
+import OrganizerPayments, { OrganizerFinanceRedirect } from "./pages/OrganizerPayments";
+import Workflows from "./pages/Workflows";
+import WorkflowEvents from "./pages/WorkflowEvents";
+import WorkflowEventDetail from "./pages/WorkflowEventDetail";
+import FFSRegistrationForm from "./pages/FFSRegistrationForm";
+import FFSParticipantDashboard from "./pages/FFSParticipantDashboard";
+import FFSOrganizerDashboard from "./pages/FFSOrganizerDashboard";
+import WorkflowOrganizer from "./pages/WorkflowOrganizer";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
+import { ThemeProvider } from "./components/theme-provider";
+import { apiRequest } from "@/lib/api";
 
-type Mode = "signin" | "signup" | "verify" | "forgot" | "reset";
+function WorkflowAuthGate({ role, children }: { role: "participant" | "organizer"; children: ReactNode }) {
+  const location = useLocation();
+  const key = role === "organizer" ? "sportpass_ffs_organizer_demo_authenticated" : "sportpass_ffs_demo_authenticated";
+  if (!sessionStorage.getItem(key)) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  return <>{children}</>;
+}
 
-export default function App() {
-  const auth = useAuth();
-  const [mode, setMode] = useState<Mode>("signin");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [code, setCode] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [organizations, setOrganizations] = useState<OrganizationMembership[]>([]);
-  const [authRequested, setAuthRequested] = useState(false);
-  const [pathname, setPathname] = useState(window.location.pathname);
-  const routeEventId = eventIdFromPath(pathname);
-  const routeRegistrationId = registrationIdFromPath(pathname);
-  const publicEventId = authRequested || routeRegistrationId ? null : routeEventId;
+function WorkflowEventManager() {
+  const { eventId } = useParams();
+  return <FFSOrganizerDashboard key={eventId} />;
+}
 
-  const navigate = (nextPath: string) => {
-    if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
-    setPathname(nextPath);
-  };
+const queryClient = new QueryClient();
 
-  const requestSignIn = () => {
-    setAuthRequested(true);
-    navigate("/login");
-  };
-
-  const signOutAndHome = async () => {
-    await auth.signOut();
-    setAuthRequested(false);
-    navigate("/");
-  };
-
+function MarketingAttribution() {
   useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
+    const params = new URLSearchParams(window.location.search);
+    const keys = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
+    const attribution = Object.fromEntries(keys.flatMap((key) => {
+      const value = params.get(key)?.trim();
+      return value ? [[key, value.slice(0, 160)]] : [];
+    }));
+    if (Object.keys(attribution).length > 0) {
+      sessionStorage.setItem("sportpass_utm", JSON.stringify({ ...attribution, captured_at: new Date().toISOString() }));
+    }
   }, []);
+  return null;
+}
+
+function PublicCanonical() {
+  const location = useLocation();
 
   useEffect(() => {
-    if (!auth.session) {
-      setProfile(null);
-      setOrganizations([]);
+    const indexablePath = location.pathname === "/"
+      || ["/events", "/merchandise", "/organizers", "/our-story", "/terms-of-service", "/terms-and-conditions", "/privacy-policy"].includes(location.pathname)
+      || /^\/event\/[^/]+$/.test(location.pathname);
+    const existing = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!indexablePath) {
+      existing?.remove();
       return;
     }
-    void loadProfile()
-      .then(setProfile)
-      .catch((reason: Error) => {
-        setProfile(null);
-        setError(reason.message);
-        if (reason.message === "Sign in is required") void auth.signOut();
-      });
-    void loadOrganizations()
-      .then(setOrganizations)
-      .catch((reason: Error) => {
-        setOrganizations([]);
-        setError(reason.message);
-        if (reason.message === "Sign in is required") void auth.signOut();
-      });
-  }, [auth.session, auth.signOut]);
+    const canonical = `https://sportpassindia.com${location.pathname === "/" ? "/" : location.pathname}`;
+    const link = existing ?? document.head.appendChild(document.createElement("link"));
+    link.rel = "canonical";
+    link.href = canonical;
+    const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) ogUrl.content = canonical;
+  }, [location.pathname]);
+
+  return null;
+}
+
+function VisitorTelemetry() {
+  const location = useLocation();
 
   useEffect(() => {
-    if (auth.session && (authRequested || pathname === "/login")) {
-      setAuthRequested(false);
-      if (window.location.pathname === "/login") {
-        window.history.replaceState({}, "", "/");
-        setPathname("/");
-      }
-    }
-  }, [auth.session, authRequested, pathname]);
-
-  const run = async (operation: () => Promise<void>, onSuccess: (value: string) => void, onError: (value: string) => void) => {
-    setError("");
-    setMessage("");
-    try { await operation(); onSuccess("Done"); } catch (reason) { onError(reason instanceof Error ? reason.message : "Request failed"); }
-  };
-
-  if (!isConfigured()) {
-    return <Shell><Notice title="Configure the SportPass web client">Set VITE_COGNITO_REGION, VITE_COGNITO_USER_POOL_CLIENT_ID, and VITE_API_BASE_URL before starting the frontend.</Notice></Shell>;
-  }
-  if (publicEventId) {
-    return <SiteChrome authenticated={Boolean(auth.session)} displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><ParticipantCheckout eventId={publicEventId} authenticated={Boolean(auth.session)} defaultEmail={profile?.email} onSignIn={() => setAuthRequested(true)} /></SiteChrome>;
-  }
-  if (routeRegistrationId && !authRequested) {
-    return <SiteChrome authenticated={Boolean(auth.session)} displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><TicketPage registrationId={routeRegistrationId} authenticated={Boolean(auth.session)} onSignIn={() => setAuthRequested(true)} /></SiteChrome>;
-  }
-  if (auth.session && pathname === "/account") {
-    return <SiteChrome authenticated displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome}><Account profile={profile} organizations={organizations} mfaSetup={auth.mfaSetup} onReload={() => { void loadProfile().then(setProfile).catch((reason: Error) => setError(reason.message)); void loadOrganizations().then(setOrganizations).catch((reason: Error) => setError(reason.message)); }} onSignOut={signOutAndHome} onStartMfa={auth.startMfaEnrollment} onCompleteMfa={auth.completeMfaEnrollment} error={error} /></SiteChrome>;
-  }
-  if (auth.session && pathname !== "/login") {
-    return <PublicSite path={pathname} authenticated displayName={profile?.displayName} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => navigate("/account")} onSignOut={signOutAndHome} />;
-  }
-  if (auth.challenge) {
-    return <Shell><AuthForm title="Verify your sign-in" onSubmit={async (event) => { event.preventDefault(); await run(() => auth.respondToMfa(code), setMessage, setError); }} submitLabel="Verify MFA code" message={message} error={error}><Field label="MFA code" value={code} onChange={setCode} /></AuthForm></Shell>;
-  }
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (mode === "signin") await run(() => auth.signIn(email, password), setMessage, setError);
-    if (mode === "signup") await run(() => auth.signUp(email, password, displayName).then(() => setMode("verify")), setMessage, setError);
-    if (mode === "verify") await run(() => auth.confirmSignUp(email, code).then(() => setMode("signin")), setMessage, setError);
-    if (mode === "forgot") await run(() => auth.forgotPassword(email).then(() => setMode("reset")), setMessage, setError);
-    if (mode === "reset") await run(() => auth.confirmForgotPassword(email, code, password).then(() => setMode("signin")), setMessage, setError);
-  };
-
-  if (!authRequested && pathname !== "/login") {
-    return <PublicSite path={pathname} authenticated={false} onNavigate={navigate} onSignIn={requestSignIn} onAccount={() => requestSignIn()} onSignOut={signOutAndHome} />;
-  }
-
-  return <Shell>
-    <div className="auth-card">
-      <p className="eyebrow">SPORTPASS</p>
-      <h1>{mode === "signup" ? "Create your account" : mode === "verify" ? "Verify your email" : mode === "forgot" ? "Recover access" : mode === "reset" ? "Set a new password" : "Welcome back"}</h1>
-      <p className="muted">Secure event registration, tickets, and payment recovery.</p>
-      <form onSubmit={submit}>
-        {mode === "signup" && <Field label="Display name" value={displayName} onChange={setDisplayName} />}
-        {(mode !== "verify" && mode !== "reset") && <Field label="Email" type="email" value={email} onChange={setEmail} />}
-        {(mode === "signin" || mode === "signup" || mode === "reset") && <Field label="Password" type="password" value={password} onChange={setPassword} />}
-        {(mode === "verify" || mode === "reset") && <Field label="Verification code" value={code} onChange={setCode} />}
-        <button type="submit">{mode === "signin" ? "Sign in" : mode === "signup" ? "Create account" : mode === "verify" ? "Verify email" : mode === "forgot" ? "Send recovery code" : "Update password"}</button>
-      </form>
-      {message && <p className="success">{message}</p>}
-      {error && <p className="error">{error}</p>}
-      <div className="auth-links">
-        {mode === "signin" && <><button className="link" onClick={() => setMode("signup")}>Create account</button><button className="link" onClick={() => setMode("forgot")}>Forgot password?</button></>}
-        {mode !== "signin" && <button className="link" onClick={() => setMode("signin")}>Back to sign in</button>}
-      </div>
-    </div>
-  </Shell>;
-}
-
-function Shell({ children }: { children: React.ReactNode }) { return <main className="page"><div className="glow" />{children}</main>; }
-function Notice({ title, children }: { title: string; children: React.ReactNode }) { return <div className="auth-card"><p className="eyebrow">SPORTPASS</p><h1>{title}</h1><p className="muted">{children}</p></div>; }
-function AuthForm({ title, onSubmit, submitLabel, message, error, children }: { title: string; onSubmit: (event: FormEvent) => void; submitLabel: string; message: string; error: string; children: React.ReactNode }) { return <div className="auth-card"><p className="eyebrow">SPORTPASS</p><h1>{title}</h1><form onSubmit={onSubmit}>{children}<button type="submit">{submitLabel}</button></form>{message && <p className="success">{message}</p>}{error && <p className="error">{error}</p>}</div>; }
-function Field({ label, type = "text", value, onChange }: { label: string; type?: string; value: string; onChange: (value: string) => void }) { return <label>{label}<input required type={type} value={value} onChange={(event) => onChange(event.target.value)} /></label>; }
-function Account({ profile, organizations, mfaSetup, onReload, onSignOut, onStartMfa, onCompleteMfa, error }: { profile: UserProfile | null; organizations: OrganizationMembership[]; mfaSetup: MfaSetup | null; onReload: () => void; onSignOut: () => Promise<void>; onStartMfa: () => Promise<void>; onCompleteMfa: (code: string) => Promise<void>; error: string }) {
-  const [mfaCode, setMfaCode] = useState("");
-  const [mfaError, setMfaError] = useState("");
-  const [mfaMessage, setMfaMessage] = useState("");
-  const [mfaBusy, setMfaBusy] = useState(false);
-
-  const startMfa = async () => {
-    setMfaBusy(true);
-    setMfaError("");
-    setMfaMessage("");
+    if (location.pathname.startsWith("/admin") || location.pathname.startsWith("/organizer") || location.pathname.startsWith("/dashboard")) return;
     try {
-      await onStartMfa();
-      setMfaMessage("Scan or manually enter the secret in your authenticator app.");
-    } catch (reason) {
-      setMfaError(reason instanceof Error ? reason.message : "Unable to start MFA setup");
-    } finally {
-      setMfaBusy(false);
+      const storageKey = "sportpass_visitor_id";
+      const existing = localStorage.getItem(storageKey);
+      const visitorId = existing && /^[A-Za-z0-9_-]{16,128}$/.test(existing)
+        ? existing
+        : crypto.randomUUID().replace(/-/g, "");
+      localStorage.setItem(storageKey, visitorId);
+      void apiRequest("/telemetry/page-view", {
+        method: "POST",
+        body: JSON.stringify({ visitorId, path: location.pathname }),
+      }).catch(() => undefined);
+    } catch {
+      // Analytics must never interfere with the public site when storage is unavailable.
     }
-  };
+  }, [location.pathname]);
 
-  const finishMfa = async (event: FormEvent) => {
-    event.preventDefault();
-    setMfaBusy(true);
-    setMfaError("");
-    try {
-      await onCompleteMfa(mfaCode);
-      setMfaCode("");
-      setMfaMessage("Authenticator MFA is enabled for this account.");
-    } catch (reason) {
-      setMfaError(reason instanceof Error ? reason.message : "Unable to enable MFA");
-    } finally {
-      setMfaBusy(false);
-    }
-  };
-
-  return <div className="account-card"><p className="eyebrow">SIGNED IN</p><h1>{profile?.displayName ?? "Your account"}</h1><p className="muted">{profile?.email ?? "Loading profile…"}</p>{profile && <div className="profile-grid"><span>Email verified</span><strong>{profile.emailVerified ? "Yes" : "No"}</strong><span>Roles</span><strong>{profile.roles.join(", ") || "participant"}</strong><span>Locale</span><strong>{profile.locale}</strong></div>}<section className="panel"><p className="eyebrow">ORGANIZATION ACCESS</p>{organizations.length ? <ul className="organization-list">{organizations.map((organization) => <li key={organization.organizationId}><strong>{organization.organizationId}</strong><span>{organization.role} · {organization.status}</span></li>)}</ul> : <p className="muted">No organizer organization has been assigned yet.</p>}</section><OrganizerWorkspace organizations={organizations} /><section className="panel"><p className="eyebrow">ACCOUNT SECURITY</p>{mfaSetup ? <><p className="muted">Enter this secret into your authenticator app:</p><code className="secret">{mfaSetup.secretCode}</code><form onSubmit={finishMfa}><Field label="Authenticator code" value={mfaCode} onChange={setMfaCode} /><button type="submit" disabled={mfaBusy}>{mfaBusy ? "Verifying…" : "Enable MFA"}</button></form></> : <button onClick={() => void startMfa()} disabled={mfaBusy}>{mfaBusy ? "Preparing…" : "Set up authenticator MFA"}</button>}{mfaMessage && <p className="success">{mfaMessage}</p>}{mfaError && <p className="error">{mfaError}</p>}</section>{error && <p className="error">{error}</p>}<div className="actions"><button onClick={onReload}>Refresh profile</button><button className="secondary" onClick={() => void onSignOut()}>Sign out</button></div></div>;
+  return null;
 }
 
-function eventIdFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/events\/([^/]+)$/);
-  return match ? decodeURIComponent(match[1]) : null;
+function MotionObserver() {
+  useEffect(() => {
+    document.documentElement.classList.add("js");
+    if (typeof IntersectionObserver === "undefined") return undefined;
+
+    const reveal = (element: Element) => {
+      if (element.getAttribute("data-reveal-observed")) return;
+      element.setAttribute("data-reveal-observed", "true");
+      element.setAttribute("data-reveal-pending", "true");
+      observer.observe(element);
+    };
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const element = entry.target as HTMLElement;
+        element.removeAttribute("data-reveal-pending");
+        element.setAttribute("data-reveal-visible", "true");
+        observer.unobserve(element);
+      });
+    }, { rootMargin: "0px 0px -10% 0px", threshold: 0.08 });
+
+    const scan = () => document.querySelectorAll("[data-reveal]").forEach(reveal);
+    scan();
+    const mutations = new MutationObserver(scan);
+    mutations.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      mutations.disconnect();
+      observer.disconnect();
+      document.documentElement.classList.remove("js");
+    };
+  }, []);
+  return null;
 }
 
-function registrationIdFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/registrations\/([^/]+)$/);
-  return match ? decodeURIComponent(match[1]) : null;
+function RouteMotion({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return <div key={location.pathname} className="ui-route-enter">{children}</div>;
 }
+
+const App = () => (
+  <AppErrorBoundary>
+  <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="sportpass-theme">
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <GlobalLoadingIndicator />
+      <BrowserRouter>
+        <MarketingAttribution />
+        <PublicCanonical />
+        <MotionObserver />
+        <AuthProvider>
+          <ScrollToTop />
+          <VisitorTelemetry />
+          <RouteMotion>
+          <Routes>
+            <Route path="/" element={<Index />} />
+            <Route path="/events" element={<Events />} />
+            <Route path="/merchandise" element={<Merchandise />} />
+            <Route path="/login/*" element={<Login />} />
+            <Route path="/signup/*" element={<Signup />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/organizers" element={<OrganizerInfo />} />
+            <Route path="/workflows" element={<Workflows />} />
+            <Route path="/workflows/events" element={<WorkflowEvents />} />
+            <Route path="/workflows/events/:eventId" element={<WorkflowEventDetail />} />
+            <Route path="/workflows/events/:eventId/register" element={<FFSRegistrationForm />} />
+            <Route path="/workflows/events/ffs-india-2026/participant-dashboard" element={<WorkflowAuthGate role="participant"><FFSParticipantDashboard /></WorkflowAuthGate>} />
+            <Route path="/workflows/organizer" element={<WorkflowAuthGate role="organizer"><WorkflowOrganizer /></WorkflowAuthGate>} />
+            <Route path="/workflows/events/:eventId/organizer-dashboard" element={<WorkflowAuthGate role="organizer"><WorkflowEventManager /></WorkflowAuthGate>} />
+            <Route path="/federations-associations" element={<FederationsAssociationsComingSoon />} />
+            <Route path="/event/:id" element={<EventDetail />} />
+            <Route path="/event/:eventId/announcements/:announcementId" element={<PublicEventAnnouncements />} />
+            <Route path="/event/:eventId/announcements" element={<PublicEventAnnouncements />} />
+            <Route path="/event/:id/results" element={<ResultAdapter />} />
+            <Route path="/checkout/:eventId" element={<Checkout />} />
+            <Route path="/checkout/:eventId/:tierId" element={<Checkout />} />
+            <Route path="/confirmation" element={<Confirmation />} />
+            <Route path="/products/:listingId" element={<ProductStorefront />} />
+
+            {/* Participant routes */}
+            <Route path="/dashboard" element={<ProtectedRoute allowedRoles={["participant", "user"]}><Dashboard /></ProtectedRoute>} />
+            <Route path="/dashboard/registrations" element={<ProtectedRoute allowedRoles={["participant", "user"]}><ParticipantRegistrations /></ProtectedRoute>} />
+            <Route path="/dashboard/upcoming" element={<ProtectedRoute allowedRoles={["participant", "user"]}><DashboardUpcoming /></ProtectedRoute>} />
+            <Route path="/dashboard/past" element={<ProtectedRoute allowedRoles={["participant", "user"]}><DashboardPast /></ProtectedRoute>} />
+            <Route path="/dashboard/profile" element={<ProtectedRoute allowedRoles={["participant", "user"]}><DashboardProfile /></ProtectedRoute>} />
+
+            {/* Admin routes */}
+            <Route path="/admin/mfa" element={<ProtectedRoute allowedRoles={["admin"]}><AdminMfaSetup /></ProtectedRoute>} />
+            <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin/observability" element={<ProtectedRoute allowedRoles={["admin"]}><AdminObservability /></ProtectedRoute>} />
+            <Route path="/admin/communication" element={<ProtectedRoute allowedRoles={["admin"]}><AdminCommunication /></ProtectedRoute>} />
+            <Route path="/admin/whatsapp" element={<ProtectedRoute allowedRoles={["admin"]}><AdminWhatsAppUsage /></ProtectedRoute>} />
+            <Route path="/admin/privacy-requests" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPrivacyRequests /></ProtectedRoute>} />
+            <Route path="/admin/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventRecovery /></ProtectedRoute>} />
+            <Route path="/admin/event-features" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventFeatures /></ProtectedRoute>} />
+            <Route path="/admin/organizer-fees" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizerFees /></ProtectedRoute>} />
+            <Route path="/admin/organizer-applications" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizerApplications /></ProtectedRoute>} />
+            <Route path="/admin/organizers" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizerApplications /></ProtectedRoute>} />
+            <Route path="/admin/organizers/:organizationId/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizationEvents /></ProtectedRoute>} />
+            <Route path="/admin/organizers/:organizationId" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOrganizerDetail /></ProtectedRoute>} />
+            <Route path="/admin/refunds" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments initialTab="attention" /></ProtectedRoute>} />
+            <Route path="/admin/credits" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments initialTab="credits" /></ProtectedRoute>} />
+            <Route path="/admin/organizer-pricing" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments initialTab="settings" /></ProtectedRoute>} />
+            <Route path="/admin/settlements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments initialTab="payouts" /></ProtectedRoute>} />
+            <Route path="/admin/payments" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments /></ProtectedRoute>} />
+            <Route path="/admin/cashfree" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPayments initialTab="transactions" /></ProtectedRoute>} />
+
+            {/* Admin/Organizer routes */}
+            <Route path="/organizer" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerDashboard /></ProtectedRoute>} />
+            <Route path="/organizer/check-in" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerCheckin /></ProtectedRoute>} />
+            <Route path="/organizer/registrations" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerRegistrations /></ProtectedRoute>} />
+            <Route path="/organizer/events/new" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventCreate /></ProtectedRoute>} />
+            <Route path="/organizer/products" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerProducts /></ProtectedRoute>} />
+            <Route path="/organizer/products/:listingId" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerProducts /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/edit" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventCreate /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/checkpoints" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventCheckpoints /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/check-in" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerCheckinMatrix /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/communications" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventCommunications /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/announcements" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventAnnouncements /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/participants/new" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerManualParticipant /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/tournament" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournament /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/tournament/matches" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentMatches /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/tournament/scoring" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentScoring /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/tournament/results" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentResults /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/tournament/bracket" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentBracket /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/allocations" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventAllocations /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/race-results" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventRaceResults /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/finance" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect /></ProtectedRoute>} />
+            <Route path="/organizer/payments" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerPayments /></ProtectedRoute>} />
+            <Route path="/event/:eventId/number-list" element={<PublicEventNumberList />} />
+            <Route path="/organizer/events/:eventId" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventDashboard /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/add-ons" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventAddons /></ProtectedRoute>} />
+            <Route path="/organizer/setup" element={<ProtectedRoute allowedRoles={["organizer"]}><OrganizerSetup /></ProtectedRoute>} />
+            <Route path="/organizer/refunds" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect refunds /></ProtectedRoute>} />
+            <Route path="/organizer/credits" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerCredits /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/refunds" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect refunds /></ProtectedRoute>} />
+            <Route path="/terms-and-conditions" element={<TermsOfService />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/privacy-request" element={<PrivacyRequest />} />
+            <Route path="/terms-of-service" element={<TermsOfService />} />
+            <Route path="/our-story" element={<OurStory />} />
+
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+          </RouteMotion>
+        </AuthProvider>
+      </BrowserRouter>
+    </TooltipProvider>
+  </QueryClientProvider>
+  </ThemeProvider>
+  </AppErrorBoundary>
+);
+
+export default App;

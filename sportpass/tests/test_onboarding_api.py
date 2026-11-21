@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from types import SimpleNamespace
+
+from backend.api.onboarding import handler
+
+
+class _Dynamo:
+    def __init__(self) -> None:
+        self.items: dict[tuple[str, str], dict] = {}
+
+    def get_item(self, *, TableName, Key, **kwargs):
+        key = (Key["PK"]["S"], Key["SK"]["S"])
+        return {"Item": self.items[key]} if key in self.items else {}
+
+    def transact_write_items(self, *, TransactItems, **kwargs):
+        for action in TransactItems:
+            put = action["Put"]
+            item = put["Item"]
+            self.items[(item["PK"]["S"], item["SK"]["S"])] = item
+
+    def update_item(self, *, Key, ExpressionAttributeValues, **kwargs):
+        key = (Key["PK"]["S"], Key["SK"]["S"])
+        item = self.items[key]
+        for alias, value in ExpressionAttributeValues.items():
+            # This test only uses the update path to assert the route remains
+            # idempotent; the real DynamoDB expression engine is covered by
+            # deployment verification.
+            del alias, value
+        return {"Attributes": item}
+
+
+class _Cognito:
+    def sign_up(self, **kwargs):
+        return {"UserSub": "user-sub-1", "UserConfirmed": False}
+
+
+class _S3:
+    def __init__(self):
+        self.uploads = []
+
+    def put_object(self, **kwargs):
+        self.uploads.append(kwargs)
+
+
+def _multipart() -> str:
+    boundary = "----sportpass-test"
+    fields = {
+        "organization_name": "Mumbai Runners",
+        "name": "Asha Rao",
+        "email": "asha@example.com",
+        "phone": "+919876543210",
+        "password": "strong-password-1",
+        "privacy_policy_accepted": "true",
+        "organization_type": "RUNNING_CLUB",
+        "address": "12 Marine Drive",
+        "city": "Mumbai",
+        "state": "Maharashtra",
+        "pincode": "400001",
+        "event_history": "We have organized community runs for more than three years.",
+        "discovery_source": "SEARCH",
+        "payment_preference": "",
+        "id_proof_type": "PAN",
+        "upi_id": "",
+        "payee_name": "",
+        "legal_name": "",
+        "pan_number": "",
+    }
+    body = bytearray()
+    for name, value in fields.items():
+        body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
+    body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"id_proof\"; filename=\"proof.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7 proof\r\n".encode())
+    body.extend(f"--{boundary}--\r\n".encode())
+    return base64.b64encode(bytes(body)).decode()
+
+
+def test_organizer_application_submission_and_status_round_trip(monkeypatch):
+    dynamo = _Dynamo()
+    cognito = _Cognito()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
+
+    response = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(),
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 201
+    assert json.loads(response["body"])["status"] == "pending"
+    assert len(s3.uploads) == 1
+
+    status_response = handler(
+        {"routeKey": "POST /auth/organizer-application/status", "body": json.dumps({"email": "asha@example.com", "password": "strong-password-1"})},
+        None,
+    )
+
+    assert status_response["statusCode"] == 200
+    status = json.loads(status_response["body"])
+    assert status["organizationName"] == "Mumbai Runners"
+    assert status["status"] == "pending"
+    assert status["idProofType"] == "PAN"
+
+
+def test_application_password_verifier_does_not_store_plaintext():
+    from backend.api.onboarding import _password_verifier, _verify_password
+
+    encoded = _password_verifier("strong-password-1")
+    assert "strong-password-1" not in encoded
+    assert _verify_password("strong-password-1", encoded)
+    assert not _verify_password("wrong-password", encoded)

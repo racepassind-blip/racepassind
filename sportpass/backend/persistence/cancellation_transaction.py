@@ -33,7 +33,7 @@ class CancellationTransactionInput:
     event_inventory_version: int
     ticket_inventory_version: int
     registration_status: Literal["pending_payment", "confirmed"]
-    order_status: Literal["awaiting_payment", "confirmed"]
+    order_status: Literal["awaiting_payment", "confirmed", "payment_review"]
     payment_status: str
     participant_count: int
     refund_amount_paise: int
@@ -47,6 +47,8 @@ class CancellationTransactionInput:
     participant_phone: str | None
     currency: str
     now_epoch: int
+    actor_is_organizer: bool = False
+    manual_payment: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +130,12 @@ def build_cancellation_transaction(
         }
     }
 
+    registration_condition = (
+        "#version = :version AND #status = :expectedStatus "
+        "AND (attribute_not_exists(checkInStatus) OR checkInStatus <> :checked)"
+    )
+    if not values.actor_is_organizer:
+        registration_condition += " AND participantId = :actor"
     registration_update = {
         "Update": {
             "TableName": table_name,
@@ -137,11 +145,7 @@ def build_cancellation_transaction(
                 "cancellationActorId = :actor, cancellationAtEpoch = :now, "
                 "#version = #version + :one"
             ),
-            "ConditionExpression": (
-                "#version = :version AND #status = :expectedStatus "
-                "AND participantId = :actor "
-                "AND (attribute_not_exists(checkInStatus) OR checkInStatus <> :checked)"
-            ),
+            "ConditionExpression": registration_condition,
             "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
             "ExpressionAttributeValues": {
                 ":cancelled": _s("cancelled"),
@@ -179,6 +183,9 @@ def build_cancellation_transaction(
     }
     if values.refund_amount_paise > 0:
         order_sets.insert(2, "refundReservedPaise = refundReservedPaise + :refundAmount")
+        if values.payment_status == "needs_review":
+            order_sets.insert(1, "paymentStatus = :captured")
+            order_values[":captured"] = _s("captured")
     order_update = {
         "Update": {
             "TableName": table_name,
@@ -254,7 +261,7 @@ def build_cancellation_transaction(
     ]
 
     if values.refund_amount_paise > 0:
-        if values.payment_id is None:
+        if values.payment_id is None and not values.manual_payment:
             raise InvalidRegistrationCommand("captured cancellation is missing payment ID")
         refund_item = {
             **_item_key(refund_meta_key(values.org_id, values.order_id, values.refund_id)),
@@ -263,7 +270,6 @@ def build_cancellation_transaction(
             "orgId": _s(values.org_id),
             "orderId": _s(values.order_id),
             "registrationId": _s(values.registration_id),
-            "paymentId": _s(values.payment_id),
             "refundId": _s(values.refund_id),
             "amountPaise": _n(values.refund_amount_paise),
             "currency": _s(values.currency),
@@ -271,7 +277,13 @@ def build_cancellation_transaction(
             "status": _s("requested"),
             "idempotencyKey": _s(values.refund_idempotency_key),
             "createdAtEpoch": _n(values.now_epoch),
+            "G1PK": _s(f"ORG#{values.org_id}#REFUNDS"),
+            "G1SK": _s(f"{values.now_epoch:013d}#{values.refund_id}"),
         }
+        if values.payment_id is not None:
+            refund_item["paymentId"] = _s(values.payment_id)
+        if values.manual_payment:
+            refund_item["manual"] = _bool(True)
         outbox_item = {
             **_item_key(outbox_key),
             "entityType": _s("JOB_INTENT"),
@@ -295,24 +307,9 @@ def build_cancellation_transaction(
             "availableAtEpoch": _n(values.now_epoch),
             "createdAtEpoch": _n(values.now_epoch),
         }
-        actions.extend(
-            [
-                {
-                    "Put": {
-                        "TableName": table_name,
-                        "Item": refund_item,
-                        "ConditionExpression": "attribute_not_exists(PK)",
-                    }
-                },
-                {
-                    "Put": {
-                        "TableName": table_name,
-                        "Item": outbox_item,
-                        "ConditionExpression": "attribute_not_exists(PK)",
-                    }
-                },
-            ]
-        )
+        actions.append({"Put": {"TableName": table_name, "Item": refund_item, "ConditionExpression": "attribute_not_exists(PK)"}})
+        if not values.manual_payment:
+            actions.append({"Put": {"TableName": table_name, "Item": outbox_item, "ConditionExpression": "attribute_not_exists(PK)"}})
     return CancellationTransaction(tuple(actions))
 
 
@@ -346,11 +343,11 @@ def _validate(values: CancellationTransactionInput) -> None:
         raise InvalidRegistrationCommand("only INR refunds are enabled")
     if values.registration_status not in {"pending_payment", "confirmed"}:
         raise InvalidRegistrationCommand("registration status is invalid")
-    if values.order_status not in {"awaiting_payment", "confirmed"}:
+    if values.order_status not in {"awaiting_payment", "confirmed", "payment_review"}:
         raise InvalidRegistrationCommand("order status is invalid")
     if values.refund_status not in {"not_due", "requested"}:
         raise InvalidRegistrationCommand("refund status is invalid")
-    if values.payment_status not in {"pending", "captured", "free"}:
+    if values.payment_status not in {"pending", "captured", "free", "needs_review"}:
         raise InvalidRegistrationCommand("payment status is invalid")
     if (
         not isinstance(values.refund_amount_paise, int)
@@ -358,7 +355,7 @@ def _validate(values: CancellationTransactionInput) -> None:
         or values.refund_amount_paise < 0
     ):
         raise InvalidRegistrationCommand("refund amount must be non-negative")
-    if values.refund_amount_paise > 0 and values.payment_status != "captured":
+    if values.refund_amount_paise > 0 and values.payment_status not in {"captured", "needs_review"}:
         raise InvalidRegistrationCommand("only captured payments can be refunded")
     if values.refund_amount_paise == 0 and values.refund_status != "not_due":
         raise InvalidRegistrationCommand("zero-value cancellation cannot request a refund")
@@ -389,3 +386,7 @@ def _s(value: str) -> dict[str, str]:
 
 def _n(value: int) -> dict[str, str]:
     return {"N": str(value)}
+
+
+def _bool(value: bool) -> dict[str, bool]:
+    return {"BOOL": value}

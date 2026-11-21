@@ -63,47 +63,54 @@ def _load_participants(
     table_name: str,
     organization_id: str,
     registrations: list[dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, list[dict[str, Any]]]:
     keys = []
     for item in registrations:
         registration_id = _optional_text(item, "registrationId")
         if registration_id:
-            key = registration_meta_key(organization_id, registration_id) | {"SK": "PERSON#PRIMARY"}
-            keys.append({name: {"S": value} for name, value in key.items()})
+            participant_count = _number(item, "participantCount") if item.get("participantCount") else 1
+            for index in range(participant_count):
+                suffix = "PRIMARY" if index == 0 else str(index + 1)
+                key = registration_meta_key(organization_id, registration_id) | {"SK": f"PERSON#{suffix}"}
+                keys.append({name: {"S": value} for name, value in key.items()})
     if not keys:
         return {}
-    request_items: dict[str, Any] = {table_name: {"Keys": keys, "ConsistentRead": True}}
     found: list[dict[str, Any]] = []
-    for _ in range(3):
-        response = client.batch_get_item(RequestItems=request_items)
-        if isinstance(response, dict):
-            found.extend(item for item in response.get("Responses", {}).get(table_name, []) if isinstance(item, dict))
-            unprocessed = response.get("UnprocessedKeys")
-            if not isinstance(unprocessed, dict) or not unprocessed:
-                request_items = {}
+    for offset in range(0, len(keys), 100):
+        request_items: dict[str, Any] = {table_name: {"Keys": keys[offset:offset + 100], "ConsistentRead": True}}
+        for _ in range(3):
+            response = client.batch_get_item(RequestItems=request_items)
+            if isinstance(response, dict):
+                found.extend(item for item in response.get("Responses", {}).get(table_name, []) if isinstance(item, dict))
+                unprocessed = response.get("UnprocessedKeys")
+                if not isinstance(unprocessed, dict) or not unprocessed:
+                    request_items = {}
+                    break
+                request_items = unprocessed
+            else:
                 break
-            request_items = unprocessed
-        else:
-            break
-    if request_items:
-        raise RegistrationUnavailable("participant roster is temporarily unavailable")
-    result: dict[str, dict[str, Any]] = {}
+        if request_items:
+            raise RegistrationUnavailable("participant roster is temporarily unavailable")
+    result: dict[str, list[dict[str, Any]]] = {}
     for item in found:
         if not isinstance(item, dict):
             continue
         key = _optional_text(item, "registrationId")
         if key:
-            result[key] = item
+            result.setdefault(key, []).append(item)
             continue
         pk = item.get("PK", {}).get("S") if isinstance(item.get("PK"), dict) else None
         if isinstance(pk, str) and "#REG#" in pk:
-            result[pk.split("#REG#", 1)[1]] = item
+            result.setdefault(pk.split("#REG#", 1)[1], []).append(item)
     return result
 
 
-def _row(item: dict[str, Any], participants: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _row(item: dict[str, Any], participants: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
     registration_id = _text(item, "registrationId")
-    participant = participants.get(registration_id, {})
+    participant_rows = sorted(participants.get(registration_id, []), key=lambda row: _number(row, "participantIndex") if row.get("participantIndex") else 0)
+    participant = participant_rows[0] if participant_rows else {}
+    responses = _json_object(participant, "responsesJson")
+    selections = _json_object(participant, "selectionsJson")
     return {
         "registrationId": registration_id,
         "orderId": _text(item, "orderId"),
@@ -111,6 +118,7 @@ def _row(item: dict[str, Any], participants: dict[str, dict[str, Any]]) -> dict[
         "participantId": _text(item, "participantId"),
         "status": _text(item, "status"),
         "paymentStatus": _text(item, "paymentStatus"),
+        "participantCount": _number(item, "participantCount") if item.get("participantCount") else 1,
         "checkInStatus": _optional_text(item, "checkInStatus"),
         "createdAtEpoch": _number(item, "createdAtEpoch"),
         "participant": {
@@ -118,6 +126,32 @@ def _row(item: dict[str, Any], participants: dict[str, dict[str, Any]]) -> dict[
             "email": _optional_text(participant, "email"),
             "phone": _optional_text(participant, "phone"),
         },
+        "participants": [
+            {
+                "index": _number(member, "participantIndex") if member.get("participantIndex") else index,
+                "participant": {
+                    "fullName": _optional_text(member, "fullName"),
+                    "email": _optional_text(member, "email"),
+                    "phone": _optional_text(member, "phone"),
+                    "responses": _json_object(member, "responsesJson"),
+                    "selections": _json_object(member, "selectionsJson"),
+                },
+            }
+            for index, member in enumerate(participant_rows)
+        ] or [{
+            "index": 0,
+            "participant": {
+                "fullName": _optional_text(participant, "fullName"),
+                "email": _optional_text(participant, "email"),
+                "phone": _optional_text(participant, "phone"),
+                "responses": responses,
+                "selections": selections,
+            },
+        }],
+        "manualEntry": _bool(item, "manualEntry", False),
+        "source": _optional_text(item, "source"),
+        "responses": responses,
+        "selections": selections,
     }
 
 
@@ -141,6 +175,23 @@ def _text(item: dict[str, Any], name: str) -> str:
 def _optional_text(item: dict[str, Any], name: str) -> str | None:
     value = item.get(name)
     return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
+
+
+def _bool(item: dict[str, Any], name: str, default: bool) -> bool:
+    value = item.get(name)
+    return value.get("BOOL", default) if isinstance(value, dict) and isinstance(value.get("BOOL", default), bool) else default
+
+
+def _json_object(item: dict[str, Any], name: str) -> dict[str, Any]:
+    value = item.get(name)
+    raw = value.get("S") if isinstance(value, dict) else None
+    if not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _number(item: dict[str, Any], name: str) -> int:

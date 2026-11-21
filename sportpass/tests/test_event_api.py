@@ -2,11 +2,52 @@ from __future__ import annotations
 
 import json
 
-from backend.api.event import _route, handler
+from backend.api.event import _addon_summary, _route, handler
 
 
 def test_public_event_collection_route_is_distinct_from_event_detail_route():
     assert _route({"routeKey": "GET /events"}) == "GET /events"
+
+
+def test_public_event_board_routes_are_normalized():
+    assert _route({"routeKey": "GET /events/{eventId}/announcements"}) == "GET /events/{eventId}/announcements"
+    assert _route({"httpMethod": "GET", "path": "/events/event-1/categories/category-1/standings"}) == "GET /events/{eventId}/categories/{categoryId}/standings"
+
+
+def test_organizer_tournament_routes_are_normalized():
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/courts"}) == "GET /organizer/events/{eventId}/courts"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/matches/conflicts"}) == "POST /organizer/events/{eventId}/matches/conflicts"
+    assert _route({"httpMethod": "PUT", "path": "/organizer/events/event-1/matches/match-1/result-approval"}) == "PUT /organizer/events/{eventId}/matches/{matchId}/result-approval"
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/matches/match-1/bouts"}) == "GET /organizer/events/{eventId}/matches/{matchId}/bouts"
+
+
+def test_organizer_operations_routes_are_normalized():
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations"}) == "GET /organizer/events/{eventId}/allocations"
+    assert _route({"httpMethod": "PATCH", "path": "/organizer/events/event-1/allocations/registration-1"}) == "PATCH /organizer/events/{eventId}/allocations/{registrationId}"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/race-results/publish"}) == "POST /organizer/events/{eventId}/race-results/publish"
+
+
+def test_organizer_addon_guidance_route_is_normalized_and_truthful():
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/addons/ai-summary"}) == "POST /organizer/events/{eventId}/addons/ai-summary"
+    result = _addon_summary({
+        "confirmed_participants": 12,
+        "addons": [{"name": "T-shirt", "total_quantity": 8, "registration_count": 7, "options": [{"name": "M", "count": 5}, {"name": "L", "count": 3}]}],
+    })
+    assert result["source"] == "local"
+    assert "T-shirt: prepare 8 units for 7 registrations." in result["summary"]
+
+
+def test_organizer_compatibility_routes_require_authentication():
+    response = handler(
+        {
+            "routeKey": "GET /organizer/events/{eventId}/announcements",
+            "pathParameters": {"eventId": "event-1"},
+            "requestContext": {"requestId": "request-1"},
+        },
+        object(),
+    )
+
+    assert response["statusCode"] == 401
 
 
 def test_private_organization_event_routes_require_authentication():
@@ -21,6 +62,37 @@ def test_private_organization_event_routes_require_authentication():
 
     assert response["statusCode"] == 401
     assert json.loads(response["body"])["code"] == "authentication_required"
+
+
+def test_organizer_finance_routes_require_authentication():
+    from backend.api.organizer import handler
+
+    for route in (
+        "GET /organizer/payments/overview",
+        "GET /organizer/payments",
+        "GET /organizer/payments/export",
+        "GET /organizer/refunds",
+    ):
+        response = handler({"routeKey": route, "requestContext": {"requestId": "request-1"}}, object())
+        assert response["statusCode"] == 401
+
+
+def test_manual_organizer_registration_route_requires_authentication():
+    from backend.api.organizer import _route as organizer_route, handler
+
+    assert organizer_route({"httpMethod": "GET", "path": "/organizer/registrations/reg-1/refund"}) == "GET /organizer/registrations/{registrationId}/refund"
+    assert organizer_route({"httpMethod": "POST", "path": "/organizer/events/event-1/registrations/manual"}) == "POST /organizer/events/{eventId}/registrations/manual"
+
+    response = handler(
+        {
+            "httpMethod": "POST",
+            "path": "/organizer/events/event-1/registrations/manual",
+            "pathParameters": {"eventId": "event-1"},
+            "requestContext": {"requestId": "request-1"},
+        },
+        object(),
+    )
+    assert response["statusCode"] == 401
 
 
 def test_event_payload_rejects_client_controlled_pricing_policy_fields():

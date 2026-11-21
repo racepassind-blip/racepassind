@@ -9,6 +9,8 @@ def _valid_environment() -> dict[str, str]:
         "PAYMENT_PROVIDER": "cashfree",
         "CASHFREE_ENVIRONMENT": "sandbox",
         "CASHFREE_SECRET_NAME": "sportpass/dev/payments/cashfree",
+        "PAYMENT_MERCHANT_ACCOUNT_ID": "cashfree-client",
+        "PAYMENT_RETURN_URL": "https://dev.sportpassindia.com/checkout",
         "NOTIFICATION_FROM_EMAIL": "notification@sportpassindia.com",
         "WHATSAPP_SECRET_NAME": "sportpass/dev/notifications/whatsapp",
     }
@@ -36,4 +38,15 @@ def test_cloud_environment_rejects_local_origin() -> None:
     environment["SPORTPASS_ALLOWED_ORIGIN"] = "http://localhost:5174"
     assert validate_cloud_environment(environment, stage="dev", services=("core",)) == [
         "SPORTPASS_ALLOWED_ORIGIN must be a non-local HTTPS origin for cloud dev"
+    ]
+
+
+def test_cloud_environment_requires_paid_checkout_configuration() -> None:
+    environment = _valid_environment()
+    del environment["PAYMENT_MERCHANT_ACCOUNT_ID"]
+    del environment["PAYMENT_RETURN_URL"]
+    errors = validate_cloud_environment(environment, stage="dev", services=("core",))
+    assert errors == [
+        "PAYMENT_MERCHANT_ACCOUNT_ID is required",
+        "PAYMENT_RETURN_URL is required",
     ]

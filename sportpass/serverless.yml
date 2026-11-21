@@ -31,6 +31,9 @@ provider:
       allowedMethods:
         - GET
         - POST
+        - PUT
+        - PATCH
+        - DELETE
         - OPTIONS
       allowCredentials: false
       exposedResponseHeaders:
@@ -63,6 +66,10 @@ provider:
       Ref: OperationsTable
     TICKETS_BUCKET:
       Ref: TicketBucket
+    MERCHANDISE_BUCKET:
+      Ref: MerchandiseBucket
+    VERIFICATION_BUCKET:
+      Ref: VerificationBucket
     TICKET_QUEUE_URL:
       Ref: TicketQueue
     TICKET_SIGNING_SECRET_NAME: ${env:TICKET_SIGNING_SECRET_NAME, ''}
@@ -70,6 +77,12 @@ provider:
     SPORTPASS_DEFAULT_FEE_BEARER: ${env:SPORTPASS_DEFAULT_FEE_BEARER, 'participant'}
     SPORTPASS_PRICING_POLICY_ID: ${env:SPORTPASS_PRICING_POLICY_ID, 'default-v1'}
     SPORTPASS_PRICING_POLICY_VERSION: ${env:SPORTPASS_PRICING_POLICY_VERSION, '1'}
+    # Core creates payment commands while the payment service owns Cashfree
+    # credentials. Keep these values as deployment configuration and never
+    # copy provider secrets into this stack.
+    PAYMENT_MERCHANT_ACCOUNT_ID: ${env:PAYMENT_MERCHANT_ACCOUNT_ID, ''}
+    PAYMENT_PROVIDER_ENVIRONMENT: ${env:CASHFREE_ENVIRONMENT, 'sandbox'}
+    PAYMENT_RETURN_URL: ${env:PAYMENT_RETURN_URL, 'https://dev.sportpassindia.com/checkout'}
     PAYMENT_COMMAND_QUEUE_URL:
       Fn::Join:
         - ''
@@ -111,6 +124,9 @@ package:
     - backend/api/registration.py
     - backend/api/cancellation.py
     - backend/api/checkin.py
+    - backend/api/merchandise.py
+    - backend/api/admin.py
+    - backend/api/privacy.py
     - backend/domain/*.py
     - backend/persistence/*.py
     - backend/integration/__init__.py
@@ -123,6 +139,7 @@ package:
     - backend/secrets.py
     - backend/integration/payment_event_consumer.py
     - backend/persistence/ticket_service.py
+    - backend/persistence/participant_registration_service.py
     - backend/ticket_pdf.py
     - '!**/__pycache__/**'
     - '!**/*.pyc'
@@ -151,6 +168,44 @@ functions:
       - httpApi:
           method: GET
           path: /health
+  onboardingApi:
+    handler: backend.api.onboarding.handler
+    role:
+      Fn::GetAtt:
+        - OnboardingApiRole
+        - Arn
+    timeout: 15
+    events:
+      - httpApi:
+          method: POST
+          path: /auth/organizer-signup
+      - httpApi:
+          method: POST
+          path: /auth/organizer-application/status
+  optionalApi:
+    handler: backend.api.optional.handler
+    role:
+      Fn::GetAtt:
+        - OptionalApiRole
+        - Arn
+    timeout: 5
+    events:
+      - httpApi:
+          method: POST
+          path: /telemetry/page-view
+      - httpApi:
+          method: GET
+          path: /push/public-key
+      - httpApi:
+          method: GET
+          path: /push/subscriptions/status
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /push/subscriptions
+          authorizer:
+            name: sportpassJwt
   profileApi:
     handler: backend.api.profile.handler
     role:
@@ -162,6 +217,21 @@ functions:
       - httpApi:
           method: GET
           path: /me
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /auth/deletion-preview
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /auth/data-export
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /auth/me
           authorizer:
             name: sportpassJwt
   organizationApi:
@@ -187,6 +257,41 @@ functions:
           path: /admin/organizations/{organizationId}/memberships
           authorizer:
             name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/organizations/{organizationId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/organizations/{organizationId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/organizations/{organizationId}/paid-verification
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/organizations/{organizationId}/paid-verification/documents
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/organizations/{organizationId}/paid-verification
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/organizations/{organizationId}/paid-verification/documents
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/organizations/{organizationId}/payment-methods/request
+          authorizer:
+            name: sportpassJwt
   eventApi:
     handler: backend.api.event.handler
     role:
@@ -197,10 +302,336 @@ functions:
     events:
       - httpApi:
           method: GET
+          path: /cashfree/availability
+      - httpApi:
+          method: GET
+          path: /organizer/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/event-options
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/ai/rewrite-description
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/publish
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/dashboard
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/tournament-format
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/tournament-format
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/courts
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/courts
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/courts/{courtId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/events/{eventId}/courts/{courtId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/scoring-config
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/categories/{categoryId}/scoring-config
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/categories/{categoryId}/team-scoring
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/categories/{categoryId}/team-scoring
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/tournament-rounds
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/categories/{categoryId}/tournament-rounds
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/match-entries
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/matches
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/matches/conflicts
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/matches
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/matches/{matchId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/events/{eventId}/matches/{matchId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/matches/{matchId}/bouts
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/matches/{matchId}/bouts
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/matches/{matchId}/bouts/{boutId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/events/{eventId}/matches/{matchId}/bouts/{boutId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/matches/{matchId}/result-approval
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/categories/{categoryId}/standings
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/operational-features
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/operational-features
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/payment-settings
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/payment-settings
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registration-status
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/archive
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/check-in-matrix
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/addons.csv
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/addons/ai-summary
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/announcements
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/announcements
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PATCH
+          path: /organizer/events/{eventId}/announcements/{announcementId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/events/{eventId}/announcements/{announcementId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/announcements/{announcementId}/broadcast-email
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/checkpoints
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations/summary
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/allocations/batch
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/allocations/publish
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PATCH
+          path: /organizer/events/{eventId}/allocations/{registrationId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations/history
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations/sport-config
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/race-results
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/race-results
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/race-results/publish
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/race-results/unpublish
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/checkpoints
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/checkpoints/{checkpointId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/events/{eventId}/checkpoints/{checkpointId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
           path: /events
       - httpApi:
           method: GET
           path: /events/{eventId}
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/results
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/announcements
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/number-list
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/race-results
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/standings
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/categories/{categoryId}/standings
       - httpApi:
           method: GET
           path: /organizations/{organizationId}/events
@@ -226,7 +657,122 @@ functions:
     events:
       - httpApi:
           method: GET
+          path: /organizer/registrations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/payments/overview
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/payments
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/payments/export
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/refunds
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/refunds
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/waitlist
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/waitlist/{entryId}/{action}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/pickup-summary
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/registrations.csv
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/registrations/{registrationId}/refund
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/manual
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/registrations/{registrationId}/refund-request
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/refunds/{refundId}/review
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/refunds/{refundId}/mark-sent
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
           path: /organizations/{organizationId}/events/{eventId}/registrations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/approve
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/reject
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/cancel
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/transfer-category
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/resend-email
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/registrations/{registrationId}/send-payment-link
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /whatsapp/registrations/{registrationId}/ticket
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /whatsapp/registrations/{registrationId}/test-template
           authorizer:
             name: sportpassJwt
   registrationApi:
@@ -239,6 +785,16 @@ functions:
     events:
       - httpApi:
           method: GET
+          path: /registrations/me
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /participant/announcements
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
           path: /registrations/{registrationId}
           authorizer:
             name: sportpassJwt
@@ -247,6 +803,27 @@ functions:
           path: /registrations/{registrationId}/ticket
           authorizer:
             name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /registrations/{registrationId}/resume
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /registrations/{registrationId}/refund-request
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /refunds/{refundId}/confirm-received
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /waitlist
+      - httpApi:
+          method: POST
+          path: /waitlist/offer
       - httpApi:
           method: POST
           path: /events/{eventId}/registrations
@@ -276,6 +853,230 @@ functions:
       - httpApi:
           method: POST
           path: /organizations/{organizationId}/events/{eventId}/check-ins
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/checkins/scan
+          authorizer:
+            name: sportpassJwt
+  merchandiseApi:
+    handler: backend.api.merchandise.handler
+    role:
+      Fn::GetAtt:
+        - MerchandiseApiRole
+        - Arn
+    timeout: 15
+    events:
+      - httpApi:
+          method: GET
+          path: /products
+      - httpApi:
+          method: GET
+          path: /products/{listingId}
+      - httpApi:
+          method: POST
+          path: /products/{listingId}/quote
+      - httpApi:
+          method: POST
+          path: /products/{listingId}/orders
+      - httpApi:
+          method: POST
+          path: /product-orders/{orderId}/reference
+      - httpApi:
+          method: POST
+          path: /product-orders/{orderId}/cashfree/session
+      - httpApi:
+          method: POST
+          path: /product-orders/{orderId}/cashfree/status
+      - httpApi:
+          method: GET
+          path: /organizer/organizations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/credits
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/credits/transactions
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/credits/topups
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/credits/topups
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/merchandise-payments
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/product-listings
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-listings
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-fee-preview
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/product-listings/{listingId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/product-listings/{listingId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-listings/{listingId}/images
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-listings/{listingId}/status
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/product-listings/{listingId}/orders
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/product-listings/{listingId}/inventory-summary
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-listings/{listingId}/orders/{orderId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
+          path: /organizer/product-listings/{listingId}/orders/{orderId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/product-listings/{listingId}/orders/{orderId}/cancellation-email
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/product-listings/{listingId}/payouts
+          authorizer:
+            name: sportpassJwt
+  adminApi:
+    handler: backend.api.admin.handler
+    role:
+      Fn::GetAtt:
+        - AdminApiRole
+        - Arn
+    timeout: 15
+    events:
+      - httpApi:
+          method: GET
+          path: /admin/dashboard
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/organizers/overview
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/organizations/{organizationId}/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/events
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/transactions/options
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/transactions
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/transactions/{kind}/{id}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/paid-verifications
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/credits/topups
+          authorizer:
+            name: sportpassJwt
+      # Legacy V1 admin screens have additional read-only reports. The
+      # compatibility handler returns canonical V2 data where available and a
+      # truthful empty state where no V2 projection exists yet.
+      - httpApi:
+          method: ANY
+          path: /admin/{proxy+}
+          authorizer:
+            name: sportpassJwt
+  privacyApi:
+    handler: backend.api.privacy.handler
+    role:
+      Fn::GetAtt:
+        - PrivacyApiRole
+        - Arn
+    timeout: 10
+    events:
+      - httpApi:
+          method: GET
+          path: /privacy/requests/me
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /privacy/requests
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /privacy/guest/preview
+      - httpApi:
+          method: POST
+          path: /privacy/guest/erase
+      - httpApi:
+          method: GET
+          path: /privacy/admin/requests
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PATCH
+          path: /privacy/admin/requests/{requestId}
           authorizer:
             name: sportpassJwt
   paymentCommandPublisher:
@@ -514,6 +1315,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:Query
                     - dynamodb:TransactWriteItems
                   Resource:
                     Fn::GetAtt:
@@ -580,6 +1382,24 @@ resources:
                     - dynamodb:Query
                     - dynamodb:BatchGetItem
                   Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+          - PolicyName: organizer-notification-intents
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
                     Fn::GetAtt:
                       - CoreTable
                       - Arn
@@ -613,12 +1433,147 @@ resources:
               Statement:
                 - Effect: Allow
                   Action:
+                    - dynamodb:GetItem
                     - dynamodb:UpdateItem
+                    - dynamodb:DeleteItem
                   Resource:
                     Fn::GetAtt:
                       - IdentityTable
                       - Arn
+          - PolicyName: profile-participant-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:UpdateItem
+                  Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/EventIndex
+          - PolicyName: profile-cognito-delete
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminDeleteUser
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:cognito-idp:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':userpool/'
+                        - Ref: SportPassUserPool
           - PolicyName: profile-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    OnboardingApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: onboarding-core-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+          - PolicyName: onboarding-identity-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: onboarding-cognito-signup
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:SignUp
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
+          - PolicyName: onboarding-verification-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:PutObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [VerificationBucket, Arn], '/*']]
+          - PolicyName: onboarding-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    OptionalApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: optional-api-logs
             PolicyDocument:
               Version: '2012-10-17'
               Statement:
@@ -662,11 +1617,22 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:UpdateItem
                     - dynamodb:TransactWriteItems
                   Resource:
                     Fn::GetAtt:
                       - CoreTable
                       - Arn
+          - PolicyName: organization-verification-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:PutObject
+                    - s3:GetObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [VerificationBucket, Arn], '/*']]
           - PolicyName: organization-cognito-membership
             PolicyDocument:
               Version: '2012-10-17'
@@ -780,11 +1746,18 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:Query
                     - dynamodb:TransactWriteItems
                   Resource:
-                    Fn::GetAtt:
-                      - CoreTable
-                      - Arn
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/EventIndex
           - PolicyName: checkin-logs
             PolicyDocument:
               Version: '2012-10-17'
@@ -811,6 +1784,235 @@ resources:
                         - ':secret:sportpass/'
                         - ${self:provider.stage}
                         - '/core/ticket-signing-*'
+
+    MerchandiseApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: merchandise-identity-read
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+          - PolicyName: merchandise-core-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:DeleteItem
+                    - dynamodb:Query
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+          - PolicyName: merchandise-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:PutObject
+                    - s3:GetObject
+                    - s3:DeleteObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [MerchandiseBucket, Arn], '/*']]
+          - PolicyName: merchandise-payment-command
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-payment-service-'
+                        - ${self:provider.stage}
+                        - '-commands'
+          - PolicyName: merchandise-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    AdminApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: admin-core-report-read
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:Scan
+                    - dynamodb:Query
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:BatchWriteItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/EventIndex
+          - PolicyName: admin-verification-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [VerificationBucket, Arn], '/*']]
+          - PolicyName: admin-organizer-membership
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    Fn::GetAtt:
+                      - IdentityTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminAddUserToGroup
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
+          - PolicyName: admin-payment-commands
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-payment-service-'
+                        - ${self:provider.stage}
+                        - '-commands'
+          - PolicyName: admin-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    PrivacyApiRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: privacy-core-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:Query
+                    - dynamodb:Scan
+                  Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
+          - PolicyName: privacy-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
 
     PaymentCommandPublisherRole:
       Type: AWS::IAM::Role
@@ -1230,6 +2432,42 @@ resources:
       UpdateReplacePolicy: Retain
       Properties:
         BucketName: ${self:service}-${self:provider.stage}-tickets
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        VersioningConfiguration:
+          Status: Enabled
+
+    MerchandiseBucket:
+      Type: AWS::S3::Bucket
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:service}-${self:provider.stage}-merchandise
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        VersioningConfiguration:
+          Status: Enabled
+
+    VerificationBucket:
+      Type: AWS::S3::Bucket
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:service}-${self:provider.stage}-verification
         BucketEncryption:
           ServerSideEncryptionConfiguration:
             - ServerSideEncryptionByDefault:

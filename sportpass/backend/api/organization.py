@@ -6,9 +6,12 @@ import base64
 import json
 import os
 import uuid
+from datetime import datetime, timezone
+from email import policy
+from email.parser import BytesParser
 from typing import Any
 
-from backend.api.auth import require_authenticated, require_privileged_admin
+from backend.api.auth import require_authenticated, require_organization_membership, require_privileged_admin
 from backend.domain.errors import DomainError, IdempotencyConflict, OrganizationConflict, OrganizationUnavailable
 from backend.persistence.organization_service import (
     add_organizer_membership,
@@ -21,6 +24,62 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = _request_id(event, context)
     try:
         route = _route(event)
+
+        if route in {
+            "GET /organizer/organizations/{organizationId}",
+            "PUT /organizer/organizations/{organizationId}",
+            "GET /organizer/organizations/{organizationId}/paid-verification",
+            "GET /organizer/organizations/{organizationId}/paid-verification/documents",
+            "POST /organizer/organizations/{organizationId}/paid-verification",
+            "POST /organizer/organizations/{organizationId}/paid-verification/documents",
+            "POST /organizer/organizations/{organizationId}/payment-methods/request",
+        }:
+            auth = require_authenticated(event)
+            import boto3
+
+            dynamodb = boto3.client("dynamodb")
+            organization_id = _path_value(event, "organizationId")
+            require_organization_membership(
+                dynamodb,
+                identity_table_name=_required_environment("IDENTITY_TABLE_NAME"),
+                auth=auth,
+                organization_id=organization_id,
+            )
+            profile = _get_organizer_profile(dynamodb, organization_id)
+            if route == "GET /organizer/organizations/{organizationId}/paid-verification":
+                return _response(200, _paid_verification_view(profile, organization_id), request_id)
+            if route == "GET /organizer/organizations/{organizationId}/paid-verification/documents":
+                import boto3
+
+                return _response(200, _document_views(boto3.client("s3"), _verification_documents(profile)), request_id)
+            if route == "POST /organizer/organizations/{organizationId}/paid-verification/documents":
+                import boto3
+
+                document, content, content_type = _document_upload(event)
+                document["objectKey"] = f"verification/{organization_id}/{document['id']}"
+                boto3.client("s3").put_object(
+                    Bucket=_required_environment("VERIFICATION_BUCKET"),
+                    Key=document["objectKey"],
+                    Body=content,
+                    ContentType=content_type,
+                    ServerSideEncryption="AES256",
+                )
+                documents = _verification_documents(profile)
+                documents.append(document)
+                profile = _update_verification_fields(dynamodb, organization_id, {"verificationDocuments": json.dumps(documents, separators=(",", ":"))})
+                return _response(201, _document_views(boto3.client("s3"), [document])[0], request_id)
+            if route == "POST /organizer/organizations/{organizationId}/payment-methods/request":
+                body = _json_body(event)
+                profile = _request_payment_methods(dynamodb, organization_id, profile, body)
+                return _response(200, _paid_verification_view(profile, organization_id), request_id)
+            if route == "POST /organizer/organizations/{organizationId}/paid-verification":
+                profile = _submit_paid_verification(dynamodb, organization_id, profile, _json_body(event))
+                return _response(200, _paid_verification_view(profile, organization_id), request_id)
+            if route.startswith("PUT"):
+                profile = _update_organizer_profile(dynamodb, organization_id, _json_body(event))
+            else:
+                profile = _get_organizer_profile(dynamodb, organization_id)
+            return _response(200, _organization_view(profile), request_id)
 
         if route == "GET /organizations":
             auth = require_authenticated(event)
@@ -116,7 +175,292 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /admin/organizations"
     if method == "POST" and path.startswith("/admin/organizations/") and path.endswith("/memberships"):
         return "POST /admin/organizations/{organizationId}/memberships"
+    if method == "GET" and path.startswith("/organizer/organizations/"):
+        if path.endswith("/paid-verification"):
+            return "GET /organizer/organizations/{organizationId}/paid-verification"
+        if path.endswith("/paid-verification/documents"):
+            return "GET /organizer/organizations/{organizationId}/paid-verification/documents"
+        return "GET /organizer/organizations/{organizationId}"
+    if method == "PUT" and path.startswith("/organizer/organizations/"):
+        return "PUT /organizer/organizations/{organizationId}"
+    if method == "POST" and isinstance(path, str) and path.startswith("/organizer/organizations/"):
+        if path.endswith("/paid-verification/documents"):
+            return "POST /organizer/organizations/{organizationId}/paid-verification/documents"
+        if path.endswith("/paid-verification"):
+            return "POST /organizer/organizations/{organizationId}/paid-verification"
+        if path.endswith("/payment-methods/request"):
+            return "POST /organizer/organizations/{organizationId}/payment-methods/request"
     raise ValueError("request route is not supported")
+
+
+def _get_organizer_profile(client: Any, organization_id: str) -> dict[str, Any]:
+    response = client.get_item(
+        TableName=_required_environment("CORE_TABLE_NAME"),
+        Key={"PK": {"S": f"ORG#{organization_id}"}, "SK": {"S": "PROFILE"}},
+        ConsistentRead=True,
+    )
+    profile = response.get("Item") if isinstance(response, dict) else None
+    if not isinstance(profile, dict):
+        raise OrganizationUnavailable("organization is not available")
+    return profile
+
+
+def _update_organizer_profile(client: Any, organization_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"name", "organization_type", "city", "state", "description", "website"}
+    if set(body) - allowed:
+        raise ValueError("body contains unsupported organization fields")
+    name = _bounded_text(body.get("name"), "name", 2, 160)
+    organization_type = _optional_bounded_text(body.get("organization_type"), "organization_type", 0, 80)
+    city = _bounded_text(body.get("city"), "city", 1, 120)
+    state = _bounded_text(body.get("state"), "state", 1, 120)
+    description = _optional_bounded_text(body.get("description"), "description", 0, 2000)
+    website = _optional_bounded_text(body.get("website"), "website", 0, 500)
+    now = str(int(__import__("time").time()))
+    client.update_item(
+        TableName=_required_environment("CORE_TABLE_NAME"),
+        Key={"PK": {"S": f"ORG#{organization_id}"}, "SK": {"S": "PROFILE"}},
+        UpdateExpression="SET #name = :name, organizationType = :organizationType, city = :city, #state = :state, description = :description, website = :website, updatedAtEpoch = :now",
+        ExpressionAttributeNames={"#name": "name", "#state": "state"},
+        ExpressionAttributeValues={
+            ":name": {"S": name},
+            ":organizationType": {"S": organization_type or ""},
+            ":city": {"S": city},
+            ":state": {"S": state},
+            ":description": {"S": description or ""},
+            ":website": {"S": website or ""},
+            ":now": {"N": now},
+        },
+        ConditionExpression="attribute_exists(PK)",
+        ReturnValues="ALL_NEW",
+    )
+    return _get_organizer_profile(client, organization_id)
+
+
+def _organization_view(item: dict[str, Any]) -> dict[str, Any]:
+    def text(name: str) -> str | None:
+        value = item.get(name)
+        return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
+
+    return {
+        "id": text("organizationId") or text("organization_id"),
+        "name": text("name") or "Organization",
+        "organizationType": text("organizationType"),
+        "city": text("city"),
+        "state": text("state"),
+        "description": text("description"),
+        "website": text("website"),
+        "logoUrl": text("logoUrl"),
+        "status": text("status") or "active",
+        "onboardingStatus": "completed" if text("organizationType") and text("city") and text("state") else "pending",
+        "allowDirectUpi": _bool(item, "allowDirectUpi"),
+        "allowCashfree": _bool(item, "allowCashfree"),
+        "paidVerificationStatus": text("paidVerificationStatus") or "NOT_SUBMITTED",
+    }
+
+
+def _paid_verification_view(profile: dict[str, Any], organization_id: str) -> dict[str, Any]:
+    return {
+        "organizationId": organization_id,
+        "paidVerificationStatus": _text(profile, "paidVerificationStatus") or "NOT_SUBMITTED",
+        "panNumber": _text(profile, "panNumber"),
+        "nameAsPerPan": _text(profile, "nameAsPerPan"),
+        "gstRegistered": _bool(profile, "gstRegistered"),
+        "gstNumber": _text(profile, "gstNumber"),
+        "billingName": _text(profile, "billingName") or _text(profile, "name"),
+        "billingAddress": _text(profile, "billingAddress"),
+        "billingCity": _text(profile, "city"),
+        "billingState": _text(profile, "billingState") or _text(profile, "state"),
+        "billingPincode": _text(profile, "billingPincode"),
+        "submittedAt": _iso_epoch(profile, "submittedAtEpoch"),
+        "reviewedAt": _iso_epoch(profile, "reviewedAtEpoch"),
+        "rejectionReason": _text(profile, "rejectionReason"),
+        "suspensionReason": _text(profile, "suspensionReason"),
+        "requestedPaymentMethods": _json_list(profile, "requestedPaymentMethods"),
+        "upiId": _text(profile, "upiId"),
+        "payeeName": _text(profile, "payeeName"),
+        "directUpiDestinationStatus": _text(profile, "directUpiDestinationStatus"),
+        "allowDirectUpi": _bool(profile, "allowDirectUpi"),
+        "allowCashfree": _bool(profile, "allowCashfree"),
+    }
+
+
+def _verification_documents(profile: dict[str, Any]) -> list[dict[str, str]]:
+    raw = profile.get("verificationDocuments")
+    if not isinstance(raw, dict) or not isinstance(raw.get("S"), str) or not raw["S"]:
+        return []
+    try:
+        decoded = json.loads(raw["S"])
+    except json.JSONDecodeError:
+        return []
+    return [item for item in decoded if isinstance(item, dict)] if isinstance(decoded, list) else []
+
+
+def _submit_paid_verification(client: Any, organization_id: str, profile: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"pan_number", "name_as_per_pan", "gst_registered", "gst_number", "billing_name", "billing_address", "billing_city", "billing_state", "billing_pincode", "accept_terms", "terms_accepted_at", "requested_payment_methods", "upi_id", "payee_name"}
+    if set(body) - allowed:
+        raise ValueError("body contains unsupported verification fields")
+    pan = _bounded_text(body.get("pan_number"), "pan_number", 10, 10).upper()
+    if not __import__("re").fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
+        raise ValueError("pan_number is invalid")
+    if body.get("accept_terms") is not True:
+        raise ValueError("accept_terms must be true")
+    gst_registered = body.get("gst_registered") is True
+    gst_number = _optional_bounded_text(body.get("gst_number"), "gst_number", 0, 32)
+    if gst_registered and (not gst_number or len(gst_number) != 15):
+        raise ValueError("gst_number is required when GST is enabled")
+    methods = _payment_methods(body.get("requested_payment_methods"))
+    upi_id = _optional_bounded_text(body.get("upi_id"), "upi_id", 0, 320)
+    payee_name = _optional_bounded_text(body.get("payee_name"), "payee_name", 0, 160)
+    if "DIRECT_UPI" in methods and (not upi_id or not payee_name):
+        raise ValueError("upi_id and payee_name are required for Direct UPI")
+    now = int(__import__("time").time())
+    fields = {
+        "paidVerificationStatus": "UNDER_REVIEW",
+        "panNumber": pan,
+        "nameAsPerPan": _bounded_text(body.get("name_as_per_pan"), "name_as_per_pan", 2, 160),
+        "gstRegistered": gst_registered,
+        "gstNumber": gst_number or "",
+        "billingName": _bounded_text(body.get("billing_name"), "billing_name", 2, 160),
+        "billingAddress": _bounded_text(body.get("billing_address"), "billing_address", 5, 500),
+        "billingCity": _bounded_text(body.get("billing_city"), "billing_city", 2, 120),
+        "billingState": _bounded_text(body.get("billing_state"), "billing_state", 2, 120),
+        "billingPincode": _bounded_text(body.get("billing_pincode"), "billing_pincode", 6, 6),
+        "requestedPaymentMethods": json.dumps(methods),
+        "upiId": upi_id or "",
+        "payeeName": payee_name or "",
+        "directUpiDestinationStatus": "UNDER_REVIEW" if "DIRECT_UPI" in methods else "",
+        "submittedAtEpoch": now,
+        "rejectionReason": "",
+        "suspensionReason": "",
+    }
+    return _update_verification_fields(client, organization_id, fields)
+
+
+def _request_payment_methods(client: Any, organization_id: str, profile: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    if set(body) - {"requested_payment_methods", "upi_id", "payee_name"}:
+        raise ValueError("body contains unsupported payment method fields")
+    methods = _payment_methods(body.get("requested_payment_methods"))
+    current = set(_json_list(profile, "requestedPaymentMethods"))
+    requested = sorted(current.union(methods))
+    upi_id = _optional_bounded_text(body.get("upi_id"), "upi_id", 0, 320)
+    payee_name = _optional_bounded_text(body.get("payee_name"), "payee_name", 0, 160)
+    if "DIRECT_UPI" in methods and (not upi_id or not payee_name):
+        raise ValueError("upi_id and payee_name are required for Direct UPI")
+    fields = {"paidVerificationStatus": "UNDER_REVIEW", "requestedPaymentMethods": json.dumps(requested)}
+    if upi_id is not None: fields.update({"upiId": upi_id, "payeeName": payee_name or "", "directUpiDestinationStatus": "UNDER_REVIEW"})
+    return _update_verification_fields(client, organization_id, fields)
+
+
+def _document_upload(event: dict[str, Any]) -> tuple[dict[str, Any], bytes, str]:
+    raw = event.get("body")
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("document body is required")
+    try:
+        data = base64.b64decode(raw, validate=True) if event.get("isBase64Encoded") is True else raw.encode("utf-8")
+    except (ValueError, UnicodeEncodeError) as error:
+        raise ValueError("document body is invalid") from error
+    if len(data) > 10_000_000:
+        raise ValueError("document is too large")
+    content_type = _header_value(event, "content-type")
+    document_type = None
+    filename = None
+    size = len(data)
+    file_data = data
+    file_content_type = "application/octet-stream"
+    if content_type and content_type.lower().startswith("multipart/"):
+        message = BytesParser(policy=policy.default).parsebytes(b"MIME-Version: 1.0\r\nContent-Type: " + content_type.encode() + b"\r\n\r\n" + data)
+        for part in message.iter_attachments():
+            if part.get_content_disposition() == "form-data":
+                field = part.get_param("name", header="Content-Disposition")
+                if field == "document_type": document_type = part.get_content().strip()
+                if field == "file":
+                    filename = part.get_filename()
+                    file_data = part.get_payload(decode=True) or b""
+                    file_content_type = part.get_content_type() or "application/octet-stream"
+                    size = len(file_data)
+    if not document_type or document_type not in {"PAN_CARD", "GST_CERTIFICATE", "ADDRESS_PROOF", "OTHER"}:
+        raise ValueError("document_type is invalid")
+    if not filename:
+        raise ValueError("file is required")
+    if file_content_type not in {"application/pdf", "image/jpeg", "image/png", "image/webp"}:
+        raise ValueError("file type is not supported")
+    if not file_data or size > 10_000_000:
+        raise ValueError("file is empty or too large")
+    return (
+        {"id": uuid.uuid4().hex, "documentType": document_type, "filename": _bounded_text(filename, "filename", 1, 240), "sizeBytes": size},
+        file_data,
+        file_content_type,
+    )
+
+
+def _document_views(s3: Any, documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result = []
+    for document in documents:
+        view = {key: value for key, value in document.items() if key != "objectKey"}
+        object_key = document.get("objectKey")
+        view["readUrl"] = ""
+        if isinstance(object_key, str) and object_key:
+            view["readUrl"] = s3.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": _required_environment("VERIFICATION_BUCKET"), "Key": object_key},
+                ExpiresIn=300,
+            )
+        result.append(view)
+    return result
+
+
+def _update_verification_fields(client: Any, organization_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+    names: dict[str, str] = {}
+    values: dict[str, dict[str, Any]] = {}
+    assignments = []
+    for index, (name, value) in enumerate(fields.items()):
+        alias = f"#v{index}"; token = f":v{index}"; names[alias] = name; values[token] = _ddb_value(value); assignments.append(f"{alias} = {token}")
+    response = client.update_item(TableName=_required_environment("CORE_TABLE_NAME"), Key={"PK": {"S": f"ORG#{organization_id}"}, "SK": {"S": "PROFILE"}}, UpdateExpression="SET " + ", ".join(assignments), ExpressionAttributeNames=names, ExpressionAttributeValues=values, ConditionExpression="attribute_exists(PK)", ReturnValues="ALL_NEW")
+    updated = response.get("Attributes") if isinstance(response, dict) else None
+    return updated if isinstance(updated, dict) else _get_organizer_profile(client, organization_id)
+
+
+def _payment_methods(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value or any(item not in {"DIRECT_UPI", "CASHFREE"} for item in value):
+        raise ValueError("requested_payment_methods is invalid")
+    return sorted(set(value))
+
+
+def _json_list(item: dict[str, Any], name: str) -> list[str]:
+    value = item.get(name)
+    raw = value.get("S") if isinstance(value, dict) else None
+    try: decoded = json.loads(raw) if isinstance(raw, str) and raw else []
+    except json.JSONDecodeError: return []
+    return [entry for entry in decoded if isinstance(entry, str)] if isinstance(decoded, list) else []
+
+
+def _iso_epoch(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    try: epoch = int(value["N"]) if isinstance(value, dict) else 0
+    except (KeyError, TypeError, ValueError): epoch = 0
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat() if epoch else None
+
+
+def _bool(item: dict[str, Any], name: str) -> bool:
+    value = item.get(name)
+    return bool(value.get("BOOL")) if isinstance(value, dict) and "BOOL" in value else False
+
+
+def _ddb_value(value: Any) -> dict[str, Any]:
+    if isinstance(value, bool): return {"BOOL": value}
+    if isinstance(value, int): return {"N": str(value)}
+    return {"S": str(value)}
+
+
+def _text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
+
+
+def _optional_bounded_text(value: Any, name: str, minimum: int, maximum: int) -> str | None:
+    if value is None:
+        return None
+    return _bounded_text(value, name, minimum, maximum)
 
 
 def _organization_payload(body: dict[str, Any]) -> dict[str, str | None]:
@@ -168,6 +512,16 @@ def _header(event: dict[str, Any], name: str) -> str:
         if isinstance(key, str) and key.lower() == name.lower():
             return _bounded_text(value, name, 8, 200)
     raise ValueError(f"{name} header is required")
+
+
+def _header_value(event: dict[str, Any], name: str) -> str | None:
+    headers = event.get("headers")
+    if not isinstance(headers, dict):
+        return None
+    for key, value in headers.items():
+        if isinstance(key, str) and key.lower() == name.lower() and isinstance(value, str):
+            return value
+    return None
 
 
 def _bounded_text(value: Any, name: str, minimum: int, maximum: int) -> str:

@@ -13,7 +13,7 @@ from backend.persistence.event_service import (
     list_organization_events,
     publish_event,
 )
-from backend.persistence.keys import event_lookup_key, event_meta_key
+from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key
 
 
 class FakeDynamo:
@@ -155,12 +155,15 @@ def test_public_event_read_rejects_draft_and_returns_fee_aware_view_after_publis
     client.items[meta_key]["status"] = {"S": "published"}
     client.items[meta_key]["registrationOpen"] = {"BOOL": True}
     client.items[meta_key]["version"] = {"N": "2"}
+    inventory_key = tuple(sorted(event_inventory_key("org-1", created.event_id).items()))
+    client.items[inventory_key]["confirmed"] = {"N": "23"}
 
     view = get_public_event(client, core_table_name="core", event_id=created.event_id)
 
     assert view.registration_open is True
     assert view.participant_payable_paise == 52000
     assert view.ticket_id == created.ticket_id
+    assert view.confirmed_participants == 23
 
 
 def test_organization_event_list_uses_owner_index_query():

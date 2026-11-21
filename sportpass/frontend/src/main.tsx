@@ -1,13 +1,7 @@
-import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
-import { AuthProvider } from "./auth/AuthProvider";
-import "./styles.css";
+import App from "./App.tsx";
+import "./index.css";
+import { registerPushWorker } from "@/lib/pushNotifications";
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <AuthProvider>
-      <App />
-    </AuthProvider>
-  </StrictMode>,
-);
+registerPushWorker();
+createRoot(document.getElementById("root")!).render(<App />);

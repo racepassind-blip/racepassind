@@ -47,6 +47,10 @@ class EventDraft:
     refund_policy_type: str | None = None
     refund_cutoff_at_epoch: int | None = None
     refund_percentage: int | None = None
+    # Presentation metadata used by the V1-compatible organizer/public views.
+    # The canonical V2 event fields above remain the source of truth for
+    # registration and pricing invariants.
+    compatibility: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +85,8 @@ class EventPublicView:
     currency: str
     status: str
     version: int
+    confirmed_participants: int = 0
+    compatibility: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +194,8 @@ def create_event(
         "G1PK": {"S": f"ORG#{organization_id}#EVENTS"},
         "G1SK": {"S": f"{draft.starts_at_epoch:013d}#{event_id}"},
     }
+    if draft.compatibility:
+        event_item["compatibilityJson"] = {"S": json.dumps(draft.compatibility, ensure_ascii=False, separators=(",", ":"))}
     ticket_item = {
         **_key(ticket_key),
         "entityType": {"S": "TICKET"},
@@ -209,6 +217,7 @@ def create_event(
         "schemaVersion": {"N": "1"},
         "version": {"N": "1"},
         "capacity": {"N": str(draft.capacity)},
+        "available": {"N": str(draft.capacity)},
         "held": {"N": "0"},
         "confirmed": {"N": "0"},
         "createdAtEpoch": {"N": str(now)},
@@ -220,6 +229,7 @@ def create_event(
         "schemaVersion": {"N": "1"},
         "version": {"N": "1"},
         "capacity": {"N": str(draft.capacity)},
+        "available": {"N": str(draft.capacity)},
         "held": {"N": "0"},
         "confirmed": {"N": "0"},
         "createdAtEpoch": {"N": str(now)},
@@ -257,7 +267,29 @@ def list_organization_events(
     items = response.get("Items") if isinstance(response, dict) else None
     if not isinstance(items, list):
         return []
-    return [_event_summary(item) for item in items if isinstance(item, dict)]
+    summaries: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        summary = _event_summary(item, organization_id)
+        ticket_id = _optional_text(item, "ticketId")
+        ticket = _get(client, core_table_name, ticket_meta_key(organization_id, _text(item, "eventId"), ticket_id)) if ticket_id else None
+        inventory = _get(client, core_table_name, event_inventory_key(organization_id, _text(item, "eventId")))
+        if ticket is not None and ticket_id is not None:
+            summary["ticket"] = {
+                "ticketId": ticket_id,
+                "name": _text(ticket, "name"),
+                "pricePaise": _number(ticket, "unitPricePaise"),
+                "currency": _text(ticket, "currency"),
+            }
+        if inventory is not None:
+            summary["inventory"] = {
+                "capacity": _number(inventory, "capacity"),
+                "held": _number(inventory, "held"),
+                "confirmed": _number(inventory, "confirmed"),
+            }
+        summaries.append(summary)
+    return summaries
 
 
 def publish_event(
@@ -312,6 +344,8 @@ def publish_event(
         "G2PK": {"S": "PUBLIC#EVENTS"},
         "G2SK": {"S": f"{_number(meta, 'startsAtEpoch'):013d}#{event_id}"},
     }
+    if "compatibilityJson" in meta:
+        public_projection["compatibilityJson"] = meta["compatibilityJson"]
     client.transact_write_items(
         TransactItems=[
             {
@@ -372,7 +406,8 @@ def get_public_event(client: EventDynamoClient, *, core_table_name: str, event_i
     ticket = _get(client, core_table_name, ticket_meta_key(organization_id, event_id, ticket_id))
     if ticket is None:
         raise EventUnavailable("event ticket is not available")
-    return _public_view_from_meta(meta, ticket)
+    inventory = _get(client, core_table_name, event_inventory_key(organization_id, event_id))
+    return _public_view_from_meta(meta, ticket, confirmed_participants=_number(inventory, "confirmed") if inventory else 0)
 
 
 def list_public_events(
@@ -405,11 +440,17 @@ def list_public_events(
     events = []
     for item in items if isinstance(items, list) else []:
         if isinstance(item, dict) and _text(item, "status") == "published":
-            events.append(_public_view_from_projection(item))
+            inventory = _get(client, core_table_name, event_inventory_key(_text(item, "organizationId"), _text(item, "eventId")))
+            events.append(_public_view_from_projection(item, confirmed_participants=_number(inventory, "confirmed") if inventory else 0))
     return PublicEventPage(events=events, next_key=_plain_key(response.get("LastEvaluatedKey")) if isinstance(response, dict) else None)
 
 
-def _public_view_from_meta(meta: dict[str, Any], ticket: dict[str, Any]) -> EventPublicView:
+def _public_view_from_meta(
+    meta: dict[str, Any],
+    ticket: dict[str, Any],
+    *,
+    confirmed_participants: int = 0,
+) -> EventPublicView:
     price = _number(ticket, "unitPricePaise")
     fee = _number(meta, "sportpassFeePaise")
     bearer = _text(meta, "feeBearer")
@@ -443,10 +484,12 @@ def _public_view_from_meta(meta: dict[str, Any], ticket: dict[str, Any]) -> Even
         currency=_text(ticket, "currency"),
         status=_text(meta, "status"),
         version=_number(meta, "version"),
+        confirmed_participants=confirmed_participants,
+        compatibility=_json_object(meta, "compatibilityJson"),
     )
 
 
-def _public_view_from_projection(item: dict[str, Any]) -> EventPublicView:
+def _public_view_from_projection(item: dict[str, Any], *, confirmed_participants: int = 0) -> EventPublicView:
     price = _number(item, "ticketPricePaise")
     fee = _number(item, "sportpassFeePaise")
     bearer = _text(item, "feeBearer")
@@ -481,6 +524,8 @@ def _public_view_from_projection(item: dict[str, Any]) -> EventPublicView:
         currency=currency,
         status=_text(item, "status"),
         version=_number(item, "version"),
+        confirmed_participants=confirmed_participants,
+        compatibility=_json_object(item, "compatibilityJson"),
     )
 
 
@@ -529,9 +574,10 @@ def _validate_draft(draft: EventDraft, now_epoch: int) -> None:
         raise EventUnavailable("refund percentage is invalid")
 
 
-def _event_summary(item: dict[str, Any]) -> dict[str, Any]:
-    return {
+def _event_summary(item: dict[str, Any], organization_id: str | None = None) -> dict[str, Any]:
+    summary = {
         "eventId": _text(item, "eventId"),
+        "organizationId": _optional_text(item, "organizationId") or organization_id or "",
         "name": _text(item, "name"),
         "sport": _text(item, "sport"),
         "status": _text(item, "status"),
@@ -539,6 +585,39 @@ def _event_summary(item: dict[str, Any]) -> dict[str, Any]:
         "endsAtEpoch": _number(item, "endsAtEpoch"),
         "version": _number(item, "version"),
     }
+    compatibility = _json_object(item, "compatibilityJson")
+    if compatibility:
+        summary["compatibility"] = compatibility
+    for name in ("registrationOpen", "registrationStartEpoch", "registrationEndEpoch", "capacity", "ticketId"):
+        if name in item:
+            summary[name] = _plain_value(item[name])
+    return summary
+
+
+def _json_object(item: dict[str, Any], name: str) -> dict[str, Any] | None:
+    raw = item.get(name)
+    if not isinstance(raw, dict) or not isinstance(raw.get("S"), str):
+        return None
+    try:
+        value = json.loads(raw["S"])
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _plain_value(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return None
+    if "S" in value:
+        return value["S"]
+    if "N" in value:
+        try:
+            return int(value["N"])
+        except (TypeError, ValueError):
+            return None
+    if "BOOL" in value:
+        return value["BOOL"]
+    return None
 
 
 def _get(client: EventDynamoClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
@@ -571,6 +650,13 @@ def _text(item: dict[str, Any], name: str) -> str:
     if not isinstance(value, dict) or not isinstance(value.get("S"), str) or not value["S"]:
         raise EventUnavailable(f"record is missing {name}")
     return value["S"]
+
+
+def _optional_text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"]:
+        return value["S"]
+    return None
 
 
 def _number(item: dict[str, Any], name: str) -> int:

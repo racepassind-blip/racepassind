@@ -30,6 +30,47 @@ names; outdated model comments do not override current provider service behavior
 The existing feature inventory supplies route/service/test evidence. Provider
 credentials and live tokens must not be copied into general migration exports.
 
+## Implemented V2 parity adapters
+
+The V2 compatibility surface now reuses the V1 frontend screens while mapping
+their state to V2 contracts. In particular:
+
+- Archived-event recovery requires an archived state before permanently deleting
+  only that event's DynamoDB records; account, organization, security and audit
+  records are excluded.
+- Organizer verification documents are stored in a retained, encrypted, private
+  S3 bucket and exposed to the organizer/admin screens only through short-lived
+  presigned reads.
+- Admin MFA setup and participant password recovery use Cognito's native
+  software-token and forgot-password flows rather than V1-only HTTP endpoints.
+- Participant export, deletion preview and account deletion are scoped to the
+  authenticated Cognito subject. Registrations remain only as required financial
+  or audit records after participant PII is de-identified.
+- Merchandise Cashfree checkout now uses the same shared payment service as event
+  registration: the storefront sends an idempotent command, polls the existing
+  order contract while the provider session is prepared, and applies only
+  signed/normalized payment events to the merchandise order. A capture never
+  creates a race ticket.
+- The organizer event workspace keeps the V1 availability and description-rewrite
+  contracts. Cashfree availability reflects deployed payment configuration, while
+  description rewrite safely returns the organizer's authored copy when no V2 AI
+  provider is configured.
+- Organizer signup and application status use the V1 form contract while storing
+  only a password verifier and private proof metadata. Admin approval activates
+  the V2 organization and creates the Cognito organizer membership.
+- Admin-approved Cashfree refunds publish the shared payment-service
+  `RequestRefund` command with deterministic idempotency. Manual provider IDs are
+  duplicate-checked, and the admin screen reads the durable webhook-backed
+  refund state.
+- Cashfree capture-review actions are now admin-resolvable in V2: fulfillment
+  reuses the canonical capture transaction, while full refund releases the
+  held registration inventory and creates the canonical refund job before the
+  payment service contacts Cashfree.
+
+Payment-provider, email/WhatsApp delivery, edge-observability and tournament
+capabilities remain explicitly bounded by the provider/service contracts; the
+frontend must show those states rather than fabricate successful side effects.
+
 ## Acceptance gates
 
 1. Access-pattern review: every existing route/screen/filter/export is assigned a

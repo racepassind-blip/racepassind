@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 from typing import Any
 
 from backend.domain.errors import InvalidRegistrationCommand
@@ -36,6 +37,8 @@ class ParticipantSnapshot:
     consent_version: str
     phone: str | None = None
     date_of_birth: str | None = None
+    responses_json: str | None = None
+    selections_json: str | None = None
 
     def __post_init__(self) -> None:
         _require_text("full_name", self.full_name, 1, 120)
@@ -47,6 +50,18 @@ class ParticipantSnapshot:
             _require_text("phone", self.phone, 3, 32)
         if self.date_of_birth is not None:
             _require_text("date_of_birth", self.date_of_birth, 10, 10)
+        for name, value, maximum in (
+            ("responses_json", self.responses_json, 32_000),
+            ("selections_json", self.selections_json, 16_000),
+        ):
+            if value is not None:
+                _require_text(name, value, 2, maximum)
+                try:
+                    parsed = json.loads(value)
+                except json.JSONDecodeError as error:
+                    raise ValueError(f"{name} must contain valid JSON") from error
+                if not isinstance(parsed, dict):
+                    raise ValueError(f"{name} must contain a JSON object")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +93,8 @@ class RegistrationTransactionInput:
     refund_cutoff_at_epoch: int | None = None
     refund_percentage: int | None = None
     platform_fee_refundable: bool = False
+    allow_closed_registration: bool = False
+    participants: tuple[ParticipantSnapshot, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +120,27 @@ def build_registration_transaction(
         "SK": "META",
     }
     registration_key = registration_meta_key(values.org_id, values.registration_id)
-    participant_key = {
-        "PK": f"ORG#{values.org_id}#REG#{values.registration_id}",
-        "SK": "PERSON#PRIMARY",
-    }
+    participant_snapshots = values.participants or (values.participant,)
+    participant_puts = []
+    for index, snapshot in enumerate(participant_snapshots):
+        participant_key = {
+            "PK": f"ORG#{values.org_id}#REG#{values.registration_id}",
+            "SK": "PERSON#PRIMARY" if index == 0 else f"PERSON#{index + 1}",
+        }
+        participant_item = {
+            **_item_key(participant_key),
+            "entityType": _s("PARTICIPANT_SNAPSHOT"),
+            "schemaVersion": _n(1),
+            "participantIndex": _n(index),
+            "fullName": _s(snapshot.full_name),
+            "email": _s(snapshot.email),
+            "consentVersion": _s(snapshot.consent_version),
+            **_optional_string("phone", snapshot.phone),
+            **_optional_string("dateOfBirth", snapshot.date_of_birth),
+            **_optional_string("responsesJson", snapshot.responses_json),
+            **_optional_string("selectionsJson", snapshot.selections_json),
+        }
+        participant_puts.append({"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": participant_item, "ConditionExpression": "attribute_not_exists(PK)"}})
     outbox_key = {
         "PK": f"ORG#{values.org_id}#OUTBOX#{values.outbox_id}",
         "SK": "META",
@@ -138,23 +172,40 @@ def build_registration_transaction(
         ":now": _n(values.now_epoch),
     }
 
+    if values.allow_closed_registration:
+        event_condition_expression = "#status = :published AND #version = :eventMetaVersion"
+        event_condition_names = {"#status": "status", "#version": "version"}
+        event_condition_values = {
+            ":published": common_values[":published"],
+            ":eventMetaVersion": common_values[":eventMetaVersion"],
+        }
+    else:
+        event_condition_expression = (
+            "#status = :published AND #registrationOpen = :true "
+            "AND #version = :eventMetaVersion AND #registrationStart <= :now "
+            "AND (attribute_not_exists(#registrationEnd) OR #registrationEnd > :now)"
+        )
+        event_condition_names = {
+            "#status": "status",
+            "#registrationOpen": "registrationOpen",
+            "#version": "version",
+            "#registrationStart": "registrationStartEpoch",
+            "#registrationEnd": "registrationEndEpoch",
+        }
+        event_condition_values = {
+            ":published": common_values[":published"],
+            ":true": common_values[":true"],
+            ":eventMetaVersion": common_values[":eventMetaVersion"],
+            ":now": common_values[":now"],
+        }
+
     event_meta_condition = {
         "ConditionCheck": {
             "TableName": "__CORE_TABLE_NAME__",
             "Key": event_meta_key(values.org_id, values.event_id),
-            "ConditionExpression": (
-                "#status = :published AND #registrationOpen = :true "
-                "AND #version = :eventMetaVersion AND #registrationStart <= :now "
-                "AND (attribute_not_exists(#registrationEnd) OR #registrationEnd > :now)"
-            ),
-            "ExpressionAttributeNames": {
-                "#status": "status",
-                "#registrationOpen": "registrationOpen",
-                "#version": "version",
-                "#registrationStart": "registrationStartEpoch",
-                "#registrationEnd": "registrationEndEpoch",
-            },
-            "ExpressionAttributeValues": common_values,
+            "ConditionExpression": event_condition_expression,
+            "ExpressionAttributeNames": event_condition_names,
+            "ExpressionAttributeValues": event_condition_values,
         }
     }
 
@@ -276,6 +327,7 @@ def build_registration_transaction(
                 "schemaVersion": _n(1),
                 "version": _n(1),
                 "orgId": _s(values.org_id),
+                "registrationId": _s(values.registration_id),
                 "eventId": _s(values.event_id),
                 "ticketId": _s(values.ticket_id),
                 "orderId": _s(values.order_id),
@@ -284,25 +336,14 @@ def build_registration_transaction(
                 "paymentStatus": _s("free" if free_checkout else "pending"),
                 "participantCount": _n(participant_count),
                 "createdAtEpoch": _n(values.now_epoch),
+                # OwnerIndex is the participant's registration history index.
+                # Keep this on the canonical registration item so the account
+                # dashboard never needs a table scan or an organization hint
+                # supplied by the browser.
+                "G1PK": _s(f"USER#{values.caller_id}"),
+                "G1SK": _s(f"REG#{values.now_epoch:013d}#{values.registration_id}"),
                 "G2PK": _s(f"ORG#{values.org_id}#EVENT#{values.event_id}#REGS"),
                 "G2SK": _s(f"{values.now_epoch:013d}#{values.registration_id}"),
-            },
-            "ConditionExpression": "attribute_not_exists(PK)",
-        }
-    }
-
-    participant_put = {
-        "Put": {
-            "TableName": "__CORE_TABLE_NAME__",
-            "Item": {
-                **_item_key(participant_key),
-                "entityType": _s("PARTICIPANT_SNAPSHOT"),
-                "schemaVersion": _n(1),
-                "fullName": _s(values.participant.full_name),
-                "email": _s(values.participant.email),
-                "consentVersion": _s(values.participant.consent_version),
-                **_optional_string("phone", values.participant.phone),
-                **_optional_string("dateOfBirth", values.participant.date_of_birth),
             },
             "ConditionExpression": "attribute_not_exists(PK)",
         }
@@ -376,7 +417,7 @@ def build_registration_transaction(
             ticket_inventory_update,
             order_put,
             registration_put,
-            participant_put,
+            *participant_puts,
             command_put,
             {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": registration_lookup_item, "ConditionExpression": "attribute_not_exists(PK)"}},
         ]
@@ -405,6 +446,9 @@ def _validate_input(values: RegistrationTransactionInput) -> None:
             raise InvalidRegistrationCommand(f"{name} must be a non-empty bounded string")
     if values.reservation.event_id != values.event_id or values.reservation.ticket_id != values.ticket_id:
         raise InvalidRegistrationCommand("reservation identifiers do not match command identifiers")
+    participants = values.participants or (values.participant,)
+    if not participants or len(participants) != values.reservation.participant_count:
+        raise InvalidRegistrationCommand("participant snapshots do not match participant count")
     if values.event_inventory.capacity is not None and values.event_inventory.available is None:
         raise InvalidRegistrationCommand("event inventory capacity is invalid")
     if values.ticket_inventory.capacity is not None and values.ticket_inventory.available is None:

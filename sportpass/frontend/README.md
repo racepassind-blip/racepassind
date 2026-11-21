@@ -24,6 +24,15 @@ VITE_API_BASE_URL=<Core stack API Gateway endpoint>
 not put AWS credentials, Cashfree keys, ticket-signing secrets, WhatsApp
 tokens, or Secrets Manager values here.
 
+The frontend intentionally reuses the V1 SportPass presentation layer as its
+compatibility shell: the public site, participant dashboard, organizer tools,
+admin workspace, and merchandise screens retain the same routes, components,
+styles, and interaction patterns. The V2 boundary is below that shell. Cognito
+sessions and the V2 Core API are used for identity and the currently migrated
+event, organization, registration, ticket, and check-in flows; remaining
+feature-specific API migrations must preserve these UI contracts as their
+backend slices are added.
+
 The public event directory calls `GET /events` on the Core API. It returns only
 published event projections written during publication; it does not scan or
 expose organizer-private event records. Existing drafts must be published after

@@ -114,6 +114,7 @@ def check_in_registration(
 
     registration_version = _number(registration, "version")
     event_version = _number(event, "version")
+    registration_already_checked_in = _text_optional(registration, "checkInStatus") == "checked_in"
     try:
         client.transact_write_items(
             TransactItems=build_checkin_transaction(
@@ -128,6 +129,7 @@ def check_in_registration(
                 event_version=event_version,
                 registration_version=registration_version,
                 now_epoch=now,
+                registration_already_checked_in=registration_already_checked_in,
             )
         )
     except Exception as error:
@@ -191,6 +193,11 @@ def _text(item: dict[str, Any], name: str) -> str:
     if not isinstance(value, dict) or not isinstance(value.get("S"), str) or not value["S"]:
         raise RegistrationUnavailable("canonical record is incomplete")
     return value["S"]
+
+
+def _text_optional(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) else None
 
 
 def _number(item: dict[str, Any], name: str) -> int:

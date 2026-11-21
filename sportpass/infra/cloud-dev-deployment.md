@@ -63,7 +63,12 @@ Lambda execution environment and never logs it.
 
 Non-secret configuration remains normal deployment configuration: AWS region,
 stage, API origin, SES sender/reply-to addresses, Cashfree sandbox/production
-mode, webhook URL, WhatsApp phone-number ID, and Graph API version.
+mode, webhook URL, WhatsApp phone-number ID, Graph API version, Cashfree
+merchant account identifier, and payment return URL. Set
+`SPORTPASS_DEV_PAYMENT_MERCHANT_ACCOUNT_ID` to the same value as
+`CASHFREE_CLIENT_ID` in the `CASHFREE_SECRET_NAME` document. The core stack
+uses that identifier only to bind its payment command to the payment-service
+account; it never receives the Cashfree secret itself.
 
 SES sending uses the Lambda execution role (`ses:SendEmail`); it does not need
 an SES API key in Secrets Manager. The `sportpassindia.com` identity must still

@@ -56,7 +56,10 @@ def create_registration(
     idempotency_key: str,
     payload_digest: str,
     participant: ParticipantSnapshot,
+    participants: tuple[ParticipantSnapshot, ...] | None = None,
     now_epoch: int | None = None,
+    addons_subtotal_paise: int = 0,
+    allow_closed_registration: bool = False,
 ) -> RegistrationResult:
     """Create one individual registration with an atomic inventory hold.
 
@@ -89,7 +92,11 @@ def create_registration(
         client, core_table_name, ticket_inventory_key(org_id, event_id, ticket_id)
     )
 
-    _validate_event(event, now)
+    if allow_closed_registration:
+        if _required_text(event, "status") != "published":
+            raise RegistrationUnavailable("event is not published")
+    else:
+        _validate_event(event, now)
     _validate_ticket(ticket)
     event_meta_version = _required_number(event, "version")
     ticket_meta_version = _required_number(ticket, "version")
@@ -98,13 +105,17 @@ def create_registration(
     if currency != "INR":
         raise RegistrationUnavailable("ticket currency is not supported")
 
+    participant_snapshots = participants or (participant,)
+    if not participant_snapshots or participant_snapshots[0] != participant:
+        raise ValueError("participant must be the primary participant snapshot")
     reservation = prepare_registration(
         RegistrationRequest(
             event_id=event_id,
             ticket_id=ticket_id,
-            participant_count=1,
+            participant_count=len(participant_snapshots),
             pricing=OrderPricingInput(
                 ticket_subtotal_paise=ticket_price,
+                addons_subtotal_paise=addons_subtotal_paise,
                 sportpass_fee_paise=_optional_number(event, "sportpassFeePaise", 0),
                 fee_bearer=_optional_text(event, "feeBearer", "participant"),
                 currency=currency,
@@ -141,12 +152,14 @@ def create_registration(
             ticket_inventory=_inventory_state(ticket_inventory),
             reservation=reservation,
             participant=participant,
+            participants=participant_snapshots,
             now_epoch=now,
             refund_policy_enabled=_optional_bool(event, "refundPolicyEnabled", False),
             refund_policy_type=_optional_text(event, "refundPolicyType", "") or None,
             refund_cutoff_at_epoch=_optional_number_or_none(event, "refundCutoffAtEpoch"),
             refund_percentage=_optional_number_or_none(event, "refundPercentage"),
             platform_fee_refundable=_optional_bool(event, "platformFeeRefundable", False),
+            allow_closed_registration=allow_closed_registration,
         )
     )
     client.transact_write_items(
@@ -161,18 +174,34 @@ def create_registration(
     )
 
 
-def canonical_payload_digest(*, event_id: str, ticket_id: str, participant: ParticipantSnapshot) -> str:
+def canonical_payload_digest(
+    *,
+    event_id: str,
+    ticket_id: str,
+    participant: ParticipantSnapshot,
+    participants: tuple[ParticipantSnapshot, ...] | None = None,
+    addons_subtotal_paise: int = 0,
+) -> str:
     """Create a stable digest without storing the raw participant payload in logs."""
 
+    snapshots = participants or (participant,)
     canonical = json.dumps(
         [
             event_id,
             ticket_id,
-            participant.full_name,
-            participant.email,
-            participant.phone or "",
-            participant.date_of_birth or "",
-            participant.consent_version,
+            [
+                [
+                    snapshot.full_name,
+                    snapshot.email,
+                    snapshot.phone or "",
+                    snapshot.date_of_birth or "",
+                    snapshot.consent_version,
+                    snapshot.responses_json or "",
+                    snapshot.selections_json or "",
+                ]
+                for snapshot in snapshots
+            ],
+            addons_subtotal_paise,
         ],
         ensure_ascii=False,
         separators=(",", ":"),

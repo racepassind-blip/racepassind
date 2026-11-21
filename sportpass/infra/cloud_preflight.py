@@ -45,6 +45,11 @@ def validate_cloud_environment(
         _validate_origin(environment.get("SPORTPASS_ALLOWED_ORIGIN", ""), errors)
         _require_email(environment, "SPORTPASS_BUDGET_ALERT_EMAIL", errors)
         _require_secret_name(environment, "TICKET_SIGNING_SECRET_NAME", errors)
+        _require(environment, "PAYMENT_MERCHANT_ACCOUNT_ID", errors)
+        _require_url(environment, "PAYMENT_RETURN_URL", errors)
+        payment_environment = environment.get("CASHFREE_ENVIRONMENT", "sandbox").strip().lower()
+        if payment_environment not in {"sandbox", "production"}:
+            errors.append("CASHFREE_ENVIRONMENT must be sandbox or production")
 
     if "payments" in selected_services:
         if environment.get("PAYMENT_PROVIDER", "cashfree").strip().lower() != "cashfree":
@@ -124,6 +129,22 @@ def _validate_origin(value: str, errors: list[str]) -> None:
         errors.append("SPORTPASS_ALLOWED_ORIGIN must be a single http(s) origin")
     elif parsed.scheme != "https" or parsed.hostname in {"localhost", "127.0.0.1"}:
         errors.append("SPORTPASS_ALLOWED_ORIGIN must be a non-local HTTPS origin for cloud dev")
+
+
+def _require_url(environment: Mapping[str, str], name: str, errors: list[str]) -> None:
+    value = environment.get(name, "").strip()
+    if not value:
+        errors.append(f"{name} is required")
+        return
+    parsed = urlparse(value)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.hostname in {"localhost", "127.0.0.1"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        errors.append(f"{name} must be a non-local HTTPS URL")
 
 
 if __name__ == "__main__":

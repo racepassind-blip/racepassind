@@ -103,3 +103,18 @@ def test_pending_payment_cancellation_releases_hold_without_refund_job() -> None
 
     assert len(transaction.transact_items) == 7
     assert transaction.transact_items[1]["Update"]["ExpressionAttributeNames"]["#held"] == "held"
+
+
+def test_manual_payment_refund_is_recorded_without_provider_refund_job() -> None:
+    transaction = build_cancellation_transaction(
+        _values(manual_payment=True, payment_id=None)
+    )
+
+    assert len(transaction.transact_items) == 8
+    refund_item = transaction.transact_items[7]["Put"]["Item"]
+    assert refund_item["manual"] == {"BOOL": True}
+    assert "paymentId" not in refund_item
+    assert all(
+        action.get("Put", {}).get("Item", {}).get("jobType") != {"S": "REQUEST_REFUND"}
+        for action in transaction.transact_items
+    )

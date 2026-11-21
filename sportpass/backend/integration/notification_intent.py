@@ -20,8 +20,12 @@ def build_notification_intent(
     variables: dict[str, str],
     dedupe_key: str,
     now_epoch: int,
+    channel: str = "email",
 ) -> dict[str, Any]:
     """Return a Core outbox Put request for a versioned email command."""
+
+    if channel not in {"email", "whatsapp"}:
+        raise ValueError("notification channel is unsupported")
 
     item: dict[str, Any] = {
         "PK": {"S": f"ORG#{org_id}#OUTBOX#{outbox_id}"},
@@ -38,7 +42,7 @@ def build_notification_intent(
         "orderId": {"S": order_id},
         "notificationTemplateId": {"S": template_id},
         "notificationTemplateVersion": {"N": "1"},
-        "notificationChannel": {"S": "email"},
+        "notificationChannel": {"S": channel},
         "notificationLocale": {"S": "en-in"},
         "notificationPurpose": {"S": "transactional"},
         "notificationRecipientRef": {"S": recipient_ref},

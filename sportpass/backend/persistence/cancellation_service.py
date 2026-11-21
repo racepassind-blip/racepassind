@@ -53,6 +53,7 @@ def cancel_registration(
     payload_digest: str,
     reason: str,
     now_epoch: int | None = None,
+    allow_organizer: bool = False,
 ) -> CancellationResult:
     """Cancel a participant-owned registration and enqueue any refund.
 
@@ -86,7 +87,7 @@ def cancel_registration(
     )
     if _required_text(registration, "eventId") != event_id:
         raise CancellationUnavailable("registration does not belong to this event")
-    if _required_text(registration, "participantId") != caller_id:
+    if not allow_organizer and _required_text(registration, "participantId") != caller_id:
         raise PermissionError("registration is not owned by this participant")
     registration_status = _required_text(registration, "status")
     if registration_status not in {"pending_payment", "confirmed"}:
@@ -183,6 +184,8 @@ def cancel_registration(
             participant_phone=_optional_text(participant, "phone"),
             currency=currency,
             now_epoch=now,
+            actor_is_organizer=allow_organizer,
+            manual_payment=_optional_bool(order, "manualEntry", False),
         )
     )
     client.transact_write_items(

@@ -1,0 +1,17 @@
+{
+  "name": "SportPass India",
+  "short_name": "SportPass",
+  "description": "Event updates and race day information from SportPass India.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ff6b00",
+  "icons": [
+    {
+      "src": "/sp-favicon.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
