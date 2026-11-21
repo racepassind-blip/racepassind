@@ -5,7 +5,6 @@ import { ApiError, apiRequest, setAuthTokenProvider, setUnauthorizedHandler } fr
 import {
   getValidSession,
   respondToMfa,
-  respondToNewPassword,
   signIn,
   signOut,
   type AuthChallenge,
@@ -38,7 +37,7 @@ interface AuthContextType {
   isLoading: boolean;
   isInitialized: boolean;
   authError: string | null;
-  login: (email: string, password: string, challengeResponse?: { mfaCode?: string; newPassword?: string }) => Promise<AuthUser>;
+  login: (email: string, password: string, mfaCode?: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   retryBootstrap: () => void;
   isAdmin: boolean;
@@ -128,18 +127,16 @@ function LegacyCompatibleAuthProvider({ children }: { children: ReactNode }) {
     };
   }, [bootstrap, clearSession]);
 
-  const login = useCallback(async (email: string, password: string, challengeResponse?: { mfaCode?: string; newPassword?: string }) => {
+  const login = useCallback(async (email: string, password: string, mfaCode?: string) => {
     setIsLoading(true);
     setAuthError(null);
     try {
-      const result = challenge && challengeResponse?.newPassword && challenge.name === "NEW_PASSWORD_REQUIRED"
-        ? await respondToNewPassword(challenge, challengeResponse.newPassword)
-        : challenge && challengeResponse?.mfaCode
-          ? await respondToMfa(challenge, challengeResponse.mfaCode)
+      const result = challenge && mfaCode
+        ? await respondToMfa(challenge, mfaCode)
         : await signIn(email, password);
       if ("challenge" in result) {
         setChallenge(result.challenge);
-        throw new ApiError(401, result.challenge.name === "NEW_PASSWORD_REQUIRED" ? "new_password_required" : "admin_mfa_required");
+        throw new ApiError(401, result.challenge.name === "NEW_PASSWORD_REQUIRED" ? "password_reset_required" : "admin_mfa_required");
       }
       setChallenge(null);
       clearAccountCache(queryClient);

@@ -113,19 +113,6 @@ export async function respondToMfa(challenge: AuthChallenge, code: string) {
   return completeAuthResponse(response, challenge.username);
 }
 
-export async function respondToNewPassword(challenge: AuthChallenge, newPassword: string) {
-  const response = await request<CognitoResponse>("AWSCognitoIdentityProviderService.RespondToAuthChallenge", {
-    ClientId: required(clientId, "Cognito client ID"),
-    ChallengeName: "NEW_PASSWORD_REQUIRED",
-    Session: challenge.session,
-    ChallengeResponses: {
-      USERNAME: challenge.username,
-      NEW_PASSWORD: newPassword,
-    },
-  });
-  return completeAuthResponse(response, challenge.username);
-}
-
 export async function forgotPassword(email: string) {
   return request<CognitoResponse>("AWSCognitoIdentityProviderService.ForgotPassword", {
     ClientId: required(clientId, "Cognito client ID"),

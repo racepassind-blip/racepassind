@@ -17,12 +17,9 @@ const Login = () => {
   const { login, isLoading } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
   const [needsMfa, setNeedsMfa] = useState(false);
-  const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const from = getSafeRedirectPath((location.state as { from?: unknown })?.from);
@@ -43,15 +40,7 @@ const Login = () => {
       return;
     }
     try {
-      if (needsNewPassword && newPassword !== confirmNewPassword) {
-        setError("The new passwords do not match.");
-        return;
-      }
-      const loggedInUser = await login(
-        email.trim(),
-        password,
-        needsNewPassword ? { newPassword } : needsMfa ? { mfaCode } : undefined,
-      );
+      const loggedInUser = await login(email.trim(), password, needsMfa ? mfaCode : undefined);
       toast.success("Welcome back!");
       if (loggedInUser.role === "admin" && loggedInUser.mfaRequired && !loggedInUser.mfaEnabled) {
         navigate("/admin/mfa", { replace: true });
@@ -61,13 +50,11 @@ const Login = () => {
       navigate(destination, { replace: true });
     } catch (loginError) {
       if (loginError instanceof ApiError && loginError.message === "admin_mfa_required") {
-        setNeedsNewPassword(false);
         setNeedsMfa(true);
         setError("Enter the 6-digit code from your authenticator app.");
-      } else if (loginError instanceof ApiError && loginError.message === "new_password_required") {
+      } else if (loginError instanceof ApiError && loginError.message === "password_reset_required") {
         setNeedsMfa(false);
-        setNeedsNewPassword(true);
-        setError("Create a permanent password to continue.");
+        setError("This account has a temporary password. Select “Forgot password?” to create your permanent password.");
       } else {
         setError(loginError instanceof ApiError ? loginError.message : "Could not sign in. Please try again.");
       }
@@ -134,7 +121,7 @@ const Login = () => {
                   <p className="text-xs text-muted-foreground">Use the code from the authenticator app enrolled for this admin account.</p>
                 </div>}
                 <div className="space-y-2">
-                  <Label className="font-bold" htmlFor="password">{needsNewPassword ? "Temporary password" : "Password"}</Label>
+                  <Label className="font-bold" htmlFor="password">Password</Label>
                   <div className="relative">
                     <Input
                       id="password"
@@ -151,38 +138,9 @@ const Login = () => {
                     </button>
                   </div>
                 </div>
-                {needsNewPassword && <>
-                  <div className="space-y-2">
-                    <Label className="font-bold" htmlFor="new-password">Create permanent password</Label>
-                    <Input
-                      id="new-password"
-                      type="password"
-                      value={newPassword}
-                      onChange={(event) => setNewPassword(event.target.value)}
-                      autoComplete="new-password"
-                      minLength={8}
-                      required
-                      className="h-11 text-base"
-                    />
-                    <p className="text-xs text-muted-foreground">Use at least 8 characters with uppercase, lowercase, number, and symbol.</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="font-bold" htmlFor="confirm-new-password">Confirm permanent password</Label>
-                    <Input
-                      id="confirm-new-password"
-                      type="password"
-                      value={confirmNewPassword}
-                      onChange={(event) => setConfirmNewPassword(event.target.value)}
-                      autoComplete="new-password"
-                      minLength={8}
-                      required
-                      className="h-11 text-base"
-                    />
-                  </div>
-                </>}
                 {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-5 text-destructive">{error}</p>}
                 <Button type="submit" className="w-full gap-2 font-bold shadow-sm" size="lg" disabled={isLoading}>
-                  {isLoading ? (needsNewPassword ? "Setting password…" : "Signing in…") : needsNewPassword ? "Set password & sign in" : "Sign in"}
+                  {isLoading ? "Signing in…" : "Sign in"}
                   {!isLoading && <ArrowRight className="h-4 w-4" />}
                 </Button>
                 <div className="text-center">
