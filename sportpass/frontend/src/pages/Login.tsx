@@ -160,11 +160,11 @@ const Login = () => {
                       value={newPassword}
                       onChange={(event) => setNewPassword(event.target.value)}
                       autoComplete="new-password"
-                      minLength={12}
+                      minLength={8}
                       required
                       className="h-11 text-base"
                     />
-                    <p className="text-xs text-muted-foreground">Use at least 12 characters with uppercase, lowercase, number, and symbol.</p>
+                    <p className="text-xs text-muted-foreground">Use at least 8 characters with uppercase, lowercase, number, and symbol.</p>
                   </div>
                   <div className="space-y-2">
                     <Label className="font-bold" htmlFor="confirm-new-password">Confirm permanent password</Label>
@@ -174,7 +174,7 @@ const Login = () => {
                       value={confirmNewPassword}
                       onChange={(event) => setConfirmNewPassword(event.target.value)}
                       autoComplete="new-password"
-                      minLength={12}
+                      minLength={8}
                       required
                       className="h-11 text-base"
                     />
