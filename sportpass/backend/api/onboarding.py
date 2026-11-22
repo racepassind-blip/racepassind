@@ -34,9 +34,23 @@ _ORGANIZATION_TYPES = {
     "OTHER",
 }
 _DISCOVERY_SOURCES = {"REFERRAL", "SOCIAL_MEDIA", "SEARCH", "EVENT", "OTHER"}
-_ID_PROOF_TYPES = {"AADHAAR", "PAN", "PASSPORT", "DRIVING_LICENSE", "OTHER"}
+# Keep the accepted values aligned with the public signup form.  The legacy
+# spelling/value is retained so an existing application can still be edited.
+_ID_PROOF_TYPES = {
+    "AADHAAR",
+    "PAN",
+    "PASSPORT",
+    "DRIVING_LICENSE",
+    "DRIVING_LICENCE",
+    "VOTER_ID",
+    "GST",
+    "REGISTRATION_CERTIFICATE",
+    "ASSOCIATION_ID",
+    "OTHER",
+}
 _ID_PROOF_MIME = {"application/pdf", "image/png", "image/jpeg", "image/webp"}
 _PASSWORD_ITERATIONS = 310_000
+_PASSWORD_MIN_LENGTH = 12
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -111,6 +125,7 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
     _validate_proof(proof, proof_type)
 
     user_id = existing_compatibility.get("applicationUserId")
+    needs_confirmation = True
     if not user_id:
         try:
             result = cognito.sign_up(
@@ -120,6 +135,7 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
                 UserAttributes=[{"Name": "email", "Value": email}, {"Name": "name", "Value": applicant_name}],
             )
             user_id = result.get("UserSub")
+            needs_confirmation = not bool(result.get("UserConfirmed"))
         except Exception as error:
             if type(error).__name__ == "UsernameExistsException":
                 raise _Conflict("This email is already linked to a SportPass account. Sign in or use a different email address.")
@@ -220,12 +236,14 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
             ExpressionAttributeValues={":name": {"S": organization_name}, ":phone": {"S": phone}, ":responsiblePerson": {"S": applicant_name}, ":organizationType": {"S": organization_type}, ":city": {"S": city}, ":state": {"S": state}, ":documents": {"S": json.dumps([document], separators=(",", ":"))}, ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)}, ":pending": {"S": "pending"}, ":now": {"N": str(now)}},
             ConditionExpression="attribute_exists(PK)",
         )
-    return {"applicationId": organization_id, "status": "pending", "needsConfirmation": True}
+    return {"applicationId": organization_id, "status": "pending", "needsConfirmation": needs_confirmation}
 
 
 def _application_status(dynamodb: Any, body: dict[str, Any]) -> dict[str, Any]:
     email = _email(body.get("email"))
-    password = _password(body.get("password"))
+    # Keep status lookup compatible with applications created before the
+    # Cognito-aligned signup password policy was enforced.
+    password = _status_password(body.get("password"))
     item = _get(dynamodb, _required_environment("CORE_TABLE_NAME"), organization_profile_key(_application_id(email)))
     if not item:
         raise _Unauthorized("Invalid email or password")
@@ -371,8 +389,21 @@ def _email(value: Any) -> str:
 
 
 def _password(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or not _PASSWORD_MIN_LENGTH <= len(value) <= 256
+        or not re.search(r"[a-z]", value)
+        or not re.search(r"[A-Z]", value)
+        or not re.search(r"[0-9]", value)
+        or not re.search(r"[^A-Za-z0-9]", value)
+    ):
+        raise _InvalidRequest("password must be at least 12 characters with upper, lower, number, and symbol")
+    return value
+
+
+def _status_password(value: Any) -> str:
     if not isinstance(value, str) or not 8 <= len(value) <= 256:
-        raise _InvalidRequest("password must be between 8 and 256 characters")
+        raise _InvalidRequest("password is invalid")
     return value
 
 

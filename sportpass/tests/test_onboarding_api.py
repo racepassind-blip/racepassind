@@ -53,7 +53,7 @@ def _multipart() -> str:
         "name": "Asha Rao",
         "email": "asha@example.com",
         "phone": "+919876543210",
-        "password": "strong-password-1",
+        "password": "Strong-password-1!",
         "privacy_policy_accepted": "true",
         "organization_type": "RUNNING_CLUB",
         "address": "12 Marine Drive",
@@ -63,7 +63,8 @@ def _multipart() -> str:
         "event_history": "We have organized community runs for more than three years.",
         "discovery_source": "SEARCH",
         "payment_preference": "",
-        "id_proof_type": "PAN",
+        # This is the exact value sent by the public signup form.
+        "id_proof_type": "DRIVING_LICENCE",
         "upi_id": "",
         "payee_name": "",
         "legal_name": "",
@@ -102,7 +103,7 @@ def test_organizer_application_submission_and_status_round_trip(monkeypatch):
     assert len(s3.uploads) == 1
 
     status_response = handler(
-        {"routeKey": "POST /auth/organizer-application/status", "body": json.dumps({"email": "asha@example.com", "password": "strong-password-1"})},
+        {"routeKey": "POST /auth/organizer-application/status", "body": json.dumps({"email": "asha@example.com", "password": "Strong-password-1!"})},
         None,
     )
 
@@ -110,13 +111,13 @@ def test_organizer_application_submission_and_status_round_trip(monkeypatch):
     status = json.loads(status_response["body"])
     assert status["organizationName"] == "Mumbai Runners"
     assert status["status"] == "pending"
-    assert status["idProofType"] == "PAN"
+    assert status["idProofType"] == "DRIVING_LICENCE"
 
 
 def test_application_password_verifier_does_not_store_plaintext():
     from backend.api.onboarding import _password_verifier, _verify_password
 
-    encoded = _password_verifier("strong-password-1")
-    assert "strong-password-1" not in encoded
-    assert _verify_password("strong-password-1", encoded)
-    assert not _verify_password("wrong-password", encoded)
+    encoded = _password_verifier("Strong-password-1!")
+    assert "Strong-password-1!" not in encoded
+    assert _verify_password("Strong-password-1!", encoded)
+    assert not _verify_password("Wrong-password-1!", encoded)

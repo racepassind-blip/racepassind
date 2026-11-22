@@ -15,6 +15,8 @@ import { confirmSignUp as confirmCognitoSignUp, signUp as signUpWithCognito } fr
 const RequiredMark = () => <span aria-hidden="true" className="text-destructive">*</span>;
 const ORGANIZER_ID_PROOF_MAX_BYTES = 2_000_000;
 const ORGANIZER_ID_PROOF_MAX_MB = ORGANIZER_ID_PROOF_MAX_BYTES / 1_000_000;
+const ACCOUNT_PASSWORD_MIN_LENGTH = 12;
+const ACCOUNT_PASSWORD_PATTERN = "(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{12,}";
 import { isValidIndianMobile } from "@/lib/phone";
 
 type SignupMode = "participant" | "organizer";
@@ -36,6 +38,11 @@ interface ApplicationStatus {
   rejectionReason: string | null;
   createdAt: string;
   paymentDetails: {upiId?: string; payeeName?: string; legalName?: string; panNumber?: string};
+}
+
+interface OrganizerSignupResponse {
+  status: "pending";
+  needsConfirmation?: boolean;
 }
 
 const Signup = () => {
@@ -137,12 +144,14 @@ const Signup = () => {
         body.append("payee_name", form.payeeName);
         body.append("legal_name", form.legalName);
         body.append("pan_number", form.panNumber);
-        await apiRequest("/auth/organizer-signup", {
+        const result = await apiRequest<OrganizerSignupResponse>("/auth/organizer-signup", {
           method: "POST",
           body,
         });
-        setSubmitted(true);
-        toast.success("Your organizer application is awaiting approval.");
+        const needsEmailConfirmation = result.needsConfirmation === true;
+        setNeedsConfirmation(needsEmailConfirmation);
+        setSubmitted(!needsEmailConfirmation);
+        toast.success(needsEmailConfirmation ? "Application received. Check your email to verify your account." : "Your organizer application is awaiting approval.");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not complete signup.");
@@ -151,11 +160,17 @@ const Signup = () => {
     }
   };
 
-  const confirmParticipant = async (event: FormEvent<HTMLFormElement>) => {
+  const confirmAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLoading(true);
     try {
       await confirmCognitoSignUp(form.email.trim(), confirmationCode.trim());
+      if (mode === "organizer") {
+        setNeedsConfirmation(false);
+        setSubmitted(true);
+        toast.success("Email verified. Your organizer application is awaiting approval.");
+        return;
+      }
       await login(form.email.trim(), form.password);
       toast.success("Your participant account is ready.");
       navigate(returnTo ?? "/dashboard", { replace: true });
@@ -175,7 +190,7 @@ const Signup = () => {
         <div className="space-y-2"><Label htmlFor="signup-phone">Phone {isParticipant ? <span className="font-normal text-muted-foreground">(optional)</span> : <RequiredMark />}</Label><Input id="signup-phone" type="tel" inputMode="tel" value={form.phone} onChange={(event) => updateForm("phone", event.target.value)} required={!isParticipant} maxLength={20} autoComplete="tel" placeholder="+91 98765 43210" /></div>
       </div>
       <div className="space-y-2"><Label htmlFor="signup-email">Email address <RequiredMark /></Label><Input id="signup-email" type="email" value={form.email} onChange={(event) => updateForm("email", event.target.value)} required maxLength={320} autoComplete="email" placeholder="you@example.com" /></div>
-      <div className="space-y-2"><Label htmlFor="signup-password">Password <RequiredMark /></Label><div className="relative"><Input id="signup-password" type={showPassword ? "text" : "password"} value={form.password} onChange={(event) => updateForm("password", event.target.value)} required minLength={8} maxLength={256} autoComplete="new-password" placeholder="At least 8 characters" className="pr-10" /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div><p className="text-xs text-muted-foreground">At least 8 characters.</p></div>
+      <div className="space-y-2"><Label htmlFor="signup-password">Password <RequiredMark /></Label><div className="relative"><Input id="signup-password" type={showPassword ? "text" : "password"} value={form.password} onChange={(event) => updateForm("password", event.target.value)} required minLength={ACCOUNT_PASSWORD_MIN_LENGTH} maxLength={256} pattern={ACCOUNT_PASSWORD_PATTERN} title="Use at least 12 characters with uppercase, lowercase, number, and symbol." autoComplete="new-password" placeholder="At least 12 characters with upper/lowercase, number, and symbol" className="pr-10" /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div><p className="text-xs text-muted-foreground">At least 12 characters with uppercase, lowercase, number, and symbol.</p></div>
     </>
   );
   const sectionHeading = (number: string, title: string, description: string) => (
@@ -256,7 +271,7 @@ const Signup = () => {
                     <CardDescription>Enter the verification code sent to {form.email}.</CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <form onSubmit={confirmParticipant} className="space-y-4">
+                    <form onSubmit={confirmAccount} className="space-y-4">
                       <div className="space-y-2"><Label htmlFor="confirmation-code">Verification code</Label><Input id="confirmation-code" inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value.replace(/\D/g, ""))} required maxLength={6} /></div>
                       <Button className="w-full" disabled={loading}>{loading ? "Verifying…" : "Verify account"}</Button>
                     </form>
