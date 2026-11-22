@@ -28,6 +28,7 @@ provider:
         - cache-control
         - content-type
         - idempotency-key
+        - x-request-id
       allowedMethods:
         - GET
         - POST
