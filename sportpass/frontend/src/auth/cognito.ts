@@ -68,6 +68,29 @@ export async function getValidSession(): Promise<AuthSession | null> {
   }
 }
 
+/**
+ * Refresh an active session even when its current token is still valid.
+ * Cognito group membership is emitted in newly issued tokens, so this is
+ * needed after an admin/organizer assignment made while the app is open.
+ */
+export async function refreshCurrentSession(): Promise<AuthSession | null> {
+  if (!currentSession) return null;
+  if (!currentSession.refreshToken) return currentSession;
+
+  const refreshToken = currentSession.refreshToken;
+  if (!refreshInFlight) {
+    refreshInFlight = refreshSession(refreshToken).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  try {
+    return await refreshInFlight;
+  } catch {
+    currentSession = null;
+    return null;
+  }
+}
+
 export async function signUp(email: string, password: string, displayName: string) {
   return request<CognitoResponse>("AWSCognitoIdentityProviderService.SignUp", {
     ClientId: required(clientId, "Cognito client ID"),

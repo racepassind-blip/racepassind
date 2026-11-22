@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiRequest, setAuthTokenProvider, setUnauthorizedHandler } from "@/lib/api";
 import {
   getValidSession,
+  refreshCurrentSession,
   respondToMfa,
   signIn,
   signOut,
@@ -91,8 +92,8 @@ function LegacyCompatibleAuthProvider({ children }: { children: ReactNode }) {
     clearAccountCache(queryClient);
   }, [queryClient]);
 
-  const loadCurrentUser = useCallback(async (): Promise<AuthUser | null> => {
-    const session = await getValidSession();
+  const loadCurrentUser = useCallback(async (refreshRoles = false): Promise<AuthUser | null> => {
+    const session = refreshRoles ? await refreshCurrentSession() : await getValidSession();
     if (!session) return null;
     const profile = await apiRequest<UserProfile>("/me");
     const nextUser = profileToUser(profile);
@@ -104,7 +105,7 @@ function LegacyCompatibleAuthProvider({ children }: { children: ReactNode }) {
     setIsLoading(true);
     setAuthError(null);
     try {
-      const currentUser = await loadCurrentUser();
+      const currentUser = await loadCurrentUser(true);
       if (!currentUser) clearSession();
     } catch (error) {
       clearSession();
