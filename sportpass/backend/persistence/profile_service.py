@@ -38,7 +38,13 @@ def sync_profile(
     email_claim = auth.claims.get("email")
     email = email_claim.strip().lower() if isinstance(email_claim, str) and email_claim.strip() else None
     name_claim = auth.claims.get("name")
-    display_name = name_claim.strip() if isinstance(name_claim, str) and name_claim.strip() else auth.subject
+    display_name = (
+        name_claim.strip()
+        if isinstance(name_claim, str) and name_claim.strip()
+        else email.split("@", 1)[0]
+        if email and "@" in email
+        else "SportPass user"
+    )
     locale_claim = auth.claims.get("locale")
     locale = locale_claim.strip() if isinstance(locale_claim, str) and locale_claim.strip() else "en-IN"
     verified_claim = auth.claims.get("email_verified")
@@ -49,7 +55,7 @@ def sync_profile(
         UpdateExpression=(
             "SET #entityType = :entityType, #schemaVersion = :schemaVersion, "
             "#userId = :userId, #email = :email, emailVerified = :emailVerified, "
-            "displayName = if_not_exists(displayName, :displayName), "
+            "displayName = :displayName, "
             "locale = if_not_exists(locale, :locale), "
             "createdAtEpoch = if_not_exists(createdAtEpoch, :now), "
             "updatedAtEpoch = :now, lastSeenAtEpoch = :now"

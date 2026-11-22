@@ -1319,9 +1319,15 @@ resources:
                     - dynamodb:Query
                     - dynamodb:TransactWriteItems
                   Resource:
-                    Fn::GetAtt:
-                      - CoreTable
-                      - Arn
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/OwnerIndex
                 - Effect: Allow
                   Action:
                     - s3:GetObject
