@@ -38,6 +38,13 @@ class _Cognito:
         return {"UserSub": "user-sub-1", "UserConfirmed": False}
 
 
+class _InvalidPasswordCognito:
+    def sign_up(self, **kwargs):
+        error = RuntimeError("password policy rejected")
+        error.response = {"Error": {"Code": "InvalidPasswordException"}}
+        raise error
+
+
 class _S3:
     def __init__(self):
         self.uploads = []
@@ -121,3 +128,26 @@ def test_application_password_verifier_does_not_store_plaintext():
     assert "Strong-password-1!" not in encoded
     assert _verify_password("Strong-password-1!", encoded)
     assert not _verify_password("Wrong-password-1!", encoded)
+
+
+def test_cognito_password_policy_errors_are_not_returned_as_internal_errors(monkeypatch):
+    dynamo = _Dynamo()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": _InvalidPasswordCognito(), "s3": s3}[name]))
+
+    response = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(),
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 422
+    assert json.loads(response["body"])["code"] == "invalid_request"

@@ -72,7 +72,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except _Unauthorized as error:
         return _response(401, {"code": "invalid_credentials", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - AWS/runtime boundary
-        print(json.dumps({"event": "onboarding_unexpected_error", "requestId": request_id, "errorType": type(error).__name__}))
+        error_code = _aws_error_code(error)
+        if error_code == "InvalidPasswordException":
+            return _response(422, {"code": "invalid_request", "message": "Password must be at least 12 characters with upper, lower, number, and symbol"}, request_id)
+        if error_code == "UsernameExistsException":
+            return _response(409, {"code": "application_conflict", "message": "This email is already linked to a SportPass account. Sign in or use a different email address."}, request_id)
+        if error_code in {"LimitExceededException", "TooManyRequestsException"}:
+            return _response(429, {"code": "rate_limited", "message": "Too many signup attempts. Please wait a moment and try again."}, request_id)
+        print(json.dumps({"event": "onboarding_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": error_code}))
         return _response(500, {"code": "internal_error", "message": "Unable to process organizer application"}, request_id)
 
 
@@ -377,6 +384,15 @@ def _required_environment(name: str) -> str:
     if not value:
         raise RuntimeError(f"missing required environment setting: {name}")
     return value
+
+
+def _aws_error_code(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        details = response.get("Error")
+        if isinstance(details, dict) and isinstance(details.get("Code"), str):
+            return details["Code"]
+    return type(error).__name__
 
 
 def _email(value: Any) -> str:
