@@ -1543,6 +1543,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - cognito-idp:SignUp
+                    - cognito-idp:AdminDeleteUser
                   Resource:
                     Fn::GetAtt:
                       - SportPassUserPool
@@ -1554,6 +1555,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - s3:PutObject
+                    - s3:DeleteObject
                   Resource:
                     Fn::Join: ['', [Fn::GetAtt: [VerificationBucket, Arn], '/*']]
           - PolicyName: onboarding-logs

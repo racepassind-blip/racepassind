@@ -132,6 +132,7 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
     _validate_proof(proof, proof_type)
 
     user_id = existing_compatibility.get("applicationUserId")
+    created_cognito_user = False
     needs_confirmation = True
     if not user_id:
         try:
@@ -149,100 +150,109 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
             raise
         if not isinstance(user_id, str) or not user_id:
             raise RuntimeError("Cognito did not return a user id")
+        created_cognito_user = True
 
     now = int(time.time())
+    verification_bucket = _required_environment("VERIFICATION_BUCKET")
     object_key = f"organizer-applications/{organization_id}/id-proof"
-    s3.put_object(
-        Bucket=_required_environment("VERIFICATION_BUCKET"),
-        Key=object_key,
-        Body=proof,
-        ContentType=proof_type,
-        ServerSideEncryption="AES256",
-    )
-    verifier = _password_verifier(password)
-    compatibility = {
-        **existing_compatibility,
-        "applicationStatus": "pending",
-        "applicationUserId": user_id,
-        "applicationEmail": email,
-        "applicationPasswordVerifier": verifier,
-        "applicationMessage": "Organizer application submitted for review.",
-        "organizationType": organization_type,
-        "responsiblePerson": applicant_name,
-        "address": address,
-        "pincode": pincode,
-        "eventHistory": event_history,
-        "discoverySource": discovery_source,
-        "paymentPreference": (form.get("payment_preference") or "").strip() or None,
-        "idProofType": id_proof_type,
-        "idProofFilename": filename,
-        "hasIdProof": True,
-        "privacyPolicyAccepted": True,
-        "privacyPolicyVersion": "v1",
-        "paymentDetails": {
-            key: value
-            for key, value in {
-                "upiId": (form.get("upi_id") or "").strip(),
-                "payeeName": (form.get("payee_name") or "").strip(),
-                "legalName": (form.get("legal_name") or "").strip(),
-                "panNumber": (form.get("pan_number") or "").strip(),
-            }.items()
-            if value
-        },
-        "applicationRejectionReason": None,
-        "updatedAtEpoch": now,
-    }
-    document = {"id": hashlib.sha256(object_key.encode()).hexdigest()[:24], "documentType": id_proof_type, "filename": filename, "sizeBytes": len(proof), "objectKey": object_key}
-    item = {
-        **_typed_key(organization_profile_key(organization_id)),
-        "entityType": {"S": "ORGANIZATION"},
-        "schemaVersion": {"N": "1"},
-        "version": {"N": "1"},
-        "organizationId": {"S": organization_id},
-        "name": {"S": organization_name},
-        "slug": {"S": f"application-{organization_id}"},
-        "status": {"S": "pending"},
-        "email": {"S": email},
-        "phone": {"S": phone},
-        "responsiblePerson": {"S": applicant_name},
-        "organizationType": {"S": organization_type},
-        "city": {"S": city},
-        "state": {"S": state},
-        "verificationDocuments": {"S": json.dumps([document], separators=(",", ":"))},
-        "compatibilityJson": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)},
-        "createdBy": {"S": user_id},
-        "createdAtEpoch": {"N": str(_number(existing or {}, "createdAtEpoch", now))},
-        "updatedAtEpoch": {"N": str(now)},
-    }
-    if existing is None:
-        identity_item = {
-            **_typed_key(user_profile_key(user_id)),
-            "entityType": {"S": "USER_PROFILE"},
+    proof_uploaded = False
+    try:
+        s3.put_object(
+            Bucket=verification_bucket,
+            Key=object_key,
+            Body=proof,
+            ContentType=proof_type,
+            ServerSideEncryption="AES256",
+        )
+        proof_uploaded = True
+        verifier = _password_verifier(password)
+        compatibility = {
+            **existing_compatibility,
+            "applicationStatus": "pending",
+            "applicationUserId": user_id,
+            "applicationEmail": email,
+            "applicationPasswordVerifier": verifier,
+            "applicationMessage": "Organizer application submitted for review.",
+            "organizationType": organization_type,
+            "responsiblePerson": applicant_name,
+            "address": address,
+            "pincode": pincode,
+            "eventHistory": event_history,
+            "discoverySource": discovery_source,
+            "paymentPreference": (form.get("payment_preference") or "").strip() or None,
+            "idProofType": id_proof_type,
+            "idProofFilename": filename,
+            "hasIdProof": True,
+            "privacyPolicyAccepted": True,
+            "privacyPolicyVersion": "v1",
+            "paymentDetails": {
+                key: value
+                for key, value in {
+                    "upiId": (form.get("upi_id") or "").strip(),
+                    "payeeName": (form.get("payee_name") or "").strip(),
+                    "legalName": (form.get("legal_name") or "").strip(),
+                    "panNumber": (form.get("pan_number") or "").strip(),
+                }.items()
+                if value
+            },
+            "applicationRejectionReason": None,
+            "updatedAtEpoch": now,
+        }
+        document = {"id": hashlib.sha256(object_key.encode()).hexdigest()[:24], "documentType": id_proof_type, "filename": filename, "sizeBytes": len(proof), "objectKey": object_key}
+        item = {
+            **_typed_key(organization_profile_key(organization_id)),
+            "entityType": {"S": "ORGANIZATION"},
             "schemaVersion": {"N": "1"},
-            "userId": {"S": user_id},
+            "version": {"N": "1"},
+            "organizationId": {"S": organization_id},
+            "name": {"S": organization_name},
+            "slug": {"S": f"application-{organization_id}"},
+            "status": {"S": "pending"},
             "email": {"S": email},
-            "emailVerified": {"BOOL": False},
-            "displayName": {"S": applicant_name},
-            "locale": {"S": "en-IN"},
-            "createdAtEpoch": {"N": str(now)},
+            "phone": {"S": phone},
+            "responsiblePerson": {"S": applicant_name},
+            "organizationType": {"S": organization_type},
+            "city": {"S": city},
+            "state": {"S": state},
+            "verificationDocuments": {"S": json.dumps([document], separators=(",", ":"))},
+            "compatibilityJson": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)},
+            "createdBy": {"S": user_id},
+            "createdAtEpoch": {"N": str(_number(existing or {}, "createdAtEpoch", now))},
             "updatedAtEpoch": {"N": str(now)},
         }
-        dynamodb.transact_write_items(
-            TransactItems=[
-                {"Put": {"TableName": core_table, "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
-                {"Put": {"TableName": identity_table, "Item": identity_item, "ConditionExpression": "attribute_not_exists(PK)"}},
-            ],
-            ClientRequestToken=hashlib.sha256(f"organizer-application:{email}".encode()).hexdigest()[:36],
-        )
-    else:
-        dynamodb.update_item(
-            TableName=core_table,
-            Key=_typed_key(organization_profile_key(organization_id)),
-            UpdateExpression="SET #name = :name, phone = :phone, responsiblePerson = :responsiblePerson, organizationType = :organizationType, city = :city, #state = :state, verificationDocuments = :documents, compatibilityJson = :compatibility, #status = :pending, updatedAtEpoch = :now",
-            ExpressionAttributeNames={"#name": "name", "#state": "state", "#status": "status"},
-            ExpressionAttributeValues={":name": {"S": organization_name}, ":phone": {"S": phone}, ":responsiblePerson": {"S": applicant_name}, ":organizationType": {"S": organization_type}, ":city": {"S": city}, ":state": {"S": state}, ":documents": {"S": json.dumps([document], separators=(",", ":"))}, ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)}, ":pending": {"S": "pending"}, ":now": {"N": str(now)}},
-            ConditionExpression="attribute_exists(PK)",
-        )
+        if existing is None:
+            identity_item = {
+                **_typed_key(user_profile_key(user_id)),
+                "entityType": {"S": "USER_PROFILE"},
+                "schemaVersion": {"N": "1"},
+                "userId": {"S": user_id},
+                "email": {"S": email},
+                "emailVerified": {"BOOL": False},
+                "displayName": {"S": applicant_name},
+                "locale": {"S": "en-IN"},
+                "createdAtEpoch": {"N": str(now)},
+                "updatedAtEpoch": {"N": str(now)},
+            }
+            dynamodb.transact_write_items(
+                TransactItems=[
+                    {"Put": {"TableName": core_table, "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                    {"Put": {"TableName": identity_table, "Item": identity_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                ],
+                ClientRequestToken=hashlib.sha256(f"organizer-application:{email}".encode()).hexdigest()[:36],
+            )
+        else:
+            dynamodb.update_item(
+                TableName=core_table,
+                Key=_typed_key(organization_profile_key(organization_id)),
+                UpdateExpression="SET #name = :name, phone = :phone, responsiblePerson = :responsiblePerson, organizationType = :organizationType, city = :city, #state = :state, verificationDocuments = :documents, compatibilityJson = :compatibility, #status = :pending, updatedAtEpoch = :now",
+                ExpressionAttributeNames={"#name": "name", "#state": "state", "#status": "status"},
+                ExpressionAttributeValues={":name": {"S": organization_name}, ":phone": {"S": phone}, ":responsiblePerson": {"S": applicant_name}, ":organizationType": {"S": organization_type}, ":city": {"S": city}, ":state": {"S": state}, ":documents": {"S": json.dumps([document], separators=(",", ":"))}, ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)}, ":pending": {"S": "pending"}, ":now": {"N": str(now)}},
+                ConditionExpression="attribute_exists(PK)",
+            )
+    except Exception:
+        if created_cognito_user:
+            _rollback_created_user(cognito, s3, email, verification_bucket, object_key, proof_uploaded, organization_id)
+        raise
     return {"applicationId": organization_id, "status": "pending", "needsConfirmation": needs_confirmation}
 
 
@@ -393,6 +403,18 @@ def _aws_error_code(error: Exception) -> str:
         if isinstance(details, dict) and isinstance(details.get("Code"), str):
             return details["Code"]
     return type(error).__name__
+
+
+def _rollback_created_user(cognito: Any, s3: Any, email: str, verification_bucket: str, object_key: str, proof_uploaded: bool, organization_id: str) -> None:
+    if proof_uploaded:
+        try:
+            s3.delete_object(Bucket=verification_bucket, Key=object_key)
+        except Exception as error:  # pragma: no cover - provider cleanup boundary
+            print(json.dumps({"event": "organizer_signup_rollback_storage_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
+    try:
+        cognito.admin_delete_user(UserPoolId=_required_environment("COGNITO_USER_POOL_ID"), Username=email)
+    except Exception as error:  # pragma: no cover - provider cleanup boundary
+        print(json.dumps({"event": "organizer_signup_rollback_cognito_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
 
 
 def _email(value: Any) -> str:

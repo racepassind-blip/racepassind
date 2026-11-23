@@ -34,8 +34,14 @@ class _Dynamo:
 
 
 class _Cognito:
+    def __init__(self):
+        self.deleted = []
+
     def sign_up(self, **kwargs):
         return {"UserSub": "user-sub-1", "UserConfirmed": False}
+
+    def admin_delete_user(self, **kwargs):
+        self.deleted.append(kwargs)
 
 
 class _InvalidPasswordCognito:
@@ -48,12 +54,21 @@ class _InvalidPasswordCognito:
 class _S3:
     def __init__(self):
         self.uploads = []
+        self.deletes = []
 
     def put_object(self, **kwargs):
         self.uploads.append(kwargs)
 
+    def delete_object(self, **kwargs):
+        self.deletes.append(kwargs)
 
-def _multipart() -> str:
+
+class _FailingDynamo(_Dynamo):
+    def transact_write_items(self, *, TransactItems, **kwargs):
+        raise RuntimeError("storage write failed")
+
+
+def _multipart(**overrides: str) -> str:
     boundary = "----sportpass-test"
     fields = {
         "organization_name": "Mumbai Runners",
@@ -77,6 +92,7 @@ def _multipart() -> str:
         "legal_name": "",
         "pan_number": "",
     }
+    fields.update(overrides)
     body = bytearray()
     for name, value in fields.items():
         body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
@@ -151,3 +167,55 @@ def test_cognito_password_policy_errors_are_not_returned_as_internal_errors(monk
 
     assert response["statusCode"] == 422
     assert json.loads(response["body"])["code"] == "invalid_request"
+
+
+def test_invalid_pincode_is_rejected_before_cognito_signup(monkeypatch):
+    dynamo = _Dynamo()
+    cognito = _Cognito()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
+
+    response = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(pincode="57000"),
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 422
+    assert cognito.deleted == []
+    assert s3.uploads == []
+
+
+def test_failed_storage_write_rolls_back_cognito_user_and_proof(monkeypatch):
+    dynamo = _FailingDynamo()
+    cognito = _Cognito()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
+
+    response = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(),
+        },
+        None,
+    )
+
+    assert response["statusCode"] == 500
+    assert cognito.deleted == [{"UserPoolId": "pool", "Username": "asha@example.com"}]
+    assert len(s3.uploads) == 1
+    assert len(s3.deletes) == 1
