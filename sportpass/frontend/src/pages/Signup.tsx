@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
-import { confirmSignUp as confirmCognitoSignUp, signUp as signUpWithCognito } from "@/auth/cognito";
+import { confirmSignUp as confirmCognitoSignUp, resendConfirmationCode, signUp as signUpWithCognito } from "@/auth/cognito";
 import {
   ACCOUNT_PASSWORD_MIN_LENGTH,
   ACCOUNT_PASSWORD_PATTERN,
@@ -39,6 +39,8 @@ interface ApplicationStatus {
   rejectionReason: string | null;
   createdAt: string;
   paymentDetails: {upiId?: string; payeeName?: string; legalName?: string; panNumber?: string};
+  emailVerified: boolean;
+  accountRecoverable?: boolean;
 }
 
 interface OrganizerSignupResponse {
@@ -58,6 +60,8 @@ const Signup = () => {
   const [submitted, setSubmitted] = useState(false);
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [confirmationCode, setConfirmationCode] = useState("");
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
+  const [recoveringAccount, setRecoveringAccount] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(searchParams.has("status"));
   const [application, setApplication] = useState<ApplicationStatus | null>(null);
   const [form, setForm] = useState({
@@ -91,7 +95,8 @@ const Signup = () => {
       setApplication(null);
       setLoading(true);
       try {
-        setApplication(await apiRequest<ApplicationStatus>("/auth/organizer-application/status", { method: "POST", body: JSON.stringify({email: form.email, password: form.password}) }));
+        const result = await apiRequest<ApplicationStatus>("/auth/organizer-application/status", { method: "POST", body: JSON.stringify({email: form.email, password: form.password}) });
+        setApplication(result);
       } catch (error) { toast.error(error instanceof Error ? error.message : "Could not check application"); }
       finally { setLoading(false); }
       return;
@@ -158,6 +163,7 @@ const Signup = () => {
       if (mode === "organizer") {
         setNeedsConfirmation(false);
         setSubmitted(true);
+        setApplication((current) => current ? {...current, emailVerified: true, accountRecoverable: false} : current);
         toast.success("Email verified. Your organizer application is awaiting approval.");
         return;
       }
@@ -168,6 +174,43 @@ const Signup = () => {
       toast.error(error instanceof Error ? error.message : "Could not verify your account.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const resendCode = async () => {
+    const email = form.email.trim();
+    if (!email) {
+      toast.error("Enter your email address first.");
+      return;
+    }
+    setResendingConfirmation(true);
+    try {
+      await resendConfirmationCode(email);
+      toast.success("A new verification code was sent to your email.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resend the verification code.");
+    } finally {
+      setResendingConfirmation(false);
+    }
+  };
+
+  const recoverAccount = async () => {
+    const email = form.email.trim();
+    if (!email) return toast.error("Enter your email address first.");
+    setRecoveringAccount(true);
+    try {
+      const result = await apiRequest<{status: string}>("/auth/organizer-application/recover", {method: "POST", body: JSON.stringify({email})});
+      if (result.status === "already_verified") {
+        toast.success("This email is already verified. Sign in or check your application status.");
+      } else {
+        await resendConfirmationCode(email);
+        setNeedsConfirmation(true);
+        toast.success("A verification code was sent. Enter it below.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not recover the account.");
+    } finally {
+      setRecoveringAccount(false);
     }
   };
 
@@ -244,37 +287,43 @@ const Signup = () => {
               </div>
 
               {!isParticipant && <Button variant="outline" className="mb-6 h-11 w-full justify-between rounded-xl px-4" onClick={() => {setCheckingStatus(!checkingStatus); setApplication(null); setSubmitted(false);}}><span>{checkingStatus ? "Start a new application" : "Already applied? Check status"}</span><ArrowRight className="h-4 w-4" /></Button>}
+              {!isParticipant && !checkingStatus && !needsConfirmation && !submitted && <div className="mb-6 rounded-2xl border bg-muted/30 p-4 sm:p-5"><p className="text-sm font-bold">Organizer application steps</p><ol className="mt-3 grid gap-3 text-sm text-muted-foreground sm:grid-cols-3"><li><span className="font-bold text-foreground">1. Submit</span><br />Complete the application and upload your proof.</li><li><span className="font-bold text-foreground">2. Verify email</span><br />Enter the six-digit code sent after submission.</li><li><span className="font-bold text-foreground">3. Admin review</span><br />We review the application after verification.</li></ol></div>}
               {checkingStatus && !isParticipant ? <div className="space-y-5">
-                <div className="rounded-2xl border bg-muted/30 p-4 sm:p-5"><div className="mb-4"><h3 className="text-xl font-bold">Check your application</h3><p className="mt-1 text-sm leading-5 text-muted-foreground">Use the email and password you submitted. We’ll show the next step here.</p></div><form onSubmit={submit} className="space-y-4"><div className="space-y-2"><Label htmlFor="status-email">Email</Label><Input id="status-email" type="email" required autoComplete="username" value={form.email} onChange={e => updateForm("email", e.target.value)} /></div><div className="space-y-2"><Label htmlFor="status-password">Application password</Label><Input id="status-password" type="password" required autoComplete="current-password" value={form.password} onChange={e => updateForm("password", e.target.value)} /></div><div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between"><Button disabled={loading} className="w-full sm:w-auto">{loading ? "Checking…" : "Check status"}</Button><Link to="/forgot-password" className="text-center text-sm font-medium text-primary underline underline-offset-4 sm:text-right">Forgot password?</Link></div></form></div>
+                <div className="rounded-2xl border bg-muted/30 p-4 sm:p-5"><div className="mb-4"><h3 className="text-xl font-bold">Check your application</h3><p className="mt-1 text-sm leading-5 text-muted-foreground">Use your email and application password to see status. You can recover email verification separately.</p></div><form onSubmit={submit} className="space-y-4"><div className="space-y-2"><Label htmlFor="status-email">Email</Label><Input id="status-email" type="email" required autoComplete="username" value={form.email} onChange={e => updateForm("email", e.target.value)} /></div><div className="space-y-2"><Label htmlFor="status-password">Application password</Label><Input id="status-password" type="password" required autoComplete="current-password" value={form.password} onChange={e => updateForm("password", e.target.value)} /></div><div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between"><Button disabled={loading} className="w-full sm:w-auto">{loading ? "Checking…" : "Check status"}</Button><Link to="/forgot-password" className="text-center text-sm font-medium text-primary underline underline-offset-4 sm:text-right">Forgot password?</Link></div></form><div className="mt-4 border-t pt-4"><p className="text-sm font-semibold">Can’t access the verification step?</p><p className="mt-1 text-xs text-muted-foreground">Enter your email above, then request a new code. If your account is already verified, this will say so.</p><Button type="button" variant="outline" className="mt-3" onClick={() => void recoverAccount()} disabled={recoveringAccount}>{recoveringAccount ? "Checking…" : "Resend or recover verification"}</Button></div></div>
                 {application && <Card className="min-w-0 overflow-hidden border shadow-sm"><CardHeader className="border-b bg-muted/20 pb-5"><div className="flex min-w-0 flex-col items-start gap-3 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><CardTitle className="break-words text-2xl">{application.organizationName}</CardTitle><CardDescription className="mt-1">Submitted {new Date(application.createdAt).toLocaleDateString("en-IN")}</CardDescription></div><span className={`rounded-full border px-3 py-1 text-xs font-bold capitalize ${application.status === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : application.status === "rejected" ? "border-rose-200 bg-rose-50 text-rose-700" : application.status === "changes_requested" ? "border-amber-200 bg-amber-50 text-amber-700" : "border-blue-200 bg-blue-50 text-blue-700"}`}>{application.status.replaceAll("_", " ")}</span></div></CardHeader><CardContent className="min-w-0 space-y-5 pt-5">
                   {application.rejectionReason && <p className="whitespace-pre-wrap rounded-lg bg-muted p-3 text-sm">{application.rejectionReason}</p>}
                   <dl className="grid min-w-0 gap-4 rounded-xl border bg-background p-4 text-sm sm:grid-cols-2"><div className="min-w-0"><dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Contact</dt><dd className="mt-1 break-words font-medium">{application.applicantName} · {application.phone}</dd></div><div className="min-w-0"><dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment route</dt><dd className="mt-1 break-words font-medium capitalize">{application.paymentPreference?.replaceAll("_", " ")}</dd></div><div className="min-w-0 sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Address</dt><dd className="mt-1 break-words">{[application.address, application.city, application.state, application.pincode].filter(Boolean).join(", ")}</dd></div><div className="min-w-0 sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Event background</dt><dd className="mt-1 break-words whitespace-pre-wrap">{application.eventHistory}</dd></div></dl>
-                  {application.status === "pending" && <p>Your application is currently under review by the SportPass India admin team. You will receive an email when your application is approved or if additional information or changes are required.</p>}
+                  {application.status === "pending" && <p>Your application is currently under review by the SportPass India admin team. Return here to check for a decision or requested changes.</p>}
+                  {!application.emailVerified && application.status !== "rejected" && <div className="rounded-xl border border-primary/20 bg-primary/5 p-4" aria-live="polite"><p className="text-xs font-bold uppercase tracking-wide text-primary">Step 2 of 3</p><p className="mt-1 font-semibold">Verify your email address</p><p className="mt-1 text-sm text-muted-foreground">Enter the six-digit code sent to {form.email}. Admin review starts after this step.</p><form onSubmit={confirmAccount} className="mt-4 space-y-3"><div className="space-y-2"><Label htmlFor="status-confirmation-code">Verification code</Label><Input id="status-confirmation-code" inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value.replace(/\D/g, ""))} required maxLength={6} pattern="[0-9]{6}" /></div><div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={loading}>{loading ? "Verifying…" : "Verify email"}</Button><Button type="button" variant="outline" onClick={() => void resendCode()} disabled={resendingConfirmation}>{resendingConfirmation ? "Sending…" : "Resend code"}</Button></div></form></div>}
+                  {application.accountRecoverable && application.status !== "rejected" && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm"><p className="font-semibold">Account setup needs recovery</p><p className="mt-1 text-muted-foreground">The application exists, but its Cognito account was not found.</p><Button type="button" className="mt-3" onClick={() => void recoverAccount()} disabled={recoveringAccount}>{recoveringAccount ? "Checking…" : "Recover email verification"}</Button></div>}
                   {application.status === "changes_requested" && <Button onClick={() => {setForm(current => ({...current, organizationName: application.organizationName, name: application.applicantName, phone: application.phone || "", organizationType: application.organizationType || "", address: application.address || "", city: application.city || "", state: application.state || "", pincode: application.pincode || "", eventHistory: application.eventHistory || "", discoverySource: application.discoverySource || "", paymentPreference: application.paymentPreference || "", idProofType: application.idProofType || "", upiId: application.paymentDetails.upiId || "", payeeName: application.paymentDetails.payeeName || "", legalName: application.paymentDetails.legalName || "", panNumber: application.paymentDetails.panNumber || "", idProof: null})); setCheckingStatus(false);}}>Edit and resubmit</Button>}
                   {application.status === "approved" && <><p className="leading-6">Your organizer access is approved. Sign in to finish payment verification and create your event.</p><Button className="w-full sm:w-auto" onClick={() => navigate("/login")}>Sign in to your workspace <ArrowRight className="ml-1 h-4 w-4" /></Button></>}
                   {application.status === "rejected" && <p className="text-sm">Your application was declined. Contact SportPass support for clarification.</p>}
                 </CardContent></Card>}
               </div> : needsConfirmation ? (
-                <Card className="border-primary/20 bg-primary/5 shadow-none">
+                <Card className="border-primary/20 bg-primary/5 shadow-none" aria-live="polite">
                   <CardHeader>
-                    <CardTitle className="text-xl">Check your email</CardTitle>
-                    <CardDescription>Enter the verification code sent to {form.email}.</CardDescription>
+                    <p className="text-xs font-bold uppercase tracking-wide text-primary">Step 2 of 3</p>
+                    <CardTitle className="text-xl">Verify your email</CardTitle>
+                    <CardDescription>We sent a six-digit verification code to {form.email}. Enter it below to continue to admin review.</CardDescription>
                   </CardHeader>
                   <CardContent>
                     <form onSubmit={confirmAccount} className="space-y-4">
-                      <div className="space-y-2"><Label htmlFor="confirmation-code">Verification code</Label><Input id="confirmation-code" inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value.replace(/\D/g, ""))} required maxLength={6} /></div>
-                      <Button className="w-full" disabled={loading}>{loading ? "Verifying…" : "Verify account"}</Button>
+                      <div className="space-y-2"><Label htmlFor="confirmation-code">Verification code</Label><Input id="confirmation-code" inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value.replace(/\D/g, ""))} required maxLength={6} pattern="[0-9]{6}" /></div>
+                      <div className="flex flex-col gap-2 sm:flex-row"><Button className="w-full" disabled={loading}>{loading ? "Verifying…" : "Verify account"}</Button><Button type="button" variant="outline" className="w-full" onClick={() => void resendCode()} disabled={resendingConfirmation}>{resendingConfirmation ? "Sending…" : "Resend code"}</Button></div>
+                      <p className="text-xs text-muted-foreground">If you leave this page, choose <strong>Already applied? Check status</strong> to return to this verification step.</p>
                     </form>
                   </CardContent>
                 </Card>
               ) : submitted ? (
                 <Card className="border-primary/20 bg-primary/5 shadow-none">
                   <CardHeader>
+                    <p className="text-xs font-bold uppercase tracking-wide text-primary">Step 3 of 3</p>
                     <CardTitle className="text-xl">Application received</CardTitle>
-                    <CardDescription>Your application is waiting for admin approval.</CardDescription>
+                    <CardDescription>Your email is verified and your application is waiting for admin approval.</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-5">
-                    <p className="text-sm leading-6 text-muted-foreground">An admin will review your application. You can sign in and create events after approval.</p>
+                    <p className="text-sm leading-6 text-muted-foreground">An admin will review your application. Return to “Already applied? Check status” to see the decision or any requested changes. You can sign in and create events after approval.</p>
                     <div className="flex flex-wrap gap-3"><Button onClick={() => {setCheckingStatus(true); setSubmitted(false);}}>Track application <ArrowRight className="h-4 w-4" /></Button><Button variant="outline" onClick={() => navigate("/")}>Browse events</Button></div>
                   </CardContent>
                 </Card>

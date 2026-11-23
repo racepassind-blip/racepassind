@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import sys
 from types import SimpleNamespace
@@ -36,12 +37,22 @@ class _Dynamo:
 class _Cognito:
     def __init__(self):
         self.deleted = []
+        self.confirmed = False
 
     def sign_up(self, **kwargs):
         return {"UserSub": "user-sub-1", "UserConfirmed": False}
 
+    def admin_get_user(self, **kwargs):
+        return {
+            "UserStatus": "CONFIRMED" if self.confirmed else "UNCONFIRMED",
+            "UserAttributes": [{"Name": "email_verified", "Value": "true" if self.confirmed else "false"}],
+        }
+
     def admin_delete_user(self, **kwargs):
         self.deleted.append(kwargs)
+
+    def resend_confirmation_code(self, **kwargs):
+        return {"CodeDeliveryDetails": {"Destination": "a***@example.com"}}
 
 
 class _InvalidPasswordCognito:
@@ -109,6 +120,7 @@ def test_organizer_application_submission_and_status_round_trip(monkeypatch):
     monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
     monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
     monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
     monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
 
     response = handler(
@@ -135,6 +147,111 @@ def test_organizer_application_submission_and_status_round_trip(monkeypatch):
     assert status["organizationName"] == "Mumbai Runners"
     assert status["status"] == "pending"
     assert status["idProofType"] == "DRIVING_LICENCE"
+    assert status["emailVerified"] is False
+
+    cognito.confirmed = True
+    verified_status_response = handler(
+        {"routeKey": "POST /auth/organizer-application/status", "body": json.dumps({"email": "asha@example.com", "password": "Strong-password-1!"})},
+        None,
+    )
+    assert json.loads(verified_status_response["body"])["emailVerified"] is True
+
+
+def test_changes_requested_resubmission_uses_current_cognito_confirmation_state(monkeypatch):
+    dynamo = _Dynamo()
+    cognito = _Cognito()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
+
+    first_response = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(),
+        },
+        None,
+    )
+    assert json.loads(first_response["body"])["needsConfirmation"] is True
+
+    application_key = ("ORG#application-" + hashlib.sha256(b"asha@example.com").hexdigest()[:32], "PROFILE")
+    stored = dynamo.items[application_key]
+    compatibility = json.loads(stored["compatibilityJson"]["S"])
+    compatibility["applicationStatus"] = "changes_requested"
+    stored["compatibilityJson"] = {"S": json.dumps(compatibility)}
+    cognito.confirmed = True
+
+    resubmission = handler(
+        {
+            "routeKey": "POST /auth/organizer-signup",
+            "isBase64Encoded": True,
+            "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"},
+            "body": _multipart(),
+        },
+        None,
+    )
+
+    assert resubmission["statusCode"] == 201
+    assert json.loads(resubmission["body"])["needsConfirmation"] is False
+
+
+def test_resubmission_storage_failure_keeps_existing_account_and_removes_new_proof(monkeypatch):
+    class SeedableDynamo(_Dynamo):
+        fail_updates = False
+
+        def update_item(self, **kwargs):
+            if self.fail_updates:
+                raise RuntimeError("resubmission storage failed")
+            return super().update_item(**kwargs)
+
+    dynamo = SeedableDynamo()
+    cognito = _Cognito()
+    s3 = _S3()
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("VERIFICATION_BUCKET", "verification")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": dynamo, "cognito-idp": cognito, "s3": s3}[name]))
+
+    # Seed a corrected application, then fail its update write.
+    first = handler({"routeKey": "POST /auth/organizer-signup", "isBase64Encoded": True, "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"}, "body": _multipart()}, None)
+    assert first["statusCode"] == 201
+    key = ("ORG#application-" + hashlib.sha256(b"asha@example.com").hexdigest()[:32], "PROFILE")
+    compatibility = json.loads(dynamo.items[key]["compatibilityJson"]["S"])
+    compatibility["applicationStatus"] = "changes_requested"
+    dynamo.items[key]["compatibilityJson"] = {"S": json.dumps(compatibility)}
+    dynamo.fail_updates = True
+    cognito.confirmed = True
+    cognito.admin_get_user = lambda **kwargs: {"UserStatus": "CONFIRMED", "UserAttributes": [{"Name": "email_verified", "Value": "true"}]}
+    failed = handler({"routeKey": "POST /auth/organizer-signup", "isBase64Encoded": True, "headers": {"content-type": "multipart/form-data; boundary=----sportpass-test"}, "body": _multipart()}, None)
+    assert failed["statusCode"] == 500
+    assert cognito.deleted == []
+    assert len(s3.deletes) == 1
+
+
+def test_recover_endpoint_distinguishes_missing_and_unverified_accounts(monkeypatch):
+    cognito = _Cognito()
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
+    monkeypatch.setenv("COGNITO_USER_POOL_CLIENT_ID", "client")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": _Dynamo(), "cognito-idp": cognito, "s3": _S3()}[name]))
+    response = handler({"routeKey": "POST /auth/organizer-application/recover", "body": json.dumps({"email": "asha@example.com"})}, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"status": "code_required"}
+
+    class MissingCognito(_Cognito):
+        def admin_get_user(self, **kwargs):
+            error = RuntimeError("missing")
+            error.response = {"Error": {"Code": "UserNotFoundException"}}
+            raise error
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: {"dynamodb": _Dynamo(), "cognito-idp": MissingCognito(), "s3": _S3()}[name]))
+    missing = handler({"routeKey": "POST /auth/organizer-application/recover", "body": json.dumps({"email": "asha@example.com"})}, None)
+    assert missing["statusCode"] == 409
 
 
 def test_application_password_verifier_does_not_store_plaintext():

@@ -111,6 +111,13 @@ export async function confirmSignUp(email: string, code: string) {
   });
 }
 
+export async function resendConfirmationCode(email: string) {
+  return request<CognitoResponse>("AWSCognitoIdentityProviderService.ResendConfirmationCode", {
+    ClientId: required(clientId, "Cognito client ID"),
+    Username: email,
+  });
+}
+
 export async function signIn(
   email: string,
   password: string,

@@ -183,6 +183,9 @@ functions:
       - httpApi:
           method: POST
           path: /auth/organizer-application/status
+      - httpApi:
+          method: POST
+          path: /auth/organizer-application/recover
   optionalApi:
     handler: backend.api.optional.handler
     role:
@@ -1545,6 +1548,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - cognito-idp:SignUp
+                    - cognito-idp:AdminGetUser
                     - cognito-idp:AdminDeleteUser
                   Resource:
                     Fn::GetAtt:
@@ -1948,6 +1952,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - cognito-idp:AdminAddUserToGroup
+                    - cognito-idp:AdminGetUser
                   Resource:
                     Fn::GetAtt:
                       - SportPassUserPool

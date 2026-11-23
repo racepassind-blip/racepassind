@@ -68,6 +68,18 @@ tokens remain in memory and are never written to browser storage. The private
 JWT claims. Copy `frontend/.env.example` into a local environment only after a
 stage has been deployed and its output values are known.
 
+Organizer onboarding is a compensating multi-service flow: Cognito owns the
+identity, password hash and email-confirmation state; CoreTable stores the
+application profile, status/history and salted application-password verifier;
+IdentityTable stores the organizer profile; and the private VerificationBucket
+stores the uploaded proof under the application id. The signup/status UI can
+verify or resend the Cognito code after the initial page is closed, and admin
+approval requires Cognito `email_verified` before membership activation.
+The recovery endpoint checks account state; the browser then requests a new
+code through the public Cognito app client. The code is never persisted by
+SportPass. Application decision notifications are not configured in this stack,
+so applicants must use status lookup for review updates.
+
 The organization API exposes a participant-scoped `GET /organizations` and
 MFA-protected admin commands for creating organizations and granting organizer
 memberships. Membership records in IdentityTable and the organization reverse

@@ -33,6 +33,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         import boto3
 
         client = boto3.client("dynamodb")
+        cognito = boto3.client("cognito-idp")
         table = _required_environment("CORE_TABLE_NAME")
         if route.startswith("PUT /admin/organizers/") and route.endswith("/platform-pricing"):
             organization_id = _path_value(event, "organizationId")
@@ -226,15 +227,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             compatibility = _compatibility(profile)
             application_user_id = compatibility.get("applicationUserId")
             if action == "approve" and isinstance(application_user_id, str) and application_user_id:
-                # Membership creation requires an active organization. The
-                # compatibility status is updated only after the tenant-bound
-                # membership transaction succeeds; a retry remains safe when
-                # Cognito already has the organizer group assignment.
-                profile = _update_paid_verification_admin(client, table, application_id, {"status": "active"})
+                if not _cognito_email_verified(cognito, _optional_text(profile, "email") or ""):
+                    raise ValueError("organizer email must be verified before approval")
+                compatibility.update({"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
+                approval_action = _application_approval_update_action(application_id, profile, table, compatibility)
                 add_organizer_membership(
                     client,
                     client,
-                    boto3.client("cognito-idp"),
+                    cognito,
                     identity_table_name=_required_environment("IDENTITY_TABLE_NAME"),
                     core_table_name=table,
                     user_pool_id=_required_environment("COGNITO_USER_POOL_ID"),
@@ -242,9 +242,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     user_id=application_user_id,
                     actor_id=_actor(event),
                     idempotency_key=f"organizer-application-approve-{application_id}",
+                    additional_core_actions=[approval_action],
                 )
-            profile = _update_organization_compatibility(client, table, application_id, {"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
-            return _response(200, {"application": _application_view(profile), "emailNotification": {"success": False, "status": "not_configured", "message": "Notification delivery is not configured in the V2 stack."}}, request_id)
+                profile = _get(client, table, organization_profile_key(application_id)) or profile
+            else:
+                profile = _update_organization_compatibility(client, table, application_id, {"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
+            return _response(200, {"application": _application_view(profile, cognito), "emailNotification": {"success": False, "status": "not_configured", "message": "Application decision email is not configured; check application status for updates."}}, request_id)
         if route.startswith("PUT /admin/organizer-applications/") and route.endswith("/contact"):
             application_id = _path_value(event, "applicationId")
             body = _json_body(event)
@@ -400,7 +403,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             # is being built. These responses are read-only and explicitly
             # report empty state where V2 has no canonical aggregate yet; they
             # never invent balances, payment receipts, or verification state.
-            return _response(200, _compat_get(route, client, table, _query(event)), request_id)
+            return _response(200, _compat_get(route, client, table, _query(event), cognito), request_id)
         return _response(404, {"code": "not_found", "message": "Route not found"}, request_id)
     except PermissionError:
         return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
@@ -1701,7 +1704,7 @@ def _transaction_history(client: Any, table: str, event: dict[str, Any]) -> dict
     return {"history": sorted(history, key=lambda row: row["date"] or "")}
 
 
-def _compat_get(route: str, client: Any, table: str, query: dict[str, str]) -> Any:
+def _compat_get(route: str, client: Any, table: str, query: dict[str, str], cognito: Any | None = None) -> Any:
     """Return narrow read models for legacy admin screens not yet projected by V2.
 
     Durable projections are handled before this fallback in ``handler``. Any
@@ -1808,7 +1811,7 @@ def _compat_get(route: str, client: Any, table: str, query: dict[str, str]) -> A
             profile = _get(client, table, organization_profile_key(application_id))
             return {"items": _compatibility(profile).get("applicationHistory", []) if profile else []}
         status_filter = query.get("status")
-        applications = [_application_view(item) for item in _records(client, table) if _text(item, "entityType") == "ORGANIZATION" and isinstance(_compatibility(item).get("applicationUserId"), str)]
+        applications = [_application_view(item, cognito) for item in _records(client, table) if _text(item, "entityType") == "ORGANIZATION" and isinstance(_compatibility(item).get("applicationUserId"), str)]
         if status_filter:
             applications = [item for item in applications if item["status"] == status_filter]
         page = max(1, _int_query(query, "page", 1))
@@ -2291,6 +2294,28 @@ def _update_organization_compatibility(client: Any, table: str, organization_id:
     return updated if isinstance(updated, dict) else profile
 
 
+def _application_approval_update_action(organization_id: str, profile: dict[str, Any], table: str, compatibility: dict[str, Any]) -> dict[str, Any]:
+    """Conditionally transition the application within membership transaction."""
+    current = _compatibility(profile)
+    current_status = current.get("applicationStatus", "pending")
+    return {
+        "Update": {
+            "TableName": table,
+            "Key": _typed_key(organization_profile_key(organization_id)),
+            "UpdateExpression": "SET compatibilityJson = :compatibility, #status = :active, updatedAtEpoch = :now",
+            "ConditionExpression": "#status = :pending AND compatibilityJson = :expected",
+            "ExpressionAttributeNames": {"#status": "status"},
+            "ExpressionAttributeValues": {
+                ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"))},
+                ":active": {"S": "active"},
+                ":pending": {"S": _optional_text(profile, "status") or "pending"},
+                ":expected": {"S": json.dumps(current, separators=(",", ":"))},
+                ":now": {"N": str(int(time.time()))},
+            },
+        }
+    }
+
+
 def _update_paid_verification_admin(client: Any, table: str, organization_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     profile = _get(client, table, organization_profile_key(organization_id))
     if not profile:
@@ -2328,15 +2353,17 @@ def _admin_organization_view(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _application_view(item: dict[str, Any]) -> dict[str, Any]:
+def _application_view(item: dict[str, Any], cognito: Any | None = None) -> dict[str, Any]:
     compatibility = _compatibility(item)
     documents = _stored_documents(item)
     first_document = documents[0] if documents else {}
+    email = _optional_text(item, "email") or ""
     return {
         "id": _text(item, "organizationId"),
         "organizationName": _optional_text(item, "name") or "Organization",
         "applicantName": _optional_text(item, "responsiblePerson") or _optional_text(item, "name") or "Organizer",
         "email": _optional_text(item, "email") or "",
+        "emailVerified": _cognito_email_verified(cognito, email) if cognito is not None else False,
         "phone": _optional_text(item, "phone"),
         "message": compatibility.get("applicationMessage"),
         "status": compatibility.get("applicationStatus", "approved"),
@@ -2357,6 +2384,30 @@ def _application_view(item: dict[str, Any]) -> dict[str, Any]:
         "idProofUrl": None,
         "privacyPolicyAccepted": bool(compatibility.get("privacyPolicyAccepted", False)),
     }
+
+
+def _cognito_email_verified(cognito: Any, email: str) -> bool:
+    if not email:
+        return False
+    try:
+        result = cognito.admin_get_user(
+            UserPoolId=_required_environment("COGNITO_USER_POOL_ID"),
+            Username=email,
+        )
+    except Exception as error:
+        if _aws_error_code(error) in {"UserNotFoundException", "ResourceNotFoundException"}:
+            return False
+        raise
+    attributes = result.get("UserAttributes", []) if isinstance(result, dict) else []
+    return (
+        result.get("UserStatus") == "CONFIRMED"
+        and any(
+            isinstance(attribute, dict)
+            and attribute.get("Name") == "email_verified"
+            and str(attribute.get("Value", "")).lower() == "true"
+            for attribute in attributes
+        )
+    )
 
 
 def _stored_documents(item: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2411,6 +2462,15 @@ def _required_environment(name: str) -> str:
     value = os.environ.get(name)
     if not value: raise RuntimeError(f"missing required environment setting: {name}")
     return value
+
+
+def _aws_error_code(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        details = response.get("Error")
+        if isinstance(details, dict) and isinstance(details.get("Code"), str):
+            return details["Code"]
+    return type(error).__name__
 
 
 def _text(item: dict[str, Any], name: str) -> str:

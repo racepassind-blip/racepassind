@@ -62,6 +62,11 @@ creation plus organizer membership provisioning now write Identity/Core records
 transactionally with Cognito group assignment as a non-authoritative hint. Event
 setup now has organizer-scoped draft creation/listing, conditional publication,
 a published public projection/discovery index with server-owned fee defaults.
+Organizer onboarding keeps Cognito as the identity and email-verification
+authority, CoreTable as the application/status store, IdentityTable as the
+organizer profile store, and private S3 as the verification-document boundary;
+confirmation/resend is recoverable from status lookup and admin approval must
+require a verified Cognito email.
 Dashboard parity now also has the participant checkout shell, atomic free checkout,
 participant-owned status reads and a Cashfree session-token handoff; signed
 payment events remain authoritative for paid confirmation. The separate
@@ -116,6 +121,13 @@ owns cancellation eligibility, line/fee policy and the authenticated command
 producer. Build order is not permission to drop existing features. Database
 design, workload/cost tests and migration/parity gates must pass before
 retirement; deployment/cutover requires explicit approval.
+
+The V2 static frontend now reuses the V1 presentation layer as its compatibility
+shell: public pages, participant, organizer, admin, and merchandise routes use
+the existing V1 components, layouts, styling, assets, and route contracts. Its
+auth/API boundary is being adapted to Cognito and the V2 Core API incrementally;
+this UI reuse does not by itself claim that every V1 feature endpoint has been
+migrated or that cutover parity has been signed off.
 
 - `frontend/` is a Vite + React + TypeScript single-page application.
 - `backend/` is a FastAPI application served by `uvicorn`.

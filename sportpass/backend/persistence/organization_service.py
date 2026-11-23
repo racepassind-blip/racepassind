@@ -166,6 +166,7 @@ def add_organizer_membership(
     actor_id: str,
     idempotency_key: str,
     now_epoch: int | None = None,
+    additional_core_actions: list[dict[str, Any]] | None = None,
 ) -> MembershipResult:
     """Grant organizer access only after organization and target identity checks.
 
@@ -180,7 +181,10 @@ def add_organizer_membership(
     clean_key = _idempotency_key(idempotency_key)
     digest = _digest([organization_id, user_id, "organizer"])
     organization = _get(core_client, core_table_name, organization_profile_key(organization_id))
-    if organization is None or _text(organization, "status") != "active":
+    allowed_statuses = {"active"}
+    if additional_core_actions:
+        allowed_statuses.add("pending")
+    if organization is None or _text(organization, "status") not in allowed_statuses:
         raise OrganizationUnavailable("organization is not available")
     profile = _get(identity_client, identity_table_name, user_profile_key(user_id))
     if profile is None:
@@ -226,8 +230,7 @@ def add_organizer_membership(
         "createdAtEpoch": {"N": str(now)},
         "updatedAtEpoch": {"N": str(now)},
     }
-    core_client.transact_write_items(
-        TransactItems=[
+    actions = [
             {
                 "Put": {
                     "TableName": identity_table_name,
@@ -242,7 +245,11 @@ def add_organizer_membership(
                     "ConditionExpression": "attribute_not_exists(PK)",
                 }
             },
-        ],
+        ]
+    if additional_core_actions:
+        actions.extend(additional_core_actions)
+    core_client.transact_write_items(
+        TransactItems=actions,
         ClientRequestToken=_client_request_token(actor_id, clean_key, "membership"),
     )
     return MembershipResult(organization_id, user_id, "organizer", "active")

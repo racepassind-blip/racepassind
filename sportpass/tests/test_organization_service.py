@@ -34,6 +34,8 @@ class FakeDynamo:
     def transact_write_items(self, **kwargs):
         self.transactions.append(kwargs)
         for operation in kwargs["TransactItems"]:
+            if "Update" in operation:
+                continue
             put = operation["Put"]
             key = tuple(sorted((name, value["S"]) for name, value in put["Item"].items() if name in {"PK", "SK"}))
             self.items[key] = put["Item"]
@@ -137,6 +139,36 @@ def test_membership_requires_target_profile_and_provisions_cognito_group():
     assert len(client.transactions) == 1
     assert client.transactions[0]["TransactItems"][0]["Put"]["Item"]["PK"] == {"S": "USER#user-1"}
     assert client.transactions[0]["TransactItems"][1]["Put"]["Item"]["PK"] == {"S": "ORG#org-1"}
+
+
+def test_membership_can_atomically_transition_pending_application():
+    client = FakeDynamo()
+    org_id = "org-1"
+    user_id = "user-1"
+    client.items[_stored_key(organization_profile_key(org_id))] = _low_level(
+        {"PK": "ORG#org-1", "SK": "PROFILE", "status": "pending"}
+    )
+    client.items[_stored_key(user_profile_key(user_id))] = _low_level(
+        {"PK": "USER#user-1", "SK": "PROFILE", "email": "asha@example.com"}
+    )
+    cognito = FakeCognito()
+    transition = {"Update": {"TableName": "core", "Key": {"PK": {"S": "ORG#org-1"}, "SK": {"S": "PROFILE"}}}}
+    add_organizer_membership(
+        client,
+        client,
+        cognito,
+        identity_table_name="identity",
+        core_table_name="core",
+        user_pool_id="pool-1",
+        organization_id=org_id,
+        user_id=user_id,
+        actor_id="admin-1",
+        idempotency_key="approve-application-1",
+        additional_core_actions=[transition],
+    )
+    actions = client.transactions[0]["TransactItems"]
+    assert len(actions) == 3
+    assert actions[-1] == transition
 
 
 def test_membership_retry_is_read_idempotent_without_repeating_provider_mutation():

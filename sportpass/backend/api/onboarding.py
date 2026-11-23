@@ -60,10 +60,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         import boto3
 
         dynamodb = boto3.client("dynamodb")
+        cognito = boto3.client("cognito-idp")
         if route == "POST /auth/organizer-signup":
-            return _response(201, _submit_application(dynamodb, boto3.client("cognito-idp"), boto3.client("s3"), event), request_id)
+            return _response(201, _submit_application(dynamodb, cognito, boto3.client("s3"), event), request_id)
         if route == "POST /auth/organizer-application/status":
-            return _response(200, _application_status(dynamodb, _json_body(event)), request_id)
+            return _response(200, _application_status(dynamodb, cognito, _json_body(event)), request_id)
+        if route == "POST /auth/organizer-application/recover":
+            return _response(200, _recover_application(cognito, _json_body(event)), request_id)
         return _response(404, {"code": "not_found", "message": "Route not found"}, request_id)
     except _InvalidRequest as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
@@ -76,7 +79,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if error_code == "InvalidPasswordException":
             return _response(422, {"code": "invalid_request", "message": "Password must be at least 8 characters with upper, lower, number, and symbol"}, request_id)
         if error_code == "UsernameExistsException":
-            return _response(409, {"code": "application_conflict", "message": "This email is already linked to a SportPass account. Sign in or use a different email address."}, request_id)
+            return _response(409, {"code": "application_conflict", "message": "This email already has an account. Sign in, or use application recovery to resend its verification code."}, request_id)
         if error_code in {"LimitExceededException", "TooManyRequestsException"}:
             return _response(429, {"code": "rate_limited", "message": "Too many signup attempts. Please wait a moment and try again."}, request_id)
         print(json.dumps({"event": "onboarding_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": error_code, "errorMessage": _aws_error_message(error)}))
@@ -134,6 +137,15 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
     user_id = existing_compatibility.get("applicationUserId")
     created_cognito_user = False
     needs_confirmation = True
+    if isinstance(user_id, str) and user_id:
+        current_confirmation = _cognito_needs_confirmation(cognito, email)
+        if current_confirmation is None:
+            # A previous failed submission may have been rolled back from
+            # Cognito while its compatibility record remained. Recreate the
+            # account so the applicant receives a fresh verification code.
+            user_id = None
+        else:
+            needs_confirmation = current_confirmation
     if not user_id:
         try:
             result = cognito.sign_up(
@@ -145,8 +157,13 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
             user_id = result.get("UserSub")
             needs_confirmation = not bool(result.get("UserConfirmed"))
         except Exception as error:
-            if type(error).__name__ == "UsernameExistsException":
-                raise _Conflict("This email is already linked to a SportPass account. Sign in or use a different email address.")
+            if _aws_error_code(error) == "UsernameExistsException":
+                user = cognito.admin_get_user(UserPoolId=_required_environment("COGNITO_USER_POOL_ID"), Username=email)
+                attributes = user.get("UserAttributes", []) if isinstance(user, dict) else []
+                email_verified = any(isinstance(attr, dict) and attr.get("Name") == "email_verified" and str(attr.get("Value", "")).lower() == "true" for attr in attributes)
+                if user.get("UserStatus") != "CONFIRMED" or not email_verified:
+                    raise _Conflict("An account already exists for this email but is not verified. Use ‘Already applied? Check status’ and choose ‘Resend or recover verification’.") from error
+                raise _Conflict("This email already has a verified SportPass account. Sign in to continue.") from error
             raise
         if not isinstance(user_id, str) or not user_id:
             raise RuntimeError("Cognito did not return a user id")
@@ -220,25 +237,33 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
             "createdAtEpoch": {"N": str(_number(existing or {}, "createdAtEpoch", now))},
             "updatedAtEpoch": {"N": str(now)},
         }
+        identity_item = {
+            **_typed_key(user_profile_key(user_id)),
+            "entityType": {"S": "USER_PROFILE"},
+            "schemaVersion": {"N": "1"},
+            "userId": {"S": user_id},
+            "email": {"S": email},
+            "emailVerified": {"BOOL": False},
+            "displayName": {"S": applicant_name},
+            "locale": {"S": "en-IN"},
+            "createdAtEpoch": {"N": str(now)},
+            "updatedAtEpoch": {"N": str(now)},
+        }
         if existing is None:
-            identity_item = {
-                **_typed_key(user_profile_key(user_id)),
-                "entityType": {"S": "USER_PROFILE"},
-                "schemaVersion": {"N": "1"},
-                "userId": {"S": user_id},
-                "email": {"S": email},
-                "emailVerified": {"BOOL": False},
-                "displayName": {"S": applicant_name},
-                "locale": {"S": "en-IN"},
-                "createdAtEpoch": {"N": str(now)},
-                "updatedAtEpoch": {"N": str(now)},
-            }
             dynamodb.transact_write_items(
                 TransactItems=[
                     {"Put": {"TableName": core_table, "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
                     {"Put": {"TableName": identity_table, "Item": identity_item, "ConditionExpression": "attribute_not_exists(PK)"}},
                 ],
                 ClientRequestToken=hashlib.sha256(f"organizer-application:{email}".encode()).hexdigest()[:36],
+            )
+        elif created_cognito_user:
+            dynamodb.transact_write_items(
+                TransactItems=[
+                    {"Update": {"TableName": core_table, "Key": _typed_key(organization_profile_key(organization_id)), "UpdateExpression": "SET #name = :name, phone = :phone, responsiblePerson = :responsiblePerson, organizationType = :organizationType, city = :city, #state = :state, verificationDocuments = :documents, compatibilityJson = :compatibility, #status = :pending, updatedAtEpoch = :now", "ExpressionAttributeNames": {"#name": "name", "#state": "state", "#status": "status"}, "ExpressionAttributeValues": {":name": {"S": organization_name}, ":phone": {"S": phone}, ":responsiblePerson": {"S": applicant_name}, ":organizationType": {"S": organization_type}, ":city": {"S": city}, ":state": {"S": state}, ":documents": {"S": json.dumps([document], separators=(",", ":"))}, ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"), default=str)}, ":pending": {"S": "pending"}, ":now": {"N": str(now)}}, "ConditionExpression": "attribute_exists(PK)"}},
+                    {"Put": {"TableName": identity_table, "Item": identity_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                ],
+                ClientRequestToken=hashlib.sha256(f"organizer-application:{email}:recreated".encode()).hexdigest()[:36],
             )
         else:
             dynamodb.update_item(
@@ -252,11 +277,18 @@ def _submit_application(dynamodb: Any, cognito: Any, s3: Any, event: dict[str, A
     except Exception:
         if created_cognito_user:
             _rollback_created_user(cognito, s3, email, verification_bucket, object_key, proof_uploaded, organization_id)
+        elif proof_uploaded:
+            # Existing-account resubmissions do not own the Cognito account;
+            # always remove only the new proof object if persistence failed.
+            try:
+                s3.delete_object(Bucket=verification_bucket, Key=object_key)
+            except Exception:
+                pass
         raise
     return {"applicationId": organization_id, "status": "pending", "needsConfirmation": needs_confirmation}
 
 
-def _application_status(dynamodb: Any, body: dict[str, Any]) -> dict[str, Any]:
+def _application_status(dynamodb: Any, cognito: Any, body: dict[str, Any]) -> dict[str, Any]:
     email = _email(body.get("email"))
     # Keep status lookup compatible with applications created before the
     # Cognito-aligned signup password policy was enforced.
@@ -268,6 +300,7 @@ def _application_status(dynamodb: Any, body: dict[str, Any]) -> dict[str, Any]:
     verifier = compatibility.get("applicationPasswordVerifier")
     if not isinstance(verifier, str) or not _verify_password(password, verifier):
         raise _Unauthorized("Invalid email or password")
+    confirmation_state = _cognito_needs_confirmation(cognito, email)
     return {
         "id": _text(item, "organizationId"),
         "status": compatibility.get("applicationStatus", "pending"),
@@ -286,7 +319,28 @@ def _application_status(dynamodb: Any, body: dict[str, Any]) -> dict[str, Any]:
         "rejectionReason": compatibility.get("applicationRejectionReason"),
         "createdAt": _iso(_number(item, "createdAtEpoch", 0)),
         "paymentDetails": compatibility.get("paymentDetails") if isinstance(compatibility.get("paymentDetails"), dict) else {},
+        "emailVerified": confirmation_state is False,
+        "accountRecoverable": confirmation_state is None,
     }
+
+
+def _recover_application(cognito: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """Resend confirmation for an existing, unconfirmed Cognito account."""
+    email = _email(body.get("email"))
+    try:
+        user = cognito.admin_get_user(
+            UserPoolId=_required_environment("COGNITO_USER_POOL_ID"),
+            Username=email,
+        )
+    except Exception as error:
+        if _aws_error_code(error) in {"UserNotFoundException", "ResourceNotFoundException"}:
+            raise _Conflict("No unverified account was found for that email. Submit the application again to create one.") from error
+        raise
+    attrs = user.get("UserAttributes", []) if isinstance(user, dict) else []
+    verified = any(isinstance(attr, dict) and attr.get("Name") == "email_verified" and str(attr.get("Value", "")).lower() == "true" for attr in attrs)
+    if user.get("UserStatus") == "CONFIRMED" and verified:
+        return {"status": "already_verified"}
+    return {"status": "code_required"}
 
 
 def _multipart_form(event: dict[str, Any]) -> tuple[dict[str, str], bytes, str, str]:
@@ -412,6 +466,34 @@ def _aws_error_message(error: Exception) -> str:
         if isinstance(details, dict) and isinstance(details.get("Message"), str):
             return details["Message"][:500]
     return str(error)[:500]
+
+
+def _cognito_needs_confirmation(cognito: Any, email: str) -> bool | None:
+    """Return whether the Cognito account still needs email confirmation.
+
+    ``None`` means the Cognito account no longer exists. That distinction lets
+    a corrected application recreate a user after a compensating rollback.
+    """
+
+    try:
+        result = cognito.admin_get_user(
+            UserPoolId=_required_environment("COGNITO_USER_POOL_ID"),
+            Username=email,
+        )
+    except Exception as error:
+        if _aws_error_code(error) in {"UserNotFoundException", "ResourceNotFoundException"}:
+            return None
+        raise
+    attributes = result.get("UserAttributes", []) if isinstance(result, dict) else []
+    email_verified = next(
+        (
+            str(attribute.get("Value", "")).lower() == "true"
+            for attribute in attributes
+            if isinstance(attribute, dict) and attribute.get("Name") == "email_verified"
+        ),
+        False,
+    )
+    return result.get("UserStatus") != "CONFIRMED" or not email_verified
 
 
 def _rollback_created_user(cognito: Any, s3: Any, email: str, verification_bucket: str, object_key: str, proof_uploaded: bool, organization_id: str) -> None:
