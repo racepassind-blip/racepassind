@@ -146,6 +146,12 @@ def test_application_password_verifier_does_not_store_plaintext():
     assert not _verify_password("Wrong-password-1!", encoded)
 
 
+def test_eight_character_password_is_accepted():
+    from backend.api.onboarding import _password
+
+    assert _password("Aa1!abcd") == "Aa1!abcd"
+
+
 def test_cognito_password_policy_errors_are_not_returned_as_internal_errors(monkeypatch):
     dynamo = _Dynamo()
     s3 = _S3()

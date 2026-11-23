@@ -50,7 +50,7 @@ _ID_PROOF_TYPES = {
 }
 _ID_PROOF_MIME = {"application/pdf", "image/png", "image/jpeg", "image/webp"}
 _PASSWORD_ITERATIONS = 310_000
-_PASSWORD_MIN_LENGTH = 12
+_PASSWORD_MIN_LENGTH = 8
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -74,12 +74,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except Exception as error:  # pragma: no cover - AWS/runtime boundary
         error_code = _aws_error_code(error)
         if error_code == "InvalidPasswordException":
-            return _response(422, {"code": "invalid_request", "message": "Password must be at least 12 characters with upper, lower, number, and symbol"}, request_id)
+            return _response(422, {"code": "invalid_request", "message": "Password must be at least 8 characters with upper, lower, number, and symbol"}, request_id)
         if error_code == "UsernameExistsException":
             return _response(409, {"code": "application_conflict", "message": "This email is already linked to a SportPass account. Sign in or use a different email address."}, request_id)
         if error_code in {"LimitExceededException", "TooManyRequestsException"}:
             return _response(429, {"code": "rate_limited", "message": "Too many signup attempts. Please wait a moment and try again."}, request_id)
-        print(json.dumps({"event": "onboarding_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": error_code}))
+        print(json.dumps({"event": "onboarding_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": error_code, "errorMessage": _aws_error_message(error)}))
         return _response(500, {"code": "internal_error", "message": "Unable to process organizer application"}, request_id)
 
 
@@ -405,16 +405,25 @@ def _aws_error_code(error: Exception) -> str:
     return type(error).__name__
 
 
+def _aws_error_message(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        details = response.get("Error")
+        if isinstance(details, dict) and isinstance(details.get("Message"), str):
+            return details["Message"][:500]
+    return str(error)[:500]
+
+
 def _rollback_created_user(cognito: Any, s3: Any, email: str, verification_bucket: str, object_key: str, proof_uploaded: bool, organization_id: str) -> None:
     if proof_uploaded:
         try:
             s3.delete_object(Bucket=verification_bucket, Key=object_key)
         except Exception as error:  # pragma: no cover - provider cleanup boundary
-            print(json.dumps({"event": "organizer_signup_rollback_storage_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
+            print(json.dumps({"event": "organizer_signup_rollback_storage_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error), "errorMessage": _aws_error_message(error)}))
     try:
         cognito.admin_delete_user(UserPoolId=_required_environment("COGNITO_USER_POOL_ID"), Username=email)
     except Exception as error:  # pragma: no cover - provider cleanup boundary
-        print(json.dumps({"event": "organizer_signup_rollback_cognito_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
+        print(json.dumps({"event": "organizer_signup_rollback_cognito_failed", "organizationId": organization_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error), "errorMessage": _aws_error_message(error)}))
 
 
 def _email(value: Any) -> str:
@@ -435,7 +444,7 @@ def _password(value: Any) -> str:
         or not re.search(r"[0-9]", value)
         or not re.search(r"[^A-Za-z0-9]", value)
     ):
-        raise _InvalidRequest("password must be at least 12 characters with upper, lower, number, and symbol")
+        raise _InvalidRequest("password must be at least 8 characters with upper, lower, number, and symbol")
     return value
 
 

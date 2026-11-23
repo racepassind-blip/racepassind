@@ -20,6 +20,8 @@ it("keeps payment details out of the initial organizer application", () => {
   expect(screen.queryByLabelText("Payee name")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("How will you collect registration payments?")).not.toBeInTheDocument();
   expect(screen.getByText(/Paid events require payment verification before publishing/)).toBeInTheDocument();
+  expect(screen.getByLabelText(/Password/)).toHaveAttribute("minLength", "8");
+  expect(screen.getByText(/At least 8 characters with uppercase/)).toBeInTheDocument();
 });
 
 it("lets an applicant securely check feedback and prefill corrections", async () => {

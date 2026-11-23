@@ -11,15 +11,16 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { confirmSignUp as confirmCognitoSignUp, signUp as signUpWithCognito } from "@/auth/cognito";
+import {
+  ACCOUNT_PASSWORD_MIN_LENGTH,
+  ACCOUNT_PASSWORD_PATTERN,
+  ORGANIZER_ID_PROOF_MAX_BYTES,
+  ORGANIZER_ID_PROOF_MAX_MB,
+  validateSignupForm,
+} from "@/lib/signupValidation";
+import type { SignupMode } from "@/lib/signupValidation";
 
 const RequiredMark = () => <span aria-hidden="true" className="text-destructive">*</span>;
-const ORGANIZER_ID_PROOF_MAX_BYTES = 2_000_000;
-const ORGANIZER_ID_PROOF_MAX_MB = ORGANIZER_ID_PROOF_MAX_BYTES / 1_000_000;
-const ACCOUNT_PASSWORD_MIN_LENGTH = 12;
-const ACCOUNT_PASSWORD_PATTERN = "(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9]).{12,}";
-import { isValidIndianMobile } from "@/lib/phone";
-
-type SignupMode = "participant" | "organizer";
 interface ApplicationStatus {
   id: string;
   status: "pending" | "changes_requested" | "approved" | "rejected";
@@ -95,20 +96,9 @@ const Signup = () => {
       finally { setLoading(false); }
       return;
     }
-    if (mode === "organizer" && !isValidIndianMobile(form.phone)) {
-      toast.error("A valid phone number is required to onboard as an organizer.");
-      return;
-    }
-    if (mode === "organizer" && (!form.idProof || !form.idProofType)) {
-      toast.error("Please select an ID proof type and upload the document.");
-      return;
-    }
-    if (mode === "organizer" && form.idProof && form.idProof.size > ORGANIZER_ID_PROOF_MAX_BYTES) {
-      toast.error(`ID proof must be ${ORGANIZER_ID_PROOF_MAX_MB} MB or smaller.`);
-      return;
-    }
-    if (!form.privacyPolicyAccepted) {
-      toast.error("Please accept the Privacy Policy to create an account.");
+    const validationError = validateSignupForm(form, mode);
+    if (validationError) {
+      toast.error(validationError);
       return;
     }
     setLoading(true);
@@ -187,10 +177,10 @@ const Signup = () => {
       <p className="text-xs text-muted-foreground"><span className="font-semibold text-destructive">*</span> Required fields</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2"><Label htmlFor="signup-name">Your name <RequiredMark /></Label><Input id="signup-name" value={form.name} onChange={(event) => updateForm("name", event.target.value)} required minLength={2} maxLength={120} autoComplete="name" placeholder="Your full name" /></div>
-        <div className="space-y-2"><Label htmlFor="signup-phone">Phone {isParticipant ? <span className="font-normal text-muted-foreground">(optional)</span> : <RequiredMark />}</Label><Input id="signup-phone" type="tel" inputMode="tel" value={form.phone} onChange={(event) => updateForm("phone", event.target.value)} required={!isParticipant} maxLength={20} autoComplete="tel" placeholder="+91 98765 43210" /></div>
+        <div className="space-y-2"><Label htmlFor="signup-phone">Phone {isParticipant ? <span className="font-normal text-muted-foreground">(optional)</span> : <RequiredMark />}</Label><Input id="signup-phone" type="tel" inputMode="tel" value={form.phone} onChange={(event) => updateForm("phone", event.target.value)} required={!isParticipant} maxLength={32} autoComplete="tel" placeholder="+91 98765 43210" /></div>
       </div>
       <div className="space-y-2"><Label htmlFor="signup-email">Email address <RequiredMark /></Label><Input id="signup-email" type="email" value={form.email} onChange={(event) => updateForm("email", event.target.value)} required maxLength={320} autoComplete="email" placeholder="you@example.com" /></div>
-      <div className="space-y-2"><Label htmlFor="signup-password">Password <RequiredMark /></Label><div className="relative"><Input id="signup-password" type={showPassword ? "text" : "password"} value={form.password} onChange={(event) => updateForm("password", event.target.value)} required minLength={ACCOUNT_PASSWORD_MIN_LENGTH} maxLength={256} pattern={ACCOUNT_PASSWORD_PATTERN} title="Use at least 12 characters with uppercase, lowercase, number, and symbol." autoComplete="new-password" placeholder="At least 12 characters with upper/lowercase, number, and symbol" className="pr-10" /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div><p className="text-xs text-muted-foreground">At least 12 characters with uppercase, lowercase, number, and symbol.</p></div>
+      <div className="space-y-2"><Label htmlFor="signup-password">Password <RequiredMark /></Label><div className="relative"><Input id="signup-password" type={showPassword ? "text" : "password"} value={form.password} onChange={(event) => updateForm("password", event.target.value)} required minLength={ACCOUNT_PASSWORD_MIN_LENGTH} maxLength={256} pattern={ACCOUNT_PASSWORD_PATTERN} title={`Use at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters with uppercase, lowercase, number, and symbol.`} autoComplete="new-password" placeholder={`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters with upper/lowercase, number, and symbol`} className="pr-10" /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}>{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div><p className="text-xs text-muted-foreground">At least {ACCOUNT_PASSWORD_MIN_LENGTH} characters with uppercase, lowercase, number, and symbol.</p></div>
     </>
   );
   const sectionHeading = (number: string, title: string, description: string) => (
@@ -302,9 +292,9 @@ const Signup = () => {
                           <div className="space-y-2"><Label htmlFor="organization-type">Organization type <RequiredMark /></Label><select id="organization-type" value={form.organizationType} onChange={(event) => updateForm("organizationType", event.target.value)} required className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Select type</option><option value="RUNNING_CLUB">Running club</option><option value="CYCLING_CLUB">Cycling club</option><option value="TREK_ORGANIZER">Trek organizer</option><option value="BADMINTON_ACADEMY">Badminton academy</option><option value="SPORTS_ACADEMY">Sports academy</option><option value="OTHER">Other</option></select></div>
                           <div className="space-y-2"><Label htmlFor="discovery-source">How did you hear about us? <RequiredMark /></Label><select id="discovery-source" value={form.discoverySource} onChange={(event) => updateForm("discoverySource", event.target.value)} required className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="">Select one</option><option value="REFERRAL">Referral</option><option value="SOCIAL_MEDIA">Social media</option><option value="SEARCH">Google/search</option><option value="EVENT">SportPass event</option><option value="OTHER">Other</option></select></div>
                         </div>
-                        <div className="space-y-2"><Label htmlFor="signup-address">Office or correspondence address <RequiredMark /></Label><textarea id="signup-address" value={form.address} onChange={(event) => updateForm("address", event.target.value)} required maxLength={1000} rows={2} placeholder="Full address" className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></div>
-                        <div className="grid gap-5 sm:grid-cols-3"><div className="space-y-2"><Label htmlFor="signup-city">City <RequiredMark /></Label><Input id="signup-city" value={form.city} onChange={(event) => updateForm("city", event.target.value)} required maxLength={120} /></div><div className="space-y-2"><Label htmlFor="signup-state">State <RequiredMark /></Label><Input id="signup-state" value={form.state} onChange={(event) => updateForm("state", event.target.value)} required maxLength={120} /></div><div className="space-y-2"><Label htmlFor="signup-pincode">PIN code <RequiredMark /></Label><Input id="signup-pincode" inputMode="numeric" value={form.pincode} onChange={(event) => updateForm("pincode", event.target.value)} required maxLength={10} /></div></div>
-                        <div className="space-y-2"><Label htmlFor="event-history">Tell us about your events <RequiredMark /></Label><textarea id="event-history" value={form.eventHistory} onChange={(event) => updateForm("eventHistory", event.target.value)} required maxLength={2000} rows={3} placeholder="What events do you run, and what are you planning next?" className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></div>
+                        <div className="space-y-2"><Label htmlFor="signup-address">Office or correspondence address <RequiredMark /></Label><textarea id="signup-address" value={form.address} onChange={(event) => updateForm("address", event.target.value)} required minLength={5} maxLength={1000} rows={2} placeholder="Full address" className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></div>
+                        <div className="grid gap-5 sm:grid-cols-3"><div className="space-y-2"><Label htmlFor="signup-city">City <RequiredMark /></Label><Input id="signup-city" value={form.city} onChange={(event) => updateForm("city", event.target.value)} required minLength={2} maxLength={120} /></div><div className="space-y-2"><Label htmlFor="signup-state">State <RequiredMark /></Label><Input id="signup-state" value={form.state} onChange={(event) => updateForm("state", event.target.value)} required minLength={2} maxLength={120} /></div><div className="space-y-2"><Label htmlFor="signup-pincode">PIN code <RequiredMark /></Label><Input id="signup-pincode" inputMode="numeric" value={form.pincode} onChange={(event) => updateForm("pincode", event.target.value)} required minLength={6} maxLength={6} pattern="[1-9][0-9]{5}" title="Enter a six-digit PIN code that does not start with zero." /></div></div>
+                        <div className="space-y-2"><Label htmlFor="event-history">Tell us about your events <RequiredMark /></Label><textarea id="event-history" value={form.eventHistory} onChange={(event) => updateForm("eventHistory", event.target.value)} required minLength={10} maxLength={2000} rows={3} placeholder="What events do you run, and what are you planning next?" className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></div>
                         </section>
                         <section className="space-y-4 border-t pt-6">
                         {sectionHeading("03", "Supporting document", "Payment and financial verification happen after your organizer application is approved.")}
