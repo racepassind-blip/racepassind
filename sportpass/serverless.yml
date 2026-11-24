@@ -1094,6 +1094,36 @@ functions:
           path: /admin/credits/topups
           authorizer:
             name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/communication
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/communication/provider-credentials
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/communication
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/communication/provider-credentials
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/communication/test-email
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/communication/test-whatsapp
+          authorizer:
+            name: sportpassJwt
       # Legacy V1 admin screens have additional read-only reports. Keep the
       # compatibility handler on concrete methods so API Gateway can answer
       # unauthenticated browser OPTIONS preflight requests through CORS.
