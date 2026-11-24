@@ -24,6 +24,43 @@ def test_auth_context_reads_verified_subject_and_cognito_groups() -> None:
     assert context.has_at_least("participant")
 
 
+class CognitoGroupsClient:
+    def __init__(self, groups):
+        self.groups = groups
+        self.requests = []
+
+    def admin_list_groups_for_user(self, **kwargs):
+        self.requests.append(kwargs)
+        return {"Groups": [{"GroupName": group} for group in self.groups]}
+
+
+def test_auth_context_resolves_groups_when_gateway_omits_role_claims(monkeypatch) -> None:
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "ap-south-1_example")
+    cognito = CognitoGroupsClient(["admin"])
+
+    context = require_authenticated(
+        _event({"sub": "user-1", "email": "admin@example.test"}),
+        cognito_client=cognito,
+    )
+
+    assert context.has_role("admin")
+    assert cognito.requests == [{
+        "UserPoolId": "ap-south-1_example",
+        "Username": "admin@example.test",
+    }]
+
+
+def test_privileged_admin_uses_server_group_lookup_and_still_requires_mfa(monkeypatch) -> None:
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "ap-south-1_example")
+    cognito = CognitoGroupsClient(["admin"])
+    event = _event({"sub": "admin-1", "email": "admin@example.test", "amr": ["pwd", "mfa"]})
+
+    auth = require_privileged_admin(event, cognito_client=cognito)
+
+    assert auth.has_role("admin")
+    assert auth.mfa_satisfied
+
+
 def test_auth_context_requires_gateway_verified_claims() -> None:
     with pytest.raises(PermissionError):
         require_authenticated({})

@@ -1482,6 +1482,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - cognito-idp:AdminDeleteUser
+                    - cognito-idp:AdminListGroupsForUser
                   Resource:
                     Fn::Join:
                       - ''
@@ -1655,6 +1656,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - cognito-idp:AdminAddUserToGroup
+                    - cognito-idp:AdminListGroupsForUser
                   Resource:
                     Fn::GetAtt:
                       - SportPassUserPool
@@ -1875,6 +1877,17 @@ resources:
                         - ':sportpass-payment-service-'
                         - ${self:provider.stage}
                         - '-commands'
+          - PolicyName: merchandise-cognito-groups
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminListGroupsForUser
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
           - PolicyName: merchandise-logs
             PolicyDocument:
               Version: '2012-10-17'
@@ -1953,6 +1966,7 @@ resources:
                   Action:
                     - cognito-idp:AdminAddUserToGroup
                     - cognito-idp:AdminGetUser
+                    - cognito-idp:AdminListGroupsForUser
                   Resource:
                     Fn::GetAtt:
                       - SportPassUserPool
@@ -2019,6 +2033,17 @@ resources:
                               - CoreTable
                               - Arn
                           - /index/OwnerIndex
+          - PolicyName: privacy-cognito-groups
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminListGroupsForUser
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
           - PolicyName: privacy-logs
             PolicyDocument:
               Version: '2012-10-17'

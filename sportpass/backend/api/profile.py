@@ -16,9 +16,10 @@ from backend.persistence.profile_service import sync_profile
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = _request_id(event, context)
     try:
-        auth = require_authenticated(event)
         import boto3
 
+        cognito = boto3.client("cognito-idp")
+        auth = require_authenticated(event, cognito_client=cognito)
         dynamodb = boto3.client("dynamodb")
         route = _route(event)
         if route == "GET /auth/deletion-preview":
@@ -29,7 +30,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             body = _json_body(event)
             if body.get("confirmation") != "DELETE" or body.get("acknowledge") is not True:
                 raise ValueError("explicit account deletion confirmation is required")
-            result = _delete_account(dynamodb, boto3.client("cognito-idp"), auth.subject)
+            result = _delete_account(dynamodb, cognito, auth.subject)
             return _response(200, result, request_id)
 
         profile = sync_profile(dynamodb, identity_table_name=_required_environment("IDENTITY_TABLE_NAME"), auth=auth)

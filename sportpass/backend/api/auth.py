@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 import re
 from typing import Any, Iterable
 
@@ -43,7 +44,7 @@ class AuthContext:
         }
 
 
-def require_authenticated(event: dict[str, Any]) -> AuthContext:
+def require_authenticated(event: dict[str, Any], *, cognito_client: Any | None = None) -> AuthContext:
     """Read claims already verified by API Gateway's native JWT authorizer."""
 
     request_context = event.get("requestContext")
@@ -55,15 +56,18 @@ def require_authenticated(event: dict[str, Any]) -> AuthContext:
     subject = claims.get("sub")
     if not isinstance(subject, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", subject.strip()):
         raise PermissionError("authenticated subject is invalid")
+    roles = _roles(claims)
+    if not roles and cognito_client is not None:
+        roles = _cognito_roles(cognito_client, claims, subject.strip())
     return AuthContext(
         subject=subject.strip(),
-        roles=frozenset(_roles(claims)),
+        roles=frozenset(roles),
         claims=dict(claims),
     )
 
 
-def require_role(event: dict[str, Any], *roles: str) -> AuthContext:
-    context = require_authenticated(event)
+def require_role(event: dict[str, Any], *roles: str, cognito_client: Any | None = None) -> AuthContext:
+    context = require_authenticated(event, cognito_client=cognito_client)
     normalized = {ROLE_ALIASES.get(role.strip().lower()) for role in roles}
     normalized.discard(None)
     if not context.roles.intersection(normalized):
@@ -71,8 +75,14 @@ def require_role(event: dict[str, Any], *roles: str) -> AuthContext:
     return context
 
 
-def require_privileged_admin(event: dict[str, Any]) -> AuthContext:
-    context = require_role(event, "admin")
+def require_privileged_admin(event: dict[str, Any], *, cognito_client: Any | None = None) -> AuthContext:
+    context = require_authenticated(event, cognito_client=cognito_client)
+    if not context.roles and cognito_client is None:
+        import boto3
+
+        context = require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
+    if not context.has_role("admin"):
+        raise PermissionError("required role is missing")
     if not context.mfa_satisfied:
         raise PermissionError("privileged MFA is required")
     return context
@@ -132,6 +142,40 @@ def _roles(claims: dict[str, Any]) -> set[str]:
         for value in values
         if (normalized := ROLE_ALIASES.get(value.strip().lower())) is not None
     }
+
+
+def _cognito_roles(client: Any, claims: dict[str, Any], subject: str) -> set[str]:
+    """Resolve groups when API Gateway omitted Cognito group claims."""
+
+    user_pool_id = os.environ.get("COGNITO_USER_POOL_ID")
+    if not user_pool_id:
+        raise PermissionError("role lookup is not configured")
+    username = next(
+        (
+            value.strip()
+            for key in ("cognito:username", "username", "email")
+            for value in _claim_values(claims.get(key))
+            if value.strip()
+        ),
+        subject,
+    )
+    try:
+        response = client.admin_list_groups_for_user(
+            UserPoolId=user_pool_id,
+            Username=username,
+        )
+    except Exception as error:  # pragma: no cover - AWS/runtime boundary
+        if type(error).__name__ in {"UserNotFoundException", "ResourceNotFoundException"}:
+            return set()
+        raise PermissionError("role lookup failed") from error
+    groups = response.get("Groups", []) if isinstance(response, dict) else []
+    return _roles({
+        "cognito:groups": [
+            group.get("GroupName")
+            for group in groups
+            if isinstance(group, dict) and isinstance(group.get("GroupName"), str)
+        ],
+    })
 
 
 def _split_claim(raw: str) -> Iterable[str]:

@@ -62,6 +62,9 @@ creation plus organizer membership provisioning now write Identity/Core records
 transactionally with Cognito group assignment as a non-authoritative hint. Event
 setup now has organizer-scoped draft creation/listing, conditional publication,
 a published public projection/discovery index with server-owned fee defaults.
+Role resolution uses verified JWT claims and falls back to a server-side Cognito
+group lookup when API Gateway omits group claims; organization membership remains
+server-owned and is checked separately.
 Organizer onboarding keeps Cognito as the identity and email-verification
 authority, CoreTable as the application/status store, IdentityTable as the
 organizer profile store, and private S3 as the verification-document boundary;
