@@ -14,8 +14,10 @@ not own registration, payment, refund or ticket truth.
 - Result reconciliation also has a bounded queue and DLQ; Core updates the
   originating intent only after it receives the notification result.
 - A durable DynamoDB hourly quota limits each product/tenant/channel. The dev
-  default is 100 accepted messages per hour, and Lambda reserved concurrency
-  stays bounded at command=2, delivery=5 and recovery=1.
+  default is 100 accepted messages per hour. In dev, function-level reserved
+  concurrency is intentionally unset so the account can retain Lambda's
+  required unreserved-concurrency floor; the command and delivery SQS event
+  sources still cap concurrency at 2 and 5, respectively.
 - Delivery attempts use leases, bounded exponential retry, ambiguous-outcome
   `unknown` state and result outbox events.
 - SES and Resend are supported email adapters; Meta WhatsApp Cloud API is an

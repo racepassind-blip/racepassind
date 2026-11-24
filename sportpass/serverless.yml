@@ -1197,7 +1197,6 @@ functions:
         - NotificationCommandPublisherRole
         - Arn
     timeout: 15
-    reservedConcurrency: 2
     events:
       - stream:
           type: dynamodb
@@ -1217,7 +1216,6 @@ functions:
         - NotificationResultConsumerRole
         - Arn
     timeout: 15
-    reservedConcurrency: 2
     events:
       - sqs:
           arn:
