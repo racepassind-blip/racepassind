@@ -1011,6 +1011,41 @@ functions:
             name: sportpassJwt
       - httpApi:
           method: GET
+          path: /admin/organizer-applications
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/organizer-applications/{applicationId}/history
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizer-applications/{applicationId}/approve
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizer-applications/{applicationId}/reject
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizer-applications/{applicationId}/request-changes
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizer-applications/{applicationId}/id-proof
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/organizer-applications/{applicationId}/contact
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
           path: /admin/organizations/{organizationId}/events
           authorizer:
             name: sportpassJwt
