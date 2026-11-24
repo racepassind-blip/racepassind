@@ -71,7 +71,9 @@ def test_role_requirement_rejects_participant_for_organizer_action() -> None:
         require_role(_event({"sub": "user-1", "cognito:groups": ["participant"]}), "organizer")
 
 
-def test_admin_operations_require_mfa_claim() -> None:
+def test_admin_operations_require_mfa_claim(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_MFA_ENABLED", "true")
+
     with pytest.raises(PermissionError, match="MFA"):
         require_privileged_admin(_event({"sub": "admin-1", "groups": ["admin"]}))
 
@@ -79,6 +81,15 @@ def test_admin_operations_require_mfa_claim() -> None:
         _event({"sub": "admin-1", "groups": ["admin"], "amr": ["pwd", "mfa"]})
     )
     assert auth.mfa_satisfied
+
+
+def test_dev_admin_mfa_opt_out_is_explicit(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_MFA_ENABLED", "false")
+
+    auth = require_privileged_admin(_event({"sub": "admin-1", "groups": ["admin"]}))
+
+    assert auth.has_role("admin")
+    assert not auth.mfa_satisfied
 
 
 class IdentityClient:

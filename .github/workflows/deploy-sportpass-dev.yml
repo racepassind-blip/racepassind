@@ -19,6 +19,9 @@ jobs:
     env:
       AWS_REGION: ap-south-1
       SPORTPASS_ALLOWED_ORIGIN: ${{ vars.SPORTPASS_DEV_ALLOWED_ORIGIN || 'https://dev.sportpassindia.com' }}
+      # Keep dev admin review usable while MFA enrollment is being completed.
+      # Production deployments must leave ADMIN_MFA_ENABLED at its fail-closed default.
+      SPORTPASS_ADMIN_MFA_ENABLED: ${{ vars.SPORTPASS_DEV_ADMIN_MFA_ENABLED || 'false' }}
       SPORTPASS_BUDGET_ALERT_EMAIL: ${{ vars.SPORTPASS_DEV_BUDGET_ALERT_EMAIL }}
       SPORTPASS_MONTHLY_BUDGET_USD: ${{ vars.SPORTPASS_DEV_MONTHLY_BUDGET_USD || '10' }}
       TICKET_SIGNING_SECRET_NAME: ${{ vars.SPORTPASS_DEV_TICKET_SECRET_NAME || 'sportpass/dev/core/ticket-signing' }}

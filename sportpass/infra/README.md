@@ -84,7 +84,9 @@ The organization API exposes a participant-scoped `GET /organizations` and
 MFA-protected admin commands for creating organizations and granting organizer
 memberships. Membership records in IdentityTable and the organization reverse
 edge in CoreTable are written transactionally; the Cognito `organizer` group is
-only a role hint and never replaces the membership check.
+only a role hint and never replaces the membership check. The shared
+`ADMIN_MFA_ENABLED` setting defaults to `true`; only the dev deployment workflow
+explicitly sets it to `false` while admin MFA enrollment is being completed.
 
 The event API uses the same membership boundary for draft creation, organization
 event listing and publishing. Public `GET /events/{eventId}` only returns a

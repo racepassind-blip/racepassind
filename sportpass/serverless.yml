@@ -55,6 +55,9 @@ provider:
           - Ref: SportPassUserPoolClient
   environment:
     SPORTPASS_STAGE: ${self:provider.stage}
+    # Production remains fail-closed. The dev deployment workflow explicitly
+    # opts out until the shared admin MFA enrollment flow is enabled there.
+    ADMIN_MFA_ENABLED: ${env:SPORTPASS_ADMIN_MFA_ENABLED, 'true'}
     COGNITO_USER_POOL_ID:
       Ref: SportPassUserPool
     COGNITO_USER_POOL_CLIENT_ID:

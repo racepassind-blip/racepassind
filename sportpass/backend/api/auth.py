@@ -83,9 +83,16 @@ def require_privileged_admin(event: dict[str, Any], *, cognito_client: Any | Non
         context = require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
     if not context.has_role("admin"):
         raise PermissionError("required role is missing")
-    if not context.mfa_satisfied:
+    if _admin_mfa_enabled() and not context.mfa_satisfied:
         raise PermissionError("privileged MFA is required")
     return context
+
+
+def _admin_mfa_enabled() -> bool:
+    """Keep privileged MFA fail-closed unless the deployment opts out explicitly."""
+
+    raw = os.environ.get("ADMIN_MFA_ENABLED", "true")
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
 def require_organization_membership(
@@ -109,7 +116,7 @@ def require_organization_membership(
     ):
         raise PermissionError("organization scope is invalid")
     if auth.has_at_least("admin"):
-        if not auth.mfa_satisfied:
+        if _admin_mfa_enabled() and not auth.mfa_satisfied:
             raise PermissionError("privileged MFA is required")
         return {"role": "admin", "subject": auth.subject}
     required_rank = ROLE_RANK.get(ROLE_ALIASES.get(minimum_role.strip().lower(), ""))
