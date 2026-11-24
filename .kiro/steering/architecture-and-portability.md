@@ -55,8 +55,9 @@ contracts, a Cashfree adapter, signed webhook queue ingress, receipt consumption
 checkout/refund workers and initial cross-service command/result publishers;
 the initial participant cancellation/refund producer and Cognito-backed HTTP API
 JWT authorizer scaffold are also implemented; privileged helpers require an MFA
-claim. The frontend now has a dependency-light Cognito signup, verification,
-MFA challenge, recovery, memory-only session and `/me` profile shell. User
+claim when enabled by deployment configuration. The frontend now has a
+dependency-light Cognito signup, verification, MFA challenge, recovery,
+in-memory access/ID tokens with tab-scoped refresh recovery and `/me` profile shell. User
 MFA enrollment is implemented in that shell, and server-owned admin organization
 creation plus organizer membership provisioning now write Identity/Core records
 transactionally with Cognito group assignment as a non-authoritative hint. Event

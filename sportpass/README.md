@@ -11,7 +11,8 @@ durable RequestRefund reservation/submission and failure release, while SportPas
 now has the participant cancellation/refund producer path and a Cognito-backed
 HTTP API JWT authorizer scaffold; privileged admin helpers require an MFA claim.
 The frontend now contains a dependency-light React/Cognito signup, email
-verification, login, MFA challenge/enrollment, recovery, memory-only session,
+verification, login, MFA challenge/enrollment, recovery, in-memory access/ID
+tokens with tab-scoped refresh recovery,
 profile and organization-access shell. SportPass now has server-owned admin
 organization creation and organizer membership provisioning with Cognito group
 assignment. The separate Notifications deployment now has versioned

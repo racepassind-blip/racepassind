@@ -35,6 +35,7 @@ type CognitoResponse = {
 const region = import.meta.env.VITE_COGNITO_REGION;
 const clientId = import.meta.env.VITE_COGNITO_USER_POOL_CLIENT_ID;
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+const REFRESH_TOKEN_STORAGE_KEY = "sportpass_cognito_refresh_token";
 let currentSession: AuthSession | null = null;
 let refreshInFlight: Promise<AuthSession> | null = null;
 
@@ -47,10 +48,12 @@ export function getCurrentSession(): AuthSession | null {
 }
 
 export async function getValidSession(): Promise<AuthSession | null> {
+  restoreSessionFromTab();
   if (!currentSession) return null;
   if (currentSession.expiresAt - Date.now() > 60_000) return currentSession;
   if (!currentSession.refreshToken) {
     currentSession = null;
+    clearStoredRefreshToken();
     return null;
   }
 
@@ -64,6 +67,7 @@ export async function getValidSession(): Promise<AuthSession | null> {
     return await refreshInFlight;
   } catch {
     currentSession = null;
+    clearStoredRefreshToken();
     return null;
   }
 }
@@ -74,6 +78,7 @@ export async function getValidSession(): Promise<AuthSession | null> {
  * needed after an admin/organizer assignment made while the app is open.
  */
 export async function refreshCurrentSession(): Promise<AuthSession | null> {
+  restoreSessionFromTab();
   if (!currentSession) return null;
   if (!currentSession.refreshToken) return currentSession;
 
@@ -87,6 +92,7 @@ export async function refreshCurrentSession(): Promise<AuthSession | null> {
     return await refreshInFlight;
   } catch {
     currentSession = null;
+    clearStoredRefreshToken();
     return null;
   }
 }
@@ -203,12 +209,14 @@ export async function refreshSession(refreshToken: string): Promise<AuthSession>
     refreshToken,
     expiresAt: Date.now() + (result.ExpiresIn ?? 3600) * 1000,
   };
+  persistRefreshToken(refreshToken);
   return currentSession;
 }
 
 export async function signOut(): Promise<void> {
   const accessToken = currentSession?.accessToken;
   currentSession = null;
+  clearStoredRefreshToken();
   if (!accessToken) return;
   try {
     await request<CognitoResponse>("AWSCognitoIdentityProviderService.GlobalSignOut", {
@@ -252,6 +260,7 @@ function completeAuthResponse(
       refreshToken: result.RefreshToken,
       expiresAt: Date.now() + (result.ExpiresIn ?? 3600) * 1000,
     };
+    persistRefreshToken(currentSession.refreshToken);
     return { session: currentSession };
   }
   if (
@@ -274,4 +283,40 @@ function completeAuthResponse(
 function required(value: string | undefined, label: string): string {
   if (!value) throw new Error(`${label} is not configured`);
   return value;
+}
+
+function restoreSessionFromTab(): void {
+  if (currentSession) return;
+  const refreshToken = readStoredRefreshToken();
+  if (refreshToken) {
+    // Access and ID tokens stay in memory. Only the tab-scoped refresh token
+    // survives a reload so Cognito can issue fresh short-lived tokens.
+    currentSession = { accessToken: "", idToken: "", refreshToken, expiresAt: 0 };
+  }
+}
+
+function persistRefreshToken(refreshToken: string | undefined): void {
+  if (!refreshToken) return;
+  try {
+    window.sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
+  } catch {
+    // Private browsing/storage-disabled environments fall back to memory-only auth.
+  }
+}
+
+function readStoredRefreshToken(): string | null {
+  try {
+    const refreshToken = window.sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+    return refreshToken?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function clearStoredRefreshToken(): void {
+  try {
+    window.sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures; the in-memory session is still cleared.
+  }
 }

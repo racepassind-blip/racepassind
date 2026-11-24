@@ -13,3 +13,7 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: () => {},
   }),
 });
+
+afterEach(() => {
+  window.sessionStorage.clear();
+});

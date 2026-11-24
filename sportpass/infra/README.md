@@ -62,11 +62,12 @@ For local frontend development, use `http://localhost:5174`; staging and
 production must use the real HTTPS frontend origin.
 
 The web shell is under `../frontend/`. It calls Cognito directly over HTTPS
-for signup, verification, login, MFA challenge, recovery and global sign-out;
-tokens remain in memory and are never written to browser storage. The private
-`GET /me` route synchronizes a server-owned IdentityTable profile from verified
-JWT claims. Copy `frontend/.env.example` into a local environment only after a
-stage has been deployed and its output values are known.
+for signup, verification, login, MFA challenge, recovery and global sign-out.
+Short-lived access and ID tokens remain in memory; only the Cognito refresh token
+is kept in tab-scoped `sessionStorage` so a page reload can recover the session.
+The private `GET /me` route synchronizes a server-owned IdentityTable profile
+from verified JWT claims. Copy `frontend/.env.example` into a local environment
+only after a stage has been deployed and its output values are known.
 
 Organizer onboarding is a compensating multi-service flow: Cognito owns the
 identity, password hash and email-confirmation state; CoreTable stores the
