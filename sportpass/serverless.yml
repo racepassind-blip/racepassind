@@ -1041,11 +1041,31 @@ functions:
           path: /admin/credits/topups
           authorizer:
             name: sportpassJwt
-      # Legacy V1 admin screens have additional read-only reports. The
-      # compatibility handler returns canonical V2 data where available and a
-      # truthful empty state where no V2 projection exists yet.
+      # Legacy V1 admin screens have additional read-only reports. Keep the
+      # compatibility handler on concrete methods so API Gateway can answer
+      # unauthenticated browser OPTIONS preflight requests through CORS.
       - httpApi:
-          method: ANY
+          method: GET
+          path: /admin/{proxy+}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/{proxy+}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/{proxy+}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PATCH
+          path: /admin/{proxy+}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: DELETE
           path: /admin/{proxy+}
           authorizer:
             name: sportpassJwt
