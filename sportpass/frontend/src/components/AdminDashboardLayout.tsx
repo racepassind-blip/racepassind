@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { useContext } from "react";
 import { EmbeddedAdminPage } from "@/components/AdminPaymentContext";
-import { Activity, ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, MessageSquare, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Activity, ArchiveRestore, Building2, CalendarDays, ChevronRight, CreditCard, ExternalLink, LayoutDashboard, LockOpen, LogOut, MessageSquare, ShieldAlert, ShieldCheck, UserPlus } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -29,6 +29,7 @@ const navGroups: NavGroup[] = [
   {
     label: "Organizer management",
     items: [
+      { label: "Organizer requests", to: "/admin/organizer-applications", icon: UserPlus },
       { label: "Organizers", to: "/admin/organizers", icon: Building2 },
     ],
   },
@@ -43,8 +44,9 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-function isActivePath(pathname: string, to: string) {
+function isActivePath(pathname: string, search: string, to: string) {
   if (to === "/admin/payments" && ["/admin/credits", "/admin/cashfree", "/admin/refunds", "/admin/settlements", "/admin/organizer-pricing"].includes(pathname)) return true;
+  if (to === "/admin/organizer-applications" && pathname === "/admin/organizers" && new URLSearchParams(search).get("stage") === "applications") return true;
   return to === "/admin" ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
 }
 
@@ -61,7 +63,7 @@ function AdminSidebarContent() {
             <p className="mb-2 px-3 text-xs font-semibold text-muted-foreground">{group.label}</p>
             <div className="space-y-1">
               {group.items.map((item) => {
-                const active = isActivePath(location.pathname, item.to);
+                const active = isActivePath(location.pathname, location.search, item.to);
                 return (
                   <Link
                     key={item.to}
