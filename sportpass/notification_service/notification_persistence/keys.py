@@ -22,5 +22,9 @@ def cancellation_key(job_id: str) -> dict[str, str]:
     return {"PK": f"CANCEL#{job_id}", "SK": "META"}
 
 
+def quota_key(product_id: str, tenant_id: str, channel: str, window: int) -> dict[str, str]:
+    return {"PK": f"QUOTA#{product_id}#{tenant_id}#{channel}#{window}", "SK": "META"}
+
+
 def outbox_key(job_id: str, event_type: str, attempt_number: int) -> dict[str, str]:
     return {"PK": f"OUTBOX#{job_id}#{attempt_number:06d}", "SK": event_type}

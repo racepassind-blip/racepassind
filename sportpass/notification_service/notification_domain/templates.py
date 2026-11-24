@@ -33,6 +33,7 @@ _REQUIRED_VARIABLES: dict[str, tuple[str, ...]] = {
     "organizer.application.approved": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
     "organizer.application.rejected": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
     "organizer.application.changes_requested": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
+    "admin.provider_test": ("provider_name", "admin_name"),
 }
 
 
@@ -76,6 +77,10 @@ def render_email(template_id: str, template_version: int, locale: str, variables
         subject = f"Corrections requested — {value['organization_name']}"
         text = f"Hi {variables['applicant_name']},\n\nSportPass needs corrections to your organizer application for {variables['organization_name']}.\nRequested corrections: {variables['reason']}\nApplication: {variables['application_id']}\nUpdate your application: {variables['status_url']}\n"
         html = _application_layout(subject, f"Hi {value['applicant_name']},", f"SportPass needs corrections to your organizer application for <strong>{value['organization_name']}</strong>.", value["application_id"], value["status_url"], value["reason"])
+    elif template_id == "admin.provider_test":
+        subject = f"SportPass {value['provider_name']} test email"
+        text = f"Hello {variables['admin_name']},\n\nThis is a test email sent through the SportPass {variables['provider_name']} provider.\n"
+        html = f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>Hello {value['admin_name']},</p><p>This is a test email sent through the SportPass <strong>{value['provider_name']}</strong> provider.</p><p>SportPass India</p></body></html>"
     else:
         subject = f"Refund update — {value['event_name']}"
         text = f"Hi {variables['participant_name']},\n\nYour refund for {variables['event_name']} needs review. Status: {variables['refund_status']}. Order: {variables['order_id']}.\n"
@@ -83,12 +88,20 @@ def render_email(template_id: str, template_version: int, locale: str, variables
     return RenderedEmail(subject, text, html)
 
 
-def render_whatsapp(template_id: str, template_version: int, locale: str, variables: Mapping[str, str]) -> RenderedWhatsApp:
+def render_whatsapp(
+    template_id: str,
+    template_version: int,
+    locale: str,
+    variables: Mapping[str, str],
+    *,
+    template_name: str | None = None,
+    language_code: str | None = None,
+) -> RenderedWhatsApp:
     _validate_template(template_id, template_version, locale, variables)
     ordered = _REQUIRED_VARIABLES[template_id]
     return RenderedWhatsApp(
-        template_name=f"sportpass_{template_id.replace('.', '_')}",
-        language_code="en_US" if locale == "en-in" else "hi",
+        template_name=template_name or f"sportpass_{template_id.replace('.', '_')}",
+        language_code=language_code or ("en_US" if locale == "en-in" else "hi"),
         parameters=tuple(variables[name] for name in ordered),
     )
 

@@ -22,6 +22,7 @@ from typing import Any
 
 from backend.api.auth import require_privileged_admin
 from backend.integration.notification_intent import build_application_notification_intent
+from backend.integration.notification_credentials import credential_status, update_credentials
 from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, ticket_inventory_key, ticket_meta_key
 from backend.persistence.organization_service import add_organizer_membership
 
@@ -402,10 +403,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, _update_bill(client, table, _path_segment(route, 3), _json_body(event), _actor(event)), request_id)
         if route == "GET /admin/communication":
             return _response(200, _communication_settings(client, table), request_id)
+        if route == "GET /admin/communication/provider-credentials":
+            return _response(200, credential_status(), request_id)
+        if route == "PUT /admin/communication/provider-credentials":
+            return _response(200, update_credentials(_json_body(event), _actor(event)), request_id)
         if route == "PUT /admin/communication":
             return _response(200, _save_communication_settings(client, table, _json_body(event), _actor(event)), request_id)
         if route == "POST /admin/communication/test-email":
-            return _response(200, {"success": False, "message": "Email delivery is not configured in the V2 stack."}, request_id)
+            return _response(202, _queue_communication_test(client, table, _json_body(event), _actor(event), "email"), request_id)
+        if route == "POST /admin/communication/test-whatsapp":
+            return _response(202, _queue_communication_test(client, table, _json_body(event), _actor(event), "whatsapp"), request_id)
         if route == "POST /admin/communication/test-ai":
             return _response(200, {"success": False, "modelAvailable": False, "detail": "AI communication testing is not configured in the V2 stack."}, request_id)
         if route in {"GET /admin/communication/load-test-ai", "POST /admin/communication/load-test-ai"}:
@@ -1191,18 +1198,199 @@ def _update_bill(client: Any, table: str, bill_number: str, body: dict[str, Any]
 
 def _communication_settings(client: Any, table: str) -> dict[str, Any]:
     item = _get(client, table, {"PK": "ADMIN#SETTINGS", "SK": "COMMUNICATION"}) or {}
-    return {"channel": "email", "enabled": _bool(item, "enabled", False), "sender_name": _optional_text(item, "senderName") or "SportPass India", "gmail_address": _optional_text(item, "gmailAddress") or "", "gmail_api_configured": False}
+    return {
+        "channel": "email_whatsapp",
+        "enabled": _bool(item, "enabled", False),
+        "sender_name": _optional_text(item, "senderName") or "SportPass India",
+        "email_provider_primary": _optional_text(item, "emailPrimary") or "ses",
+        "email_provider_secondary": _optional_text(item, "emailSecondary") or "",
+        "email_providers": [
+            {"id": "ses", "label": "Amazon SES", "secrets_managed_by": "Notifications service"},
+            {"id": "resend", "label": "Resend", "secrets_managed_by": "Notifications service"},
+        ],
+        "whatsapp_enabled": _bool(item, "whatsappEnabled", False),
+        "whatsapp_test_recipient": _optional_text(item, "whatsappTestRecipient") or "",
+        "whatsapp_test_template_name": _optional_text(item, "whatsappTestTemplateName") or "",
+        "whatsapp_test_template_language": _optional_text(item, "whatsappTestTemplateLanguage") or "en_US",
+    }
 
 
 def _save_communication_settings(client: Any, table: str, body: dict[str, Any], actor: str) -> dict[str, Any]:
-    sender = _bounded(body.get("sender_name", "SportPass India"), "sender_name", 2, 120)
-    address = _optional_bounded(body.get("gmail_address"), "gmail_address", 3, 320) or ""
-    enabled = body.get("enabled", False)
-    if not isinstance(enabled, bool): raise ValueError("enabled must be boolean")
+    allowed = {
+        "enabled",
+        "sender_name",
+        "email_provider_primary",
+        "email_provider_secondary",
+        "whatsapp_enabled",
+        "whatsapp_test_recipient",
+        "whatsapp_test_template_name",
+        "whatsapp_test_template_language",
+    }
+    if set(body) - allowed:
+        raise ValueError("communication settings contain unsupported fields")
+    current = _communication_settings(client, table)
+    sender = _bounded(body.get("sender_name", current["sender_name"]), "sender_name", 2, 120)
+    primary = _bounded(body.get("email_provider_primary", current["email_provider_primary"]), "email_provider_primary", 3, 16).lower()
+    secondary_value = body.get("email_provider_secondary", current["email_provider_secondary"])
+    secondary = _bounded(secondary_value, "email_provider_secondary", 3, 16).lower() if secondary_value else ""
+    if primary not in {"ses", "resend"} or (secondary and secondary not in {"ses", "resend"}):
+        raise ValueError("email provider must be ses or resend")
+    if secondary == primary:
+        raise ValueError("primary and secondary email providers must be different")
+    enabled = body.get("enabled", current["enabled"])
+    whatsapp_enabled = body.get("whatsapp_enabled", current["whatsapp_enabled"])
+    if not isinstance(enabled, bool) or not isinstance(whatsapp_enabled, bool):
+        raise ValueError("enabled values must be boolean")
+    if enabled or whatsapp_enabled:
+        _require_communication_credentials(primary if enabled else None, secondary if enabled else None, whatsapp_enabled)
+    recipient_value = body.get("whatsapp_test_recipient", current["whatsapp_test_recipient"])
+    recipient = _communication_test_phone(recipient_value) if recipient_value else ""
+    template_name_value = body.get("whatsapp_test_template_name", current["whatsapp_test_template_name"])
+    template_name = _communication_template_name(template_name_value) if template_name_value else ""
+    language_value = body.get("whatsapp_test_template_language", current["whatsapp_test_template_language"])
+    language = _communication_template_language(language_value) if language_value else "en_US"
     now = int(time.time())
-    item = {**_typed_key({"PK": "ADMIN#SETTINGS", "SK": "COMMUNICATION"}), "entityType": {"S": "ADMIN_COMMUNICATION_SETTINGS"}, "senderName": {"S": sender}, "gmailAddress": {"S": address}, "enabled": {"BOOL": enabled}, "updatedBy": {"S": actor}, "updatedAtEpoch": {"N": str(now)}}
+    item = {
+        **_typed_key({"PK": "ADMIN#SETTINGS", "SK": "COMMUNICATION"}),
+        "entityType": {"S": "ADMIN_COMMUNICATION_SETTINGS"},
+        "senderName": {"S": sender},
+        "emailPrimary": {"S": primary},
+        "emailSecondary": {"S": secondary},
+        "enabled": {"BOOL": enabled},
+        "whatsappEnabled": {"BOOL": whatsapp_enabled},
+        "whatsappTestRecipient": {"S": recipient},
+        "whatsappTestTemplateName": {"S": template_name},
+        "whatsappTestTemplateLanguage": {"S": language},
+        "updatedBy": {"S": actor},
+        "updatedAtEpoch": {"N": str(now)},
+    }
     client.transact_write_items(TransactItems=[{"Put": {"TableName": table, "Item": item}}])
     return _communication_settings(client, table)
+
+
+def _require_communication_credentials(primary: str | None, secondary: str | None, whatsapp_enabled: bool) -> None:
+    readiness = credential_status()
+    missing: list[str] = []
+    selected = ({primary} if primary else set()) | ({secondary} if secondary else set())
+    if "ses" in selected and not readiness["config"]["configured"]:
+        missing.append("SES sender configuration")
+    if "resend" in selected and not readiness["resend"]["configured"]:
+        missing.append("Resend API key")
+    if whatsapp_enabled and not readiness["whatsapp"]["configured"]:
+        missing.append("WhatsApp credentials")
+    if missing:
+        raise ValueError("configure these notification credentials before enabling delivery: " + ", ".join(missing))
+
+
+def _queue_communication_test(client: Any, table: str, body: dict[str, Any], actor: str, channel: str) -> dict[str, Any]:
+    allowed = {"recipient_email", "provider"} if channel == "email" else {"recipient_phone"}
+    if set(body) - allowed:
+        raise ValueError("communication test contains unsupported fields")
+    settings = _communication_settings(client, table)
+    now = int(time.time())
+    test_id = uuid.uuid4().hex
+    command: dict[str, Any] = {
+        "template_id": "admin.provider_test",
+        "template_version": 1,
+        "channel": channel,
+        "locale": "en-in",
+        "purpose": "transactional",
+        "recipient_ref": "admin-test",
+        "email": None,
+        "phone": None,
+        "variables": {"provider_name": "", "admin_name": actor},
+        "expires_at_epoch": now + 86_400,
+        "dedupe_key": f"admin-communication-test-{test_id}",
+    }
+    if channel == "email":
+        recipient = _communication_test_email(body.get("recipient_email"))
+        provider = _bounded(body.get("provider"), "provider", 3, 16).lower()
+        primary = settings["email_provider_primary"]
+        secondary = settings["email_provider_secondary"]
+        if provider not in {primary, secondary}:
+            raise ValueError("provider must be the configured primary or secondary email provider")
+        _require_communication_credentials(provider, "", False)
+        command["email"] = recipient
+        command["variables"]["provider_name"] = "Amazon SES" if provider == "ses" else "Resend"
+        command["email_provider_primary"] = provider
+    else:
+        _require_communication_credentials(None, None, True)
+        recipient = _communication_test_phone(body.get("recipient_phone") or settings["whatsapp_test_recipient"])
+        template_name = _communication_template_name(settings["whatsapp_test_template_name"])
+        language = _communication_template_language(settings["whatsapp_test_template_language"])
+        command["phone"] = recipient
+        command["variables"]["provider_name"] = "WhatsApp"
+        command["whatsapp_template_name"] = template_name
+        command["whatsapp_template_language"] = language
+    digest = _notification_payload_digest(command)
+    envelope = {
+        "schema_version": 1,
+        "command_id": f"sportpass-admin-test-{test_id}",
+        "product_id": "sportpass",
+        "tenant_id": "platform",
+        "correlation_id": f"communication-test-{test_id}",
+        "causation_id": f"admin-test-{test_id}",
+        "occurred_at_epoch": now,
+        "idempotency_key": f"notification-admin-test-{test_id}",
+        "payload_digest": digest,
+    }
+    import boto3
+
+    boto3.client("sqs").send_message(
+        QueueUrl=_required_environment("NOTIFICATION_COMMAND_QUEUE_URL"),
+        MessageBody=json.dumps({"command_type": "SendNotification", "envelope": envelope, "command": command}, separators=(",", ":")),
+    )
+    return {"success": True, "status": "queued", "channel": channel, "provider": command.get("email_provider_primary") or "whatsapp", "message": "Test notification queued. Check the recipient inbox or WhatsApp conversation."}
+
+
+def _notification_payload_digest(command: dict[str, Any]) -> str:
+    canonical = {
+        "template_id": command["template_id"],
+        "template_version": command["template_version"],
+        "channel": command["channel"],
+        "locale": command["locale"],
+        "purpose": command["purpose"],
+        "recipient_ref": command["recipient_ref"],
+        "email": command["email"],
+        "phone": command["phone"],
+        "variables": command["variables"],
+        "expires_at_epoch": command["expires_at_epoch"],
+        "dedupe_key": command["dedupe_key"],
+    }
+    for name in ("email_provider_primary", "email_provider_secondary", "whatsapp_template_name", "whatsapp_template_language"):
+        if command.get(name) is not None:
+            canonical[name] = command[name]
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _communication_test_email(value: Any) -> str:
+    text = _bounded(value, "recipient_email", 3, 320).lower()
+    if "@" not in text or any(character.isspace() for character in text):
+        raise ValueError("recipient_email is invalid")
+    return text
+
+
+def _communication_test_phone(value: Any) -> str:
+    text = _bounded(value, "recipient_phone", 9, 16).strip()
+    if re.fullmatch(r"[1-9][0-9]{9}", text):
+        text = f"+91{text}"
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", text):
+        raise ValueError("recipient_phone must be an E.164 phone number")
+    return text
+
+
+def _communication_template_name(value: Any) -> str:
+    text = _bounded(value, "whatsapp_test_template_name", 1, 128)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", text):
+        raise ValueError("whatsapp_test_template_name is invalid")
+    return text
+
+
+def _communication_template_language(value: Any) -> str:
+    text = _bounded(value, "whatsapp_test_template_language", 2, 16)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,15}", text):
+        raise ValueError("whatsapp_test_template_language is invalid")
+    return text
 
 
 def _email_usage(client: Any, table: str) -> dict[str, Any]:

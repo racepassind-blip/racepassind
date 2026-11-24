@@ -11,13 +11,13 @@ if __package__ and __package__.startswith("notification_service"):
     from notification_service.notification_domain.errors import NotificationCommandError, ProviderDeliveryError
     from notification_service.notification_domain.templates import render_email, render_whatsapp
     from notification_service.notification_persistence.store import JobClaim, NotificationStore
-    from notification_service.notification_providers.email import SesEmailProvider
+    from notification_service.notification_providers.email import build_email_provider
     from notification_service.notification_providers.whatsapp import MetaWhatsAppProvider
 else:
     from notification_domain.errors import NotificationCommandError, ProviderDeliveryError
     from notification_domain.templates import render_email, render_whatsapp
     from notification_persistence.store import JobClaim, NotificationStore
-    from notification_providers.email import SesEmailProvider
+    from notification_providers.email import build_email_provider
     from notification_providers.whatsapp import MetaWhatsAppProvider
 
 
@@ -84,10 +84,34 @@ def _send(claim: JobClaim) -> str:
         if claim.email is None:
             raise ProviderDeliveryError("email destination is missing", retryable=False)
         message = render_email(claim.template_id, claim.template_version, claim.locale, claim.variables)
-        return SesEmailProvider().send(destination=claim.email, message=message, idempotency_key=f"{claim.job_id}:{claim.attempt_number}")
+        providers = [claim.email_provider_primary]
+        if claim.email_provider_secondary and claim.email_provider_secondary not in providers:
+            providers.append(claim.email_provider_secondary)
+        last_error: ProviderDeliveryError | None = None
+        for provider_name in providers:
+            try:
+                return build_email_provider(provider_name).send(
+                    destination=claim.email,
+                    message=message,
+                    idempotency_key=f"{claim.job_id}:{claim.attempt_number}:{provider_name or 'default'}",
+                )
+            except ProviderDeliveryError as error:
+                if error.ambiguous:
+                    raise
+                last_error = error
+        if last_error is not None:
+            raise last_error
+        raise ProviderDeliveryError("email provider is not configured", retryable=False)
     if claim.phone is None:
         raise ProviderDeliveryError("WhatsApp destination is missing", retryable=False)
-    message = render_whatsapp(claim.template_id, claim.template_version, claim.locale, claim.variables)
+    message = render_whatsapp(
+        claim.template_id,
+        claim.template_version,
+        claim.locale,
+        claim.variables,
+        template_name=claim.whatsapp_template_name,
+        language_code=claim.whatsapp_template_language,
+    )
     return MetaWhatsAppProvider().send(destination=claim.phone, message=message, idempotency_key=f"{claim.job_id}:{claim.attempt_number}")
 
 

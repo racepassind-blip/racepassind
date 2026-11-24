@@ -107,10 +107,10 @@ with its own on-demand table, command/delivery/result queues, DLQs, stream
 publisher, scheduled recovery worker and scoped worker roles. Core writes
 notification intents transactionally for free confirmation, paid capture receipt,
 cancellation and refund outcomes; a Core stream publisher sends versioned
-commands to Notifications. SES is the email adapter and Meta WhatsApp Cloud API
-is optional. No stack or provider has been deployed, and email identity
-verification, WhatsApp template approval and sandbox acceptance remain release
-gates.
+commands to Notifications. SES and Resend are supported email adapters and Meta
+WhatsApp Cloud API is optional. No stack or provider has been deployed, and
+email identity verification, WhatsApp template approval and sandbox acceptance
+remain release gates.
 
 Confirmed registrations now create an `ISSUE_TICKET` intent. The ticket worker
 renders a signed QR/PDF, stores it in the private encrypted `TicketBucket`,

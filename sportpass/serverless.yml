@@ -109,6 +109,19 @@ provider:
           - '/sportpass-notifications-'
           - ${self:provider.stage}
           - '-commands'
+    NOTIFICATION_RESULT_QUEUE_URL:
+      Fn::Join:
+        - ''
+        - - 'https://sqs.'
+          - Ref: AWS::Region
+          - '.amazonaws.com/'
+          - Ref: AWS::AccountId
+          - '/sportpass-notifications-'
+          - ${self:provider.stage}
+          - '-results'
+    NOTIFICATION_CONFIG_SECRET_NAME: ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+    NOTIFICATION_RESEND_SECRET_NAME: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+    NOTIFICATION_WHATSAPP_SECRET_NAME: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
 
 # Start with a dependency-free health handler. Add business functions/resources
 # only with their IAM, transaction contracts and tests. This is not a full stack.
@@ -137,6 +150,8 @@ package:
     - backend/integration/payment_command_publisher.py
     - backend/integration/notification_intent.py
     - backend/integration/notification_command_publisher.py
+    - backend/integration/notification_result_consumer.py
+    - backend/integration/notification_credentials.py
     - backend/integration/ticket_intent.py
     - backend/integration/ticket_command_publisher.py
     - backend/integration/ticket_worker.py
@@ -1182,6 +1197,7 @@ functions:
         - NotificationCommandPublisherRole
         - Arn
     timeout: 15
+    reservedConcurrency: 2
     events:
       - stream:
           type: dynamodb
@@ -1193,6 +1209,29 @@ functions:
           startingPosition: LATEST
           maximumRetryAttempts: 5
           bisectBatchOnFunctionError: true
+          functionResponseType: ReportBatchItemFailures
+  notificationResultConsumer:
+    handler: backend.integration.notification_result_consumer.handler
+    role:
+      Fn::GetAtt:
+        - NotificationResultConsumerRole
+        - Arn
+    timeout: 15
+    reservedConcurrency: 2
+    events:
+      - sqs:
+          arn:
+            Fn::Join:
+              - ''
+              - - 'arn:aws:sqs:'
+                - Ref: AWS::Region
+                - ':'
+                - Ref: AWS::AccountId
+                - ':sportpass-notifications-'
+                - ${self:provider.stage}
+                - '-results'
+          batchSize: 5
+          maximumBatchingWindow: 2
           functionResponseType: ReportBatchItemFailures
   ticketCommandPublisher:
     handler: backend.integration.ticket_command_publisher.handler
@@ -2046,6 +2085,72 @@ resources:
                         - ':sportpass-payment-service-'
                         - ${self:provider.stage}
                         - '-commands'
+          - PolicyName: admin-notification-commands
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - sqs:SendMessage
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-notifications-'
+                        - ${self:provider.stage}
+                        - '-commands'
+          - PolicyName: admin-notification-secrets
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                    - secretsmanager:PutSecretValue
+                    - secretsmanager:TagResource
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:'
+                        - ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+                        - '-*'
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                    - secretsmanager:PutSecretValue
+                    - secretsmanager:TagResource
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:'
+                        - ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+                        - '-*'
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                    - secretsmanager:PutSecretValue
+                    - secretsmanager:TagResource
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:secretsmanager:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':secret:'
+                        - ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
+                        - '-*'
           - PolicyName: admin-logs
             PolicyDocument:
               Version: '2012-10-17'
@@ -2236,6 +2341,7 @@ resources:
               Statement:
                 - Effect: Allow
                   Action:
+                    - dynamodb:GetItem
                     - dynamodb:UpdateItem
                   Resource:
                     Fn::GetAtt:
@@ -2265,6 +2371,57 @@ resources:
                         - ${self:provider.stage}
                         - '-commands'
           - PolicyName: notification-command-publisher-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
+    NotificationResultConsumerRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: notification-result-consumer-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:UpdateItem
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
+                - Effect: Allow
+                  Action:
+                    - sqs:ReceiveMessage
+                    - sqs:DeleteMessage
+                    - sqs:GetQueueAttributes
+                  Resource:
+                    Fn::Join:
+                      - ''
+                      - - 'arn:aws:sqs:'
+                        - Ref: AWS::Region
+                        - ':'
+                        - Ref: AWS::AccountId
+                        - ':sportpass-notifications-'
+                        - ${self:provider.stage}
+                        - '-results'
+          - PolicyName: notification-result-consumer-logs
             PolicyDocument:
               Version: '2012-10-17'
               Statement:

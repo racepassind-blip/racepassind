@@ -44,15 +44,22 @@ changing preview URL, then set `SPORTPASS_DEV_ALLOWED_ORIGIN` to
 
 ## AWS Secrets Manager contract
 
-Create these Secrets Manager secrets in `ap-south-1`. The values are JSON
-objects, and the names below must match the GitHub variables or the workflow
-defaults:
+The deployment creates the notification configuration documents in
+`ap-south-1`. Configure their values only from the V2 admin page at
+`/admin/communication`; the browser sends a write-only form to the Core admin
+API, and the API stores the values in Secrets Manager. The response contains
+readiness flags only, never a credential value.
+
+The values are JSON objects, and the names below must match the deployment
+variables or the workflow defaults:
 
 | Secret name | JSON keys | Used by |
 | --- | --- | --- |
 | `sportpass/dev/core/ticket-signing` | `TICKET_SIGNING_SECRET` | Core check-in API and ticket worker |
 | `sportpass/dev/payments/cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` | Payment worker and Cashfree webhook ingress |
-| `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN` | Optional WhatsApp delivery |
+| `sportpass/dev/notifications/config` | `NOTIFICATION_FROM_EMAIL`, optional reply-to/sender name | SES and Resend sender configuration |
+| `sportpass/dev/notifications/resend` | `RESEND_API_KEY` | Resend email delivery when selected |
+| `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION` | Optional WhatsApp delivery |
 
 The ticket signing value should be a randomly generated value of at least 32
 characters. Do not place these values in GitHub variables, repository files,
@@ -62,17 +69,19 @@ secret name pattern. The secret loader caches the value for the lifetime of a
 Lambda execution environment and never logs it.
 
 Non-secret configuration remains normal deployment configuration: AWS region,
-stage, API origin, SES sender/reply-to addresses, Cashfree sandbox/production
-mode, webhook URL, WhatsApp phone-number ID, Graph API version, Cashfree
+stage, API origin, Cashfree sandbox/production mode, webhook URL, Cashfree
 merchant account identifier, and payment return URL. Set
 `SPORTPASS_DEV_PAYMENT_MERCHANT_ACCOUNT_ID` to the same value as
 `CASHFREE_CLIENT_ID` in the `CASHFREE_SECRET_NAME` document. The core stack
 uses that identifier only to bind its payment command to the payment-service
 account; it never receives the Cashfree secret itself.
 
-SES sending uses the Lambda execution role (`ses:SendEmail`); it does not need
-an SES API key in Secrets Manager. The `sportpassindia.com` identity must still
-finish DKIM verification before email delivery is expected to succeed.
+SES sending uses the Notifications Lambda execution role (`ses:SendEmail`); it
+does not need an SES API key in Secrets Manager. To use Resend, save the key in
+the Resend field, select Resend as primary or secondary, and enable email only
+after the readiness badge is green. The sender identity must be verified by
+the selected provider. The worker uses Resend's idempotency key for retries and
+does not blindly fail over after an ambiguous provider response.
 
 ## GitHub configuration
 
@@ -81,9 +90,12 @@ Create these GitHub Actions values for the repository:
 - Variable `SPORTPASS_DEV_AWS_ROLE_ARN`: the dev deployment role trusted by
   GitHub's OIDC provider.
 - Secret `SERVERLESS_ACCESS_KEY`: the Serverless Framework v4 access key.
-- Variables `SPORTPASS_DEV_ALLOWED_ORIGIN`,
-  `SPORTPASS_DEV_BUDGET_ALERT_EMAIL`, and
-  `SPORTPASS_DEV_NOTIFICATION_FROM_EMAIL`.
+- Variables `SPORTPASS_DEV_ALLOWED_ORIGIN` and
+  `SPORTPASS_DEV_BUDGET_ALERT_EMAIL`.
+- Optional notification secret-name variables
+  `NOTIFICATION_CONFIG_SECRET_NAME`, `NOTIFICATION_RESEND_SECRET_NAME`, and
+  `NOTIFICATION_WHATSAPP_SECRET_NAME` must be supplied consistently to both
+  Core and Notifications when custom names are used.
 - Optional variables for reply-to, Cashfree mode/API version/webhook URL, and
   WhatsApp configuration. The workflow defaults Cashfree to sandbox and uses
   the secret names shown above.

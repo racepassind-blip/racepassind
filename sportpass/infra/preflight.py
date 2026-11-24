@@ -48,7 +48,16 @@ def validate_environment(
         _require_real_value(environment, "CASHFREE_CLIENT_SECRET", errors)
 
     if "notifications" in selected_services:
-        _require_email(environment, "NOTIFICATION_FROM_EMAIL", errors)
+        from_email = environment.get("NOTIFICATION_FROM_EMAIL", "").strip()
+        if from_email:
+            _validate_email(from_email, "NOTIFICATION_FROM_EMAIL", errors)
+        email_provider = environment.get("NOTIFICATION_EMAIL_PROVIDER", "ses").strip().lower()
+        if email_provider not in {"ses", "resend"}:
+            errors.append("NOTIFICATION_EMAIL_PROVIDER must be ses or resend")
+        for name in ("NOTIFICATION_CONFIG_SECRET_NAME", "NOTIFICATION_RESEND_SECRET_NAME", "NOTIFICATION_WHATSAPP_SECRET_NAME"):
+            value = environment.get(name, "").strip()
+            if value:
+                _validate_secret_name(value, name, errors)
         reply_to = environment.get("NOTIFICATION_REPLY_TO_EMAIL", "").strip()
         if reply_to:
             _validate_email(reply_to, "NOTIFICATION_REPLY_TO_EMAIL", errors)
@@ -139,6 +148,11 @@ def _validate_secret(environment: Mapping[str, str], name: str, errors: list[str
         errors.append(f"{name} must contain at least 32 characters")
     elif any(marker in value.lower() for marker in PLACEHOLDER_MARKERS):
         errors.append(f"{name} still contains a placeholder")
+
+
+def _validate_secret_name(value: str, name: str, errors: list[str]) -> None:
+    if not re.fullmatch(r"^[A-Za-z0-9/_+=.@-]{1,512}$", value) or value.lower() in {"replace-me", "generate-a-long-random-secret"}:
+        errors.append(f"{name} must be a real Secrets Manager name")
 
 
 if __name__ == "__main__":

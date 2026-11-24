@@ -14,6 +14,9 @@ class _Core:
     def update_item(self, **kwargs):
         self.updates.append(kwargs)
 
+    def get_item(self, **kwargs):
+        return {"Item": {"enabled": {"BOOL": True}, "whatsappEnabled": {"BOOL": False}}}
+
 
 class _Sqs:
     def __init__(self) -> None:
@@ -67,3 +70,16 @@ def test_core_notification_outbox_publishes_valid_versioned_command(monkeypatch)
     assert message.template_id == "registration.confirmed"
     assert message.email == "asha@example.com"
     assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
+
+
+def test_core_notification_outbox_suppresses_paused_email(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("NOTIFICATION_COMMAND_QUEUE_URL", "notification-commands")
+    core = _Core()
+    core.get_item = lambda **kwargs: {"Item": {"enabled": {"BOOL": False}, "whatsappEnabled": {"BOOL": False}}}
+    sqs = _Sqs()
+
+    _process_record(core, sqs, {"eventName": "INSERT", "dynamodb": {"NewImage": _image()}})
+
+    assert sqs.messages == []
+    assert core.updates[0]["ExpressionAttributeValues"][":suppressed"] == {"S": "suppressed"}

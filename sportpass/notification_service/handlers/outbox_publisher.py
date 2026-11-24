@@ -47,6 +47,7 @@ def _process_record(dynamodb: Any, sqs: Any, record: dict[str, Any]) -> None:
         "tenant_id": _text(image, "tenantId"),
         "job_id": _text(image, "jobId"),
         "correlation_id": _text(image, "correlationId"),
+        "causation_id": _text(image, "causationId"),
         "channel": _text(image, "channel"),
         "template_id": _text(image, "templateId"),
     }

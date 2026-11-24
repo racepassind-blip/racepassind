@@ -34,7 +34,8 @@ def validate_cloud_environment(
         "TICKET_SIGNING_SECRET": "TICKET_SIGNING_SECRET_NAME",
         "CASHFREE_CLIENT_ID": "CASHFREE_SECRET_NAME",
         "CASHFREE_CLIENT_SECRET": "CASHFREE_SECRET_NAME",
-        "WHATSAPP_ACCESS_TOKEN": "WHATSAPP_SECRET_NAME",
+        "WHATSAPP_ACCESS_TOKEN": "NOTIFICATION_WHATSAPP_SECRET_NAME",
+        "RESEND_API_KEY": "NOTIFICATION_RESEND_SECRET_NAME",
     }
     for raw_name, name_setting in forbidden_secret_values.items():
         if environment.get(raw_name, "").strip():
@@ -59,14 +60,22 @@ def validate_cloud_environment(
         _require_secret_name(environment, "CASHFREE_SECRET_NAME", errors)
 
     if "notifications" in selected_services:
-        _require_email(environment, "NOTIFICATION_FROM_EMAIL", errors)
+        # Sender/provider credentials are provisioned by the Notifications
+        # stack and configured through the V2 admin UI. Legacy environment
+        # values remain supported as non-secret fallbacks, but are optional.
+        from_email = environment.get("NOTIFICATION_FROM_EMAIL", "").strip()
+        if from_email:
+            _validate_email(from_email, "NOTIFICATION_FROM_EMAIL", errors)
+        email_provider = environment.get("NOTIFICATION_EMAIL_PROVIDER", "ses").strip().lower()
+        if email_provider not in {"ses", "resend"}:
+            errors.append("NOTIFICATION_EMAIL_PROVIDER must be ses or resend")
+        for name in ("NOTIFICATION_CONFIG_SECRET_NAME", "NOTIFICATION_RESEND_SECRET_NAME", "NOTIFICATION_WHATSAPP_SECRET_NAME"):
+            value = environment.get(name, "").strip()
+            if value:
+                _validate_secret_name(value, name, errors)
         reply_to = environment.get("NOTIFICATION_REPLY_TO_EMAIL", "").strip()
         if reply_to:
             _validate_email(reply_to, "NOTIFICATION_REPLY_TO_EMAIL", errors)
-        whatsapp_name = environment.get("WHATSAPP_SECRET_NAME", "").strip()
-        if whatsapp_name:
-            _validate_secret_name(whatsapp_name, "WHATSAPP_SECRET_NAME", errors)
-
     return errors
 
 

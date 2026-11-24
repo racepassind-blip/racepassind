@@ -12,7 +12,7 @@ configuration remain undeployed.
 |---|---|
 | `sportpass/serverless.yml` | Identity, events, inventory, orders, registrations, fee policies, refund eligibility, product accounting, tickets and dashboards |
 | `payment_service/serverless.yml` | Payment intents/attempts, provider credentials, verified receipts, refund execution, reconciliation, payment event outbox |
-| `notification_service/serverless.yml` | Email/WhatsApp adapters, versioned templates, delivery attempts/status, suppression, dispatch quotas and delivery event outbox |
+| `notification_service/serverless.yml` | Email (SES or Resend)/WhatsApp adapters, versioned templates, delivery attempts/status, suppression, dispatch quotas and delivery event outbox |
 
 The latter two paths are repository-root siblings. Payments has the initial
 provider/state-machine scaffold, and `notification_service/serverless.yml` now
@@ -53,9 +53,12 @@ and account/environment binding. Pending/ambiguous states remain queryable.
 Notification commands: SendNotification, SuppressRecipient, CancelNotification.
 SendNotification carries a product-scoped template ID/version, channel, locale,
 recipient reference, validated template variables, purpose, expiry and dedupe
-key. Use minimized private payload storage when contact details are necessary;
-do not broadcast recipient data on the shared event bus. Templates and senders
-are allowlisted per product. Products own audience selection and consent capture;
+key. Email commands may also carry an allowlisted primary and optional
+secondary provider (`ses` or `resend`); the secondary is attempted only after a
+definite primary failure, never after an ambiguous provider outcome. Use
+minimized private payload storage when contact details are necessary; do not
+broadcast recipient data on the shared event bus. Templates and senders are
+allowlisted per product. Products own audience selection and consent capture;
 Notifications enforces current preferences, suppression and consent evidence.
 Return an accepted message ID; accepted, sent, delivered, read, failed and
 unknown are distinct channel-dependent states, not a delivery guarantee.
@@ -79,9 +82,9 @@ unknown are distinct channel-dependent states, not a delivery guarantee.
 5. SportPass generates the private ticket and sends a notification command after
    the ticket is ready. Notifications queues email/WhatsApp delivery and records
    provider results independently. The current implementation covers the command,
-   job, attempt, suppression, cancellation, retry/DLQ and result-outbox boundary;
-   provider delivery webhooks and bounce/complaint reconciliation remain release
-   work.
+   job, attempt, suppression, cancellation, durable hourly quotas, retry/DLQ,
+   result outbox and Core result reconciliation; SES/Resend provider delivery
+   webhooks and bounce/complaint reconciliation remain release work.
 6. Organizer/admin check-in validates a signed QR locator or manual registration
    ID against canonical Core records. A conditional registration-version update
    and unique checkpoint item make admission one-time and retry-safe; it does not
@@ -105,8 +108,15 @@ and ticket access remain valid when notification delivery fails.
 
 ## Notifications and operational requirements
 
-One notification deployment supports both channels. Separate transactional and
-bulk queues/concurrency budgets prevent announcements from delaying tickets.
+One notification deployment supports both channels. The V2 admin communication
+surface stores provider order and WhatsApp test-template metadata in the
+SportPass Core settings record, while provider credentials are written through
+the admin API into retained Secrets Manager documents owned by the Notifications
+deployment. Admin email tests and WhatsApp tests enter the same authenticated
+command queue as transactional sends. Separate transactional and bulk
+concurrency budgets prevent announcements from delaying tickets; the current
+slice additionally applies bounded Lambda concurrency and a durable per-tenant
+hourly message budget.
 Validate current provider rules during adapter implementation, including
 WhatsApp opt-in, template approval and service-window eligibility. Track email
 bounces/complaints and suppress invalid recipients. Ambiguous sends require

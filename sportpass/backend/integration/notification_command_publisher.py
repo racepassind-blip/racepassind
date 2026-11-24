@@ -37,10 +37,18 @@ def _process_record(client: Any, sqs: Any, record: dict[str, Any]) -> None:
     variables = json.loads(_text(image, "notificationVariablesJson"))
     if not isinstance(variables, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in variables.items()):
         raise RuntimeError("notification intent variables are invalid")
+    preferences = _communication_preferences(client, table_name)
+    channel = _text(image, "notificationChannel")
+    if channel == "email" and not preferences["email_enabled"]:
+        _suppress_intent(client, table_name, image, "email_channel_disabled")
+        return
+    if channel == "whatsapp" and not preferences["whatsapp_enabled"]:
+        _suppress_intent(client, table_name, image, "whatsapp_channel_disabled")
+        return
     command = {
         "template_id": _text(image, "notificationTemplateId"),
         "template_version": _number(image, "notificationTemplateVersion"),
-        "channel": _text(image, "notificationChannel"),
+        "channel": channel,
         "locale": _text(image, "notificationLocale"),
         "purpose": _text(image, "notificationPurpose"),
         "recipient_ref": _text(image, "notificationRecipientRef"),
@@ -50,6 +58,8 @@ def _process_record(client: Any, sqs: Any, record: dict[str, Any]) -> None:
         "expires_at_epoch": _number(image, "notificationExpiresAtEpoch"),
         "dedupe_key": _text(image, "notificationDedupeKey"),
     }
+    if command["channel"] == "email":
+        command.update({key: value for key, value in preferences.items() if key.startswith("email_provider_") and value})
     payload_digest = _payload_digest(command)
     outbox_id = _text(image, "outboxId")
     envelope = {
@@ -103,7 +113,54 @@ def _payload_digest(command: dict[str, Any]) -> str:
         "expires_at_epoch": command["expires_at_epoch"],
         "dedupe_key": command["dedupe_key"],
     }
+    for name in ("email_provider_primary", "email_provider_secondary", "whatsapp_template_name", "whatsapp_template_language"):
+        if command.get(name) is not None:
+            canonical[name] = command[name]
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _communication_preferences(client: Any, table_name: str) -> dict[str, Any]:
+    get_item = getattr(client, "get_item", None)
+    if not callable(get_item):
+        return {"email_enabled": False, "whatsapp_enabled": False}
+    response = get_item(
+        TableName=table_name,
+        Key={"PK": {"S": "ADMIN#SETTINGS"}, "SK": {"S": "COMMUNICATION"}},
+        ConsistentRead=True,
+    )
+    item = response.get("Item") if isinstance(response, dict) else None
+    if not isinstance(item, dict):
+        return {"email_enabled": False, "whatsapp_enabled": False}
+    values: dict[str, Any] = {
+        "email_enabled": _bool_optional(item, "enabled", False),
+        "whatsapp_enabled": _bool_optional(item, "whatsappEnabled", False),
+    }
+    for source, target in (("emailPrimary", "email_provider_primary"), ("emailSecondary", "email_provider_secondary")):
+        value = _text_optional(item, source)
+        if value is not None:
+            values[target] = value
+    return values
+
+
+def _suppress_intent(client: Any, table_name: str, image: dict[str, Any], reason: str) -> None:
+    now = int(time.time())
+    try:
+        client.update_item(
+            TableName=table_name,
+            Key={"PK": image["PK"], "SK": image["SK"]},
+            UpdateExpression="SET #status = :suppressed, notificationSuppressionReason = :reason, notificationCompletedAtEpoch = :now",
+            ConditionExpression="#status = :pending",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":suppressed": _s("suppressed"),
+                ":pending": _s("pending"),
+                ":reason": _s(reason),
+                ":now": _n(now),
+            },
+        )
+    except Exception as error:
+        if not _is_conditional_failure(error):
+            raise
 
 
 def _text(image: dict[str, Any], name: str) -> str:
@@ -132,6 +189,13 @@ def _s(value: str) -> dict[str, str]:
 
 def _n(value: int) -> dict[str, str]:
     return {"N": str(value)}
+
+
+def _bool_optional(image: dict[str, Any], name: str, default: bool) -> bool:
+    value = image.get(name)
+    if isinstance(value, dict) and isinstance(value.get("BOOL"), bool):
+        return value["BOOL"]
+    return default
 
 
 def _required_environment(name: str) -> str:

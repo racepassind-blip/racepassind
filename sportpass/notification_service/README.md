@@ -11,9 +11,17 @@ not own registration, payment, refund or ticket truth.
 - `CancelNotification` writes a cancellation tombstone before delivery.
 - DynamoDB job acceptance is deduplicated by product, tenant and dedupe key.
 - SQS command and delivery queues have bounded concurrency and DLQs.
+- Result reconciliation also has a bounded queue and DLQ; Core updates the
+  originating intent only after it receives the notification result.
+- A durable DynamoDB hourly quota limits each product/tenant/channel. The dev
+  default is 100 accepted messages per hour, and Lambda reserved concurrency
+  stays bounded at command=2, delivery=5 and recovery=1.
 - Delivery attempts use leases, bounded exponential retry, ambiguous-outcome
   `unknown` state and result outbox events.
-- SES is the email adapter; Meta WhatsApp Cloud API is an optional adapter.
+- SES and Resend are supported email adapters; Meta WhatsApp Cloud API is an
+  optional adapter. Email commands may select a primary and secondary provider;
+  fallback is used only after a definite failure, never after an ambiguous
+  provider outcome.
 - A scheduled recovery worker requeues due jobs when stream-to-SQS publication
   or a delivery enqueue is lost.
 
@@ -25,12 +33,31 @@ confirms money or registration state.
 
 ## Provider configuration
 
-Set `NOTIFICATION_FROM_EMAIL` to a verified SES identity, such as
-`notification@sportpassindia.com`. Configure
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` and the approved template
-names/languages before enabling WhatsApp commands. Provider acceptance,
-delivery webhooks, bounce/complaint suppression and sandbox tests remain
-deployment gates.
+Deploying `notification_service/serverless.yml` provisions three retained
+Secrets Manager documents: `sportpass/<stage>/notifications/config`,
+`sportpass/<stage>/notifications/resend`, and
+`sportpass/<stage>/notifications/whatsapp`. The V2 admin communication page
+writes validated sender, Resend and WhatsApp values through the Core admin API;
+the browser receives readiness flags only, never secret values. The notification
+workers are the only runtime readers of those secrets. Legacy environment
+fallbacks remain supported for migration, but are not required for the UI flow.
+
+Set the provider order in the V2 admin communication settings page. `ses` uses
+the Core Lambda role and `resend` uses the Secrets Manager `RESEND_API_KEY`.
+Leave the provider unset (or set it to `ses`) to use SES.
+When Resend is selected, it receives the notification job's deterministic
+idempotency key so retries do not create duplicate sends. The worker does not
+silently fail over after an ambiguous provider response.
+
+Admin email and WhatsApp tests enter the same command queue as transactional
+notifications. Configure the WhatsApp access token, phone-number ID, Graph
+version and approved template names/languages in the same UI before enabling
+WhatsApp commands. Enabling a selected provider is rejected until its required
+secret fields are configured, which prevents accidental queues of guaranteed
+failures. Provider acceptance is recorded separately from later
+delivery/read evidence; provider webhooks, bounce/complaint suppression and
+sandbox acceptance remain release gates until the provider endpoints are
+activated.
 
 Run focused tests from `sportpass/`:
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 import time
 from typing import Any, Protocol
 
@@ -14,7 +15,7 @@ else:
     from notification_domain.contracts import SendNotificationCommand, SuppressRecipientCommand
     from notification_domain.errors import NotificationConflict
 
-from .keys import attempt_key, cancellation_key, job_key, outbox_key, suppression_key
+from .keys import attempt_key, cancellation_key, job_key, outbox_key, quota_key, suppression_key
 
 
 class DynamoClient(Protocol):
@@ -47,8 +48,13 @@ class JobClaim:
     product_id: str
     tenant_id: str
     correlation_id: str
+    causation_id: str
     dedupe_key_hash: str
     recipient_hash: str
+    email_provider_primary: str | None
+    email_provider_secondary: str | None
+    whatsapp_template_name: str | None
+    whatsapp_template_language: str | None
 
 
 class NotificationStore:
@@ -88,7 +94,14 @@ class NotificationStore:
             "createdAtEpoch": _n(now_epoch),
             "updatedAtEpoch": _n(now_epoch),
             "ttlEpoch": _n(max(command.expires_at_epoch, now_epoch) + 2_592_000),
+            **_optional_s("emailProviderPrimary", command.email_provider_primary),
+            **_optional_s("emailProviderSecondary", command.email_provider_secondary),
+            **_optional_s("whatsappTemplateName", command.whatsapp_template_name),
+            **_optional_s("whatsappTemplateLanguage", command.whatsapp_template_language),
         }
+        max_messages = _hourly_quota()
+        if max_messages is not None:
+            return self._accept_with_quota(command, item, now_epoch, max_messages)
         try:
             self.client.put_item(
                 TableName=self.table_name,
@@ -105,6 +118,119 @@ class NotificationStore:
         if _text(existing, "payloadDigest") != command.payload_digest:
             raise NotificationConflict("notification dedupe key was reused with a different payload")
         return JobAcceptance(command.job_id, False, _text(existing, "status"))
+
+    def _accept_with_quota(
+        self,
+        command: SendNotificationCommand,
+        item: dict[str, Any],
+        now_epoch: int,
+        max_messages: int,
+    ) -> JobAcceptance:
+        window = now_epoch // 3600
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": self.table_name,
+                            "Item": item,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.table_name,
+                            "Key": _key(quota_key(command.envelope.product_id, command.envelope.tenant_id, command.channel, window)),
+                            "UpdateExpression": "SET #window = :window, expiresAtEpoch = :expires, ttlEpoch = :ttl ADD #count :one",
+                            "ConditionExpression": "attribute_not_exists(#count) OR #count < :limit",
+                            "ExpressionAttributeNames": {"#window": "windowEpoch", "#count": "messageCount"},
+                            "ExpressionAttributeValues": {
+                                ":window": _n(window * 3600),
+                                ":expires": _n((window + 2) * 3600),
+                                ":ttl": _n((window + 2) * 3600 + 2_592_000),
+                                ":one": _n(1),
+                                ":limit": _n(max_messages),
+                            },
+                        }
+                    },
+                ]
+            )
+            return JobAcceptance(command.job_id, True, "queued")
+        except Exception as error:
+            if not _is_transaction_conditional_failure(error):
+                raise
+        existing = self.get_job(command.job_id)
+        if existing is not None:
+            if _text(existing, "payloadDigest") != command.payload_digest:
+                raise NotificationConflict("notification dedupe key was reused with a different payload")
+            return JobAcceptance(command.job_id, False, _text(existing, "status"))
+        self._record_quota_rejection(command, now_epoch)
+        return JobAcceptance(command.job_id, True, "suppressed")
+
+    def _record_quota_rejection(self, command: SendNotificationCommand, now_epoch: int) -> None:
+        item = {
+            **_key(job_key(command.job_id)),
+            "entityType": _s("NOTIFICATION_JOB"),
+            "schemaVersion": _n(1),
+            "jobId": _s(command.job_id),
+            "productId": _s(command.envelope.product_id),
+            "tenantId": _s(command.envelope.tenant_id),
+            "correlationId": _s(command.envelope.correlation_id),
+            "causationId": _s(command.envelope.causation_id),
+            "commandId": _s(command.envelope.command_id),
+            "payloadDigest": _s(command.payload_digest),
+            "channel": _s(command.channel),
+            "purpose": _s(command.purpose),
+            "templateId": _s(command.template_id),
+            "templateVersion": _n(command.template_version),
+            "locale": _s(command.locale),
+            "recipientRef": _s(command.recipient_ref),
+            **_optional_s("recipientEmail", command.email),
+            **_optional_s("recipientPhone", command.phone),
+            "recipientHash": _s(command.recipient_hash),
+            "variablesJson": _s(json.dumps(command.variables, sort_keys=True, separators=(",", ":"))),
+            "expiresAtEpoch": _n(command.expires_at_epoch),
+            "dedupeKeyHash": _s(command.job_id.removeprefix("notif-")),
+            "status": _s("suppressed"),
+            "attemptCount": _n(0),
+            "GSI1PK": _s("STATUS#suppressed"),
+            "GSI1SK": _s(_due_sort_key(now_epoch, command.job_id)),
+            "createdAtEpoch": _n(now_epoch),
+            "updatedAtEpoch": _n(now_epoch),
+            "ttlEpoch": _n(max(command.expires_at_epoch, now_epoch) + 2_592_000),
+            "lastError": _s("tenant_channel_hourly_quota_exceeded"),
+            **_optional_s("emailProviderPrimary", command.email_provider_primary),
+            **_optional_s("emailProviderSecondary", command.email_provider_secondary),
+            **_optional_s("whatsappTemplateName", command.whatsapp_template_name),
+            **_optional_s("whatsappTemplateLanguage", command.whatsapp_template_language),
+        }
+        event_type = "NotificationSuppressed"
+        outbox = {
+            **_key(outbox_key(command.job_id, event_type, 0)),
+            "entityType": _s("OUTBOX"),
+            "schemaVersion": _n(1),
+            "eventType": _s(event_type),
+            "jobId": _s(command.job_id),
+            "productId": _s(command.envelope.product_id),
+            "tenantId": _s(command.envelope.tenant_id),
+            "correlationId": _s(command.envelope.correlation_id),
+            "causationId": _s(command.envelope.causation_id),
+            "channel": _s(command.channel),
+            "templateId": _s(command.template_id),
+            "reason": _s("tenant_channel_hourly_quota_exceeded"),
+            "status": _s("pending"),
+            "createdAtEpoch": _n(now_epoch),
+        }
+        try:
+            self.client.transact_write_items(
+                TransactItems=[
+                    {"Put": {"TableName": self.table_name, "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                    {"Put": {"TableName": self.table_name, "Item": outbox, "ConditionExpression": "attribute_not_exists(PK)"}},
+                ]
+            )
+        except Exception as error:
+            if not _is_transaction_conditional_failure(error):
+                raise
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         response = self.client.get_item(TableName=self.table_name, Key=_key(job_key(job_id)), ConsistentRead=True)
@@ -331,6 +457,7 @@ class NotificationStore:
             "productId": _s(claim.product_id),
             "tenantId": _s(claim.tenant_id),
             "correlationId": _s(claim.correlation_id),
+            "causationId": _s(claim.causation_id),
             "channel": _s(claim.channel),
             "templateId": _s(claim.template_id),
             "status": _s("pending"),
@@ -387,8 +514,13 @@ def _claim_from_item(item: dict[str, Any], job_id: str, attempt_number: int) -> 
         product_id=_text(item, "productId"),
         tenant_id=_text(item, "tenantId"),
         correlation_id=_text(item, "correlationId"),
+        causation_id=_text(item, "causationId"),
         dedupe_key_hash=_text(item, "dedupeKeyHash"),
         recipient_hash=_text(item, "recipientHash"),
+        email_provider_primary=_text_optional(item, "emailProviderPrimary"),
+        email_provider_secondary=_text_optional(item, "emailProviderSecondary"),
+        whatsapp_template_name=_text_optional(item, "whatsappTemplateName"),
+        whatsapp_template_language=_text_optional(item, "whatsappTemplateLanguage"),
     )
 
 
@@ -452,3 +584,24 @@ def _number_optional(item: dict[str, Any], name: str) -> int | None:
 def _is_conditional_failure(error: Exception) -> bool:
     response = getattr(error, "response", None)
     return isinstance(response, dict) and response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
+
+
+def _is_transaction_conditional_failure(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = response.get("Error", {}).get("Code")
+    return code in {"TransactionCanceledException", "ConditionalCheckFailedException"}
+
+
+def _hourly_quota() -> int | None:
+    value = os.environ.get("NOTIFICATION_MAX_MESSAGES_PER_TENANT_HOUR", "").strip()
+    if not value:
+        return None
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise RuntimeError("NOTIFICATION_MAX_MESSAGES_PER_TENANT_HOUR must be an integer") from error
+    if parsed < 1 or parsed > 100_000:
+        raise RuntimeError("NOTIFICATION_MAX_MESSAGES_PER_TENANT_HOUR is outside the allowed range")
+    return parsed

@@ -289,24 +289,25 @@ function restoreSessionFromTab(): void {
   if (currentSession) return;
   const refreshToken = readStoredRefreshToken();
   if (refreshToken) {
-    // Access and ID tokens stay in memory. Only the tab-scoped refresh token
-    // survives a reload so Cognito can issue fresh short-lived tokens.
+    // Access and ID tokens stay in memory. The refresh token survives a page
+    // reload so Cognito can issue fresh short-lived tokens. Keep the legacy
+    // sessionStorage copy for existing tabs and migrate it into localStorage;
+    // this fixes refresh/logout-on-reload without putting access tokens in
+    // browser storage.
     currentSession = { accessToken: "", idToken: "", refreshToken, expiresAt: 0 };
   }
 }
 
 function persistRefreshToken(refreshToken: string | undefined): void {
   if (!refreshToken) return;
-  try {
-    window.sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
-  } catch {
-    // Private browsing/storage-disabled environments fall back to memory-only auth.
-  }
+  try { window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken); } catch { /* Continue with tab storage. */ }
+  try { window.sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken); } catch { /* Memory-only auth remains available. */ }
 }
 
 function readStoredRefreshToken(): string | null {
   try {
-    const refreshToken = window.sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+    const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY) ?? window.sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+    if (refreshToken) window.sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
     return refreshToken?.trim() || null;
   } catch {
     return null;
@@ -314,9 +315,6 @@ function readStoredRefreshToken(): string | null {
 }
 
 function clearStoredRefreshToken(): void {
-  try {
-    window.sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
-  } catch {
-    // Ignore storage failures; the in-memory session is still cleared.
-  }
+  try { window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY); } catch { /* Ignore storage failures. */ }
+  try { window.sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY); } catch { /* Ignore storage failures. */ }
 }

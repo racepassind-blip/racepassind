@@ -22,9 +22,13 @@ provider:
       Ref: NotificationResultQueue
     NOTIFICATION_FROM_EMAIL: ${env:NOTIFICATION_FROM_EMAIL, ''}
     NOTIFICATION_REPLY_TO_EMAIL: ${env:NOTIFICATION_REPLY_TO_EMAIL, ''}
-    WHATSAPP_SECRET_NAME: ${env:WHATSAPP_SECRET_NAME, ''}
+    NOTIFICATION_EMAIL_PROVIDER: ${env:NOTIFICATION_EMAIL_PROVIDER, 'ses'}
+    NOTIFICATION_CONFIG_SECRET_NAME: ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+    RESEND_SECRET_NAME: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+    WHATSAPP_SECRET_NAME: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
     WHATSAPP_PHONE_NUMBER_ID: ${env:WHATSAPP_PHONE_NUMBER_ID, ''}
     WHATSAPP_GRAPH_VERSION: ${env:WHATSAPP_GRAPH_VERSION, ''}
+    NOTIFICATION_MAX_MESSAGES_PER_TENANT_HOUR: ${env:NOTIFICATION_MAX_MESSAGES_PER_TENANT_HOUR, '100'}
 
 package:
   patterns:
@@ -54,9 +58,7 @@ functions:
         - NotificationCommandRole
         - Arn
     timeout: 20
-    # Temporarily use the account's shared concurrency pool in dev while the
-    # Lambda account quota increase is pending. Restore after approval.
-    # reservedConcurrency: 2
+    reservedConcurrency: 2
     events:
       - sqs:
           arn:
@@ -74,9 +76,7 @@ functions:
         - NotificationDeliveryRole
         - Arn
     timeout: 20
-    # Temporarily use the account's shared concurrency pool in dev while the
-    # Lambda account quota increase is pending. Restore after approval.
-    # reservedConcurrency: 5
+    reservedConcurrency: 5
     events:
       - sqs:
           arn:
@@ -113,9 +113,7 @@ functions:
         - NotificationRecoveryRole
         - Arn
     timeout: 20
-    # Temporarily use the account's shared concurrency pool in dev while the
-    # Lambda account quota increase is pending. Restore after approval.
-    # reservedConcurrency: 1
+    reservedConcurrency: 1
     events:
       - schedule:
           rate: rate(5 minutes)
@@ -211,6 +209,46 @@ resources:
         QueueName: sportpass-notifications-${self:provider.stage}-results
         VisibilityTimeout: 120
         SqsManagedSseEnabled: true
+        RedrivePolicy:
+          deadLetterTargetArn:
+            Fn::GetAtt:
+              - NotificationResultDLQ
+              - Arn
+          maxReceiveCount: 5
+
+    NotificationResultDLQ:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: sportpass-notifications-${self:provider.stage}-results-dlq
+        MessageRetentionPeriod: 1209600
+        SqsManagedSseEnabled: true
+
+    NotificationConfigSecret:
+      Type: AWS::SecretsManager::Secret
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        Name: ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+        Description: SportPass V2 notification sender configuration. Values are managed by the admin API.
+        SecretString: '{}'
+
+    NotificationResendSecret:
+      Type: AWS::SecretsManager::Secret
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        Name: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+        Description: SportPass V2 Resend API credentials. Values are managed by the admin API.
+        SecretString: '{}'
+
+    NotificationWhatsAppSecret:
+      Type: AWS::SecretsManager::Secret
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        Name: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
+        Description: SportPass V2 WhatsApp Cloud API credentials. Values are managed by the admin API.
+        SecretString: '{}'
 
     NotificationCommandRole:
       Type: AWS::IAM::Role
@@ -301,15 +339,9 @@ resources:
                 - Effect: Allow
                   Action: [secretsmanager:GetSecretValue]
                   Resource:
-                    Fn::Join:
-                      - ''
-                      - - 'arn:aws:secretsmanager:'
-                        - Ref: AWS::Region
-                        - ':'
-                        - Ref: AWS::AccountId
-                        - ':secret:sportpass/'
-                        - ${self:provider.stage}
-                        - '/notifications/whatsapp-*'
+                    - Fn::GetAtt: [NotificationWhatsAppSecret, Arn]
+                    - Fn::GetAtt: [NotificationResendSecret, Arn]
+                    - Fn::GetAtt: [NotificationConfigSecret, Arn]
 
     NotificationPublisherRole:
       Type: AWS::IAM::Role
@@ -382,6 +414,54 @@ resources:
                   Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
                   Resource: '*'
 
+    NotificationCommandDLQAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmDescription: Notification command messages are waiting in the DLQ.
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value: sportpass-notifications-${self:provider.stage}-commands-dlq
+        Statistic: Maximum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+
+    NotificationDeliveryDLQAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmDescription: Notification delivery messages are waiting in the DLQ.
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value: sportpass-notifications-${self:provider.stage}-delivery-dlq
+        Statistic: Maximum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+
+    NotificationResultDLQAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmDescription: Notification result reconciliation messages are waiting in the DLQ.
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value: sportpass-notifications-${self:provider.stage}-results-dlq
+        Statistic: Maximum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+
   Outputs:
     NotificationCommandQueueUrl:
       Value:
@@ -389,3 +469,9 @@ resources:
     NotificationResultQueueUrl:
       Value:
         Ref: NotificationResultQueue
+    NotificationConfigSecretName:
+      Value: ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+    NotificationResendSecretName:
+      Value: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+    NotificationWhatsAppSecretName:
+      Value: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}

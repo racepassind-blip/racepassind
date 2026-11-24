@@ -1,16 +1,21 @@
-"""Amazon SES transactional email adapter."""
+"""Transactional email adapters for Amazon SES and Resend."""
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 if __package__ and __package__.startswith("notification_service"):
     from notification_service.notification_domain.errors import ProviderDeliveryError
     from notification_service.notification_domain.templates import RenderedEmail
+    from notification_service.secrets import config_environment, resend_environment
 else:
     from notification_domain.errors import ProviderDeliveryError
     from notification_domain.templates import RenderedEmail
+    from secrets import config_environment, resend_environment
 
 
 class EmailProvider(Protocol):
@@ -28,10 +33,11 @@ class SesEmailProvider:
 
             client = boto3.client("sesv2")
         try:
+            environment = config_environment()
             response = client.send_email(
-                FromEmailAddress=_required_environment("NOTIFICATION_FROM_EMAIL"),
+                FromEmailAddress=_from_address(environment),
                 Destination={"ToAddresses": [destination]},
-                ReplyToAddresses=_reply_to_addresses(),
+                ReplyToAddresses=_reply_to_addresses(environment),
                 Content={
                     "Simple": {
                         "Subject": {"Data": message.subject, "Charset": "UTF-8"},
@@ -56,13 +62,102 @@ class SesEmailProvider:
         return message_id
 
 
-def _required_environment(name: str) -> str:
-    value = os.environ.get(name)
+class ResendEmailProvider:
+    """Resend's HTTPS API adapter using the standard library only."""
+
+    _endpoint = "https://api.resend.com/emails"
+
+    def send(self, *, destination: str, message: RenderedEmail, idempotency_key: str) -> str:
+        environment = resend_environment()
+        environment.update(config_environment())
+        api_key = _required_environment("RESEND_API_KEY", environment)
+        payload: dict[str, object] = {
+            "from": _from_address(environment),
+            "to": [destination],
+            "subject": message.subject,
+            "text": message.text_body,
+            "html": message.html_body,
+        }
+        reply_to = _reply_to_addresses(environment)
+        if reply_to:
+            payload["reply_to"] = reply_to
+        request = Request(
+            self._endpoint,
+            data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            headers={
+                "authorization": f"Bearer {api_key}",
+                "content-type": "application/json",
+                "idempotency-key": idempotency_key,
+                "x-sportpass-notification": idempotency_key,
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=8) as response:  # noqa: S310 - endpoint is fixed to Resend
+                body = json.loads(response.read(32_768).decode("utf-8"))
+        except HTTPError as error:  # pragma: no cover - provider boundary
+            if error.code == 409 and _error_code(error) == "concurrent_idempotent_requests":
+                raise ProviderDeliveryError("email provider is processing the message", retryable=True) from error
+            if 400 <= error.code < 500:
+                raise ProviderDeliveryError("email provider rejected the message", retryable=False) from error
+            raise ProviderDeliveryError("email provider outcome is ambiguous", retryable=False, ambiguous=True) from error
+        except (URLError, TimeoutError, OSError) as error:  # pragma: no cover - provider boundary
+            raise ProviderDeliveryError("email provider outcome is ambiguous", retryable=False, ambiguous=True) from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:  # pragma: no cover - provider boundary
+            raise ProviderDeliveryError("email provider response is incomplete", retryable=False, ambiguous=True) from error
+        message_id = _resend_message_id(body)
+        if message_id is None:
+            raise ProviderDeliveryError("email provider response is incomplete", retryable=False, ambiguous=True)
+        return message_id
+
+
+def build_email_provider(provider_name: str | None = None) -> EmailProvider:
+    """Select one configured provider; never fail over after an uncertain send."""
+
+    configured = (provider_name or os.environ.get("NOTIFICATION_EMAIL_PROVIDER", "")).strip().lower()
+    if not configured:
+        configured = "resend" if os.environ.get("RESEND_SECRET_NAME", "").strip() else "ses"
+    if configured == "ses":
+        return SesEmailProvider()
+    if configured == "resend":
+        return ResendEmailProvider()
+    raise RuntimeError("NOTIFICATION_EMAIL_PROVIDER must be ses or resend")
+
+
+def _required_environment(name: str, environment: dict[str, str] | None = None) -> str:
+    values = os.environ if environment is None else environment
+    value = values.get(name)
     if not value:
         raise RuntimeError(f"missing required environment setting: {name}")
     return value
 
 
-def _reply_to_addresses() -> list[str]:
-    value = os.environ.get("NOTIFICATION_REPLY_TO_EMAIL")
+def _reply_to_addresses(environment: dict[str, str] | None = None) -> list[str]:
+    values = os.environ if environment is None else environment
+    value = values.get("NOTIFICATION_REPLY_TO_EMAIL")
     return [value] if value else []
+
+
+def _from_address(environment: dict[str, str]) -> str:
+    address = _required_environment("NOTIFICATION_FROM_EMAIL", environment)
+    name = environment.get("NOTIFICATION_SENDER_NAME", "").strip()
+    if not name:
+        return address
+    if any(character in name for character in "\r\n<>"):
+        raise ProviderDeliveryError("notification sender name is invalid", retryable=False)
+    return f"{name} <{address}>"
+
+
+def _error_code(error: HTTPError) -> str | None:
+    try:
+        body = json.loads(error.read(8_192).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return body.get("name") if isinstance(body, dict) and isinstance(body.get("name"), str) else None
+
+
+def _resend_message_id(body: object) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    value = body.get("id")
+    return value if isinstance(value, str) and value else None

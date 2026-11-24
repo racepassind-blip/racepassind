@@ -34,11 +34,29 @@ def _secret_document(secret_name: str) -> dict[str, str]:
     return decoded
 
 
-def whatsapp_environment() -> dict[str, str]:
-    """Merge public provider settings with the access token loaded at runtime."""
+def _provider_environment(secret_setting: str) -> dict[str, str]:
+    """Merge public provider settings with a provider secret loaded at runtime."""
 
     values = dict(os.environ)
-    secret_name = os.environ.get("WHATSAPP_SECRET_NAME", "").strip()
+    secret_name = os.environ.get(secret_setting, "").strip()
     if secret_name:
         values.update(_secret_document(secret_name))
     return values
+
+
+def whatsapp_environment() -> dict[str, str]:
+    """Merge WhatsApp settings with the access token loaded at runtime."""
+
+    return _provider_environment("WHATSAPP_SECRET_NAME")
+
+
+def resend_environment() -> dict[str, str]:
+    """Merge Resend settings with the API key loaded at runtime."""
+
+    return _provider_environment("RESEND_SECRET_NAME")
+
+
+def config_environment() -> dict[str, str]:
+    """Merge sender/reply-to configuration from the admin-managed secret."""
+
+    return _provider_environment("NOTIFICATION_CONFIG_SECRET_NAME")

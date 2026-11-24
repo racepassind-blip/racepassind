@@ -13,6 +13,13 @@ from .errors import NotificationCommandError
 
 Channel = Literal["email", "whatsapp"]
 Purpose = Literal["transactional"]
+EMAIL_PROVIDERS = {"ses", "resend"}
+_SEND_OPTIONAL_FIELDS = {
+    "email_provider_primary",
+    "email_provider_secondary",
+    "whatsapp_template_name",
+    "whatsapp_template_language",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,14 +83,16 @@ class SendNotificationCommand:
     variables: dict[str, str]
     expires_at_epoch: int
     dedupe_key: str
+    email_provider_primary: str | None = None
+    email_provider_secondary: str | None = None
+    whatsapp_template_name: str | None = None
+    whatsapp_template_language: str | None = None
 
     @classmethod
     def from_dict(cls, raw: Any, envelope: NotificationEnvelope) -> "SendNotificationCommand":
         if not isinstance(raw, dict):
             raise NotificationCommandError("command must be an object")
-        _exact_keys(
-            raw,
-            {
+        required = {
                 "template_id",
                 "template_version",
                 "channel",
@@ -95,9 +104,9 @@ class SendNotificationCommand:
                 "variables",
                 "expires_at_epoch",
                 "dedupe_key",
-            },
-            "SendNotification",
-        )
+        }
+        if not required.issubset(raw) or set(raw) - required - _SEND_OPTIONAL_FIELDS:
+            raise NotificationCommandError("SendNotification contains unsupported or missing fields")
         channel = raw.get("channel")
         if channel not in {"email", "whatsapp"}:
             raise NotificationCommandError("notification channel is unsupported")
@@ -110,6 +119,18 @@ class SendNotificationCommand:
             raise NotificationCommandError("email channel requires an email address")
         if channel == "whatsapp" and phone is None:
             raise NotificationCommandError("WhatsApp channel requires an E.164 phone number")
+        primary = _optional_provider(raw.get("email_provider_primary"), "email_provider_primary")
+        secondary = _optional_provider(raw.get("email_provider_secondary"), "email_provider_secondary")
+        if primary is not None and secondary == primary:
+            raise NotificationCommandError("email providers must be different")
+        if channel != "email" and (primary is not None or secondary is not None):
+            raise NotificationCommandError("email provider selection requires the email channel")
+        whatsapp_template_name = _optional_template_name(raw.get("whatsapp_template_name"))
+        whatsapp_template_language = _optional_template_language(raw.get("whatsapp_template_language"))
+        if channel != "whatsapp" and (whatsapp_template_name is not None or whatsapp_template_language is not None):
+            raise NotificationCommandError("WhatsApp template selection requires the WhatsApp channel")
+        if whatsapp_template_language is not None and whatsapp_template_name is None:
+            raise NotificationCommandError("WhatsApp template language requires a template name")
         variables = _variables(raw.get("variables"))
         return cls(
             envelope=envelope,
@@ -124,6 +145,10 @@ class SendNotificationCommand:
             variables=variables,
             expires_at_epoch=_positive_int(raw.get("expires_at_epoch"), "expires_at_epoch"),
             dedupe_key=_bounded_text(raw.get("dedupe_key"), "dedupe_key", 8, 256),
+            email_provider_primary=primary,
+            email_provider_secondary=secondary,
+            whatsapp_template_name=whatsapp_template_name,
+            whatsapp_template_language=whatsapp_template_language,
         )
 
     @property
@@ -153,6 +178,13 @@ class SendNotificationCommand:
             "expires_at_epoch": self.expires_at_epoch,
             "dedupe_key": self.dedupe_key,
         }
+        optional = {
+            "email_provider_primary": self.email_provider_primary,
+            "email_provider_secondary": self.email_provider_secondary,
+            "whatsapp_template_name": self.whatsapp_template_name,
+            "whatsapp_template_language": self.whatsapp_template_language,
+        }
+        canonical.update({key: value for key, value in optional.items() if value is not None})
         return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -295,6 +327,33 @@ def _optional_phone(value: Any) -> str | None:
     text = _bounded_text(value, "phone", 9, 16)
     if not re.fullmatch(r"\+[1-9][0-9]{7,14}", text):
         raise NotificationCommandError("phone must be an E.164 number")
+    return text
+
+
+def _optional_provider(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    text = _bounded_text(value, name, 3, 16).lower()
+    if text not in EMAIL_PROVIDERS:
+        raise NotificationCommandError(f"{name} is unsupported")
+    return text
+
+
+def _optional_template_name(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = _bounded_text(value, "whatsapp_template_name", 1, 128)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", text):
+        raise NotificationCommandError("WhatsApp template name is invalid")
+    return text
+
+
+def _optional_template_language(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = _bounded_text(value, "whatsapp_template_language", 2, 16)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,15}", text):
+        raise NotificationCommandError("WhatsApp template language is invalid")
     return text
 
 
