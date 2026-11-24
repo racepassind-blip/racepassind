@@ -104,7 +104,30 @@ The OIDC trust policy must restrict `sts:AssumeRoleWithWebIdentity` to this
 repository and the intended deployment branch or environment. The role needs
 the least privilege required to update the three dev CloudFormation stacks,
 their declared resources, and to describe the two required Secrets Manager
-secrets. Do not use long-lived AWS access keys in GitHub.
+secrets. The Notifications stack also declares three SQS DLQ alarms, so the
+deployment role must be able to create/update and remove only those alarms.
+These are deployment-role permissions, not permissions for any Lambda runtime
+role. Add this statement to the role policy, replacing `<account-id>` if the
+dev account changes:
+
+```json
+{
+  "Sid": "ManageSportPassNotificationDlqAlarms",
+  "Effect": "Allow",
+  "Action": [
+    "cloudwatch:PutMetricAlarm",
+    "cloudwatch:DeleteAlarms",
+    "cloudwatch:DescribeAlarms"
+  ],
+  "Resource": "arn:aws:cloudwatch:ap-south-1:<account-id>:alarm:sportpass-notification-service-dev-*"
+}
+```
+
+`cloudwatch:PutMetricAlarm` is the permission required by the failed create
+operation. `DeleteAlarms` covers stack updates/removal, and
+`DescribeAlarms` supports deployment reconciliation. Do not grant these
+actions to the notification delivery, command, publisher, or recovery Lambda
+roles. Do not use long-lived AWS access keys in GitHub.
 
 ## What is deliberately not automated yet
 
