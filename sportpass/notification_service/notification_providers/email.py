@@ -69,10 +69,9 @@ class ResendEmailProvider:
 
     def send(self, *, destination: str, message: RenderedEmail, idempotency_key: str) -> str:
         environment = resend_environment()
-        environment.update(config_environment())
         api_key = _required_environment("RESEND_API_KEY", environment)
         payload: dict[str, object] = {
-            "from": _from_address(environment),
+            "from": _resend_from_address(environment),
             "to": [destination],
             "subject": message.subject,
             "text": message.text_body,
@@ -146,6 +145,15 @@ def _from_address(environment: dict[str, str]) -> str:
     if any(character in name for character in "\r\n<>"):
         raise ProviderDeliveryError("notification sender name is invalid", retryable=False)
     return f"{name} <{address}>"
+
+
+def _resend_from_address(environment: dict[str, str]) -> str:
+    """Return V1-compatible Resend sender syntax from the Resend secret."""
+
+    address = _required_environment("RESEND_FROM_EMAIL", environment)
+    if any(character in address for character in "\r\n"):
+        raise ProviderDeliveryError("notification sender address is invalid", retryable=False)
+    return address
 
 
 def _error_code(error: HTTPError) -> str | None:

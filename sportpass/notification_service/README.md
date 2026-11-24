@@ -45,8 +45,11 @@ workers are the only runtime readers of those secrets. Legacy environment
 fallbacks remain supported for migration, but are not required for the UI flow.
 
 Set the provider order in the V2 admin communication settings page. `ses` uses
-the Core Lambda role and `resend` uses the Secrets Manager `RESEND_API_KEY`.
-Leave the provider unset (or set it to `ses`) to use SES.
+the SES sender fields in the config secret; `resend` uses both
+`RESEND_API_KEY` and `RESEND_FROM_EMAIL` from the separate Resend secret.
+`RESEND_FROM_EMAIL` may use V1-compatible display-name syntax such as
+`SportPass <notifications@sportpassindia.com>`. Leave the provider unset (or
+set it to `ses`) to use SES.
 When Resend is selected, it receives the notification job's deterministic
 idempotency key so retries do not create duplicate sends. The worker does not
 silently fail over after an ambiguous provider response.

@@ -1275,7 +1275,7 @@ def _require_communication_credentials(primary: str | None, secondary: str | Non
     if "ses" in selected and not readiness["config"]["configured"]:
         missing.append("SES sender configuration")
     if "resend" in selected and not readiness["resend"]["configured"]:
-        missing.append("Resend API key")
+        missing.append("Resend API key and from address")
     if whatsapp_enabled and not readiness["whatsapp"]["configured"]:
         missing.append("WhatsApp credentials")
     if missing:

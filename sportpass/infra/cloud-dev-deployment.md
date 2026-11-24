@@ -57,8 +57,8 @@ variables or the workflow defaults:
 | --- | --- | --- |
 | `sportpass/dev/core/ticket-signing` | `TICKET_SIGNING_SECRET` | Core check-in API and ticket worker |
 | `sportpass/dev/payments/cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` | Payment worker and Cashfree webhook ingress |
-| `sportpass/dev/notifications/config` | `NOTIFICATION_FROM_EMAIL`, optional reply-to/sender name | SES and Resend sender configuration |
-| `sportpass/dev/notifications/resend` | `RESEND_API_KEY` | Resend email delivery when selected |
+| `sportpass/dev/notifications/config` | `NOTIFICATION_FROM_EMAIL`, optional reply-to/sender name | SES sender configuration |
+| `sportpass/dev/notifications/resend` | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Resend email delivery when selected |
 | `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION` | Optional WhatsApp delivery |
 
 The ticket signing value should be a randomly generated value of at least 32
@@ -77,11 +77,12 @@ uses that identifier only to bind its payment command to the payment-service
 account; it never receives the Cashfree secret itself.
 
 SES sending uses the Notifications Lambda execution role (`ses:SendEmail`); it
-does not need an SES API key in Secrets Manager. To use Resend, save the key in
-the Resend field, select Resend as primary or secondary, and enable email only
-after the readiness badge is green. The sender identity must be verified by
-the selected provider. The worker uses Resend's idempotency key for retries and
-does not blindly fail over after an ambiguous provider response.
+does not need an SES API key in Secrets Manager. To use Resend, save both the
+API key and the Resend-specific `from` value in the Resend section, select
+Resend as primary or secondary, and enable email only after the readiness badge
+is green. The sender identity must be verified by the selected provider. The
+worker uses Resend's idempotency key for retries and does not blindly fail over
+after an ambiguous provider response.
 
 ## GitHub configuration
 

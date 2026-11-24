@@ -31,7 +31,7 @@ def credential_status() -> dict[str, Any]:
     whatsapp = _read_document(client, whatsapp_name)
     return {
         "config": _readiness(config_name, config, ("NOTIFICATION_FROM_EMAIL", "NOTIFICATION_REPLY_TO_EMAIL", "NOTIFICATION_SENDER_NAME"), required=("NOTIFICATION_FROM_EMAIL",)),
-        "resend": _readiness(resend_name, resend, ("RESEND_API_KEY",)),
+        "resend": _readiness(resend_name, resend, ("RESEND_API_KEY", "RESEND_FROM_EMAIL")),
         "whatsapp": _readiness(whatsapp_name, whatsapp, ("WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_GRAPH_VERSION")),
     }
 
@@ -50,6 +50,7 @@ def update_credentials(body: dict[str, Any], actor: str) -> dict[str, Any]:
         "reply_to_email",
         "sender_name",
         "resend_api_key",
+        "resend_from_email",
         "whatsapp_access_token",
         "whatsapp_phone_number_id",
         "whatsapp_graph_version",
@@ -57,6 +58,7 @@ def update_credentials(body: dict[str, Any], actor: str) -> dict[str, Any]:
         "clear_reply_to_email",
         "clear_sender_name",
         "clear_resend_api_key",
+        "clear_resend_from_email",
         "clear_whatsapp_access_token",
         "clear_whatsapp_phone_number_id",
         "clear_whatsapp_graph_version",
@@ -85,6 +87,7 @@ def update_credentials(body: dict[str, Any], actor: str) -> dict[str, Any]:
     _merge(config, body, "reply_to_email", "NOTIFICATION_REPLY_TO_EMAIL", _email, allow_empty=True)
     _merge(config, body, "sender_name", "NOTIFICATION_SENDER_NAME", lambda value: _bounded(value, 2, 120), allow_empty=True)
     _merge(resend, body, "resend_api_key", "RESEND_API_KEY", lambda value: _bounded(value, 12, 512))
+    _merge(resend, body, "resend_from_email", "RESEND_FROM_EMAIL", _sender)
     _merge(whatsapp, body, "whatsapp_access_token", "WHATSAPP_ACCESS_TOKEN", lambda value: _bounded(value, 20, 4096))
     _merge(whatsapp, body, "whatsapp_phone_number_id", "WHATSAPP_PHONE_NUMBER_ID", lambda value: _match(value, _PHONE_ID_RE, "whatsapp_phone_number_id"))
     _merge(whatsapp, body, "whatsapp_graph_version", "WHATSAPP_GRAPH_VERSION", lambda value: _match(value, _GRAPH_VERSION_RE, "whatsapp_graph_version"))
@@ -123,6 +126,20 @@ def _email(value: str) -> str:
     value = _bounded(value, 3, 320).lower()
     if not _EMAIL_RE.fullmatch(value):
         raise ValueError("email address is invalid")
+    return value
+
+
+def _sender(value: str) -> str:
+    """Validate a provider sender, preserving optional display-name syntax."""
+
+    value = _bounded(value, 3, 320)
+    if any(character in value for character in "\r\n"):
+        raise ValueError("sender address is invalid")
+    from email.utils import parseaddr
+
+    _, address = parseaddr(value)
+    if not address or not _EMAIL_RE.fullmatch(address):
+        raise ValueError("sender address is invalid")
     return value
 
 
