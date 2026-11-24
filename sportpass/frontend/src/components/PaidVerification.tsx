@@ -146,6 +146,15 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
   const pan = form.panNumber.trim().toUpperCase();
   const requestedMethods = [form.directUpi ? "DIRECT_UPI" : null, form.cashfree ? "CASHFREE" : null].filter(Boolean) as Array<"DIRECT_UPI" | "CASHFREE">;
 
+  const uploadPanCard = async (file: File) => {
+    const upload = new FormData();
+    upload.append("document_type", "PAN_CARD");
+    upload.append("file", file);
+    const uploaded = await apiRequest<VerificationDocument>(`/organizer/organizations/${organizationId}/paid-verification/documents`, { method: "POST", body: upload, timeoutMs: 60_000 });
+    setDocuments((current) => [...current.filter((document) => document.documentType !== "PAN_CARD"), uploaded]);
+    setPanCard(null);
+  };
+
   // Button enables once every required field is filled and terms are accepted.
   // Format checks (PAN/GSTIN/PIN shape) are enforced on submit with a clear message,
   // so the button never sits disabled without the user knowing why.
@@ -188,10 +197,7 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
     setError(null);
     try {
       if (panCard) {
-        const upload = new FormData();
-        upload.append("document_type", "PAN_CARD");
-        upload.append("file", panCard);
-        await apiRequest(`/organizer/organizations/${organizationId}/paid-verification/documents`, { method: "POST", body: upload, timeoutMs: 60_000 });
+        await uploadPanCard(panCard);
       }
       await apiRequest(`/organizer/organizations/${organizationId}/paid-verification`, {
         method: "POST",
@@ -237,10 +243,7 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
     setError(null);
     try {
       if (requestMethod === "CASHFREE" && panCard) {
-        const upload = new FormData();
-        upload.append("document_type", "PAN_CARD");
-        upload.append("file", panCard);
-        await apiRequest(`/organizer/organizations/${organizationId}/paid-verification/documents`, { method: "POST", body: upload, timeoutMs: 60_000 });
+        await uploadPanCard(panCard);
       }
       await apiRequest(`/organizer/organizations/${organizationId}/payment-methods/request`, {
         method: "POST",

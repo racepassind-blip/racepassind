@@ -21,6 +21,7 @@ import uuid
 from typing import Any
 
 from backend.api.auth import require_privileged_admin
+from backend.integration.notification_intent import build_application_notification_intent
 from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, ticket_inventory_key, ticket_meta_key
 from backend.persistence.organization_service import add_organizer_membership
 
@@ -221,15 +222,33 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             profile = _get(client, table, organization_profile_key(application_id))
             if not profile:
                 raise ValueError("organizer application is not available")
-            history = _compatibility(profile).get("applicationHistory", [])
-            if not isinstance(history, list): history = []
-            history = ([*history, {"id": uuid.uuid4().hex, "action": status, "actor": _actor(event), "createdAt": _iso(int(time.time())), "details": {"reason": reason}}])[-50:]
             compatibility = _compatibility(profile)
+            if compatibility.get("applicationStatus", "pending") != "pending":
+                raise ValueError("only pending organizer applications can be reviewed")
+            if not _cognito_email_verified(cognito, _optional_text(profile, "email") or ""):
+                raise ValueError("organizer email must be verified before reviewing the application")
+            history = compatibility.get("applicationHistory", [])
+            if not isinstance(history, list): history = []
+            actor = _actor(event)
+            decision_id = hashlib.sha256(
+                f"{application_id}|{status}|{actor}|{json.dumps(compatibility, sort_keys=True, separators=(',', ':'))}".encode()
+            ).hexdigest()[:24]
+            now = int(time.time())
+            history = ([*history, {"id": decision_id, "action": status, "actor": actor, "createdAt": _iso(now), "details": {"reason": reason}}])[-50:]
+            compatibility.update({"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
+            notification_action = _application_notification_action(
+                application_id=application_id,
+                profile=profile,
+                status=status,
+                reason=reason,
+                dedupe_key=decision_id,
+                table=table,
+                now=now,
+            )
             application_user_id = compatibility.get("applicationUserId")
-            if action == "approve" and isinstance(application_user_id, str) and application_user_id:
-                if not _cognito_email_verified(cognito, _optional_text(profile, "email") or ""):
-                    raise ValueError("organizer email must be verified before approval")
-                compatibility.update({"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
+            if action == "approve" and (not isinstance(application_user_id, str) or not application_user_id):
+                raise ValueError("organizer application account is missing; request a new application")
+            if action == "approve":
                 approval_action = _application_approval_update_action(application_id, profile, table, compatibility)
                 add_organizer_membership(
                     client,
@@ -242,12 +261,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     user_id=application_user_id,
                     actor_id=_actor(event),
                     idempotency_key=f"organizer-application-approve-{application_id}",
-                    additional_core_actions=[approval_action],
+                    additional_core_actions=[approval_action, notification_action],
                 )
                 profile = _get(client, table, organization_profile_key(application_id)) or profile
             else:
-                profile = _update_organization_compatibility(client, table, application_id, {"applicationStatus": status, "applicationRejectionReason": reason, "applicationHistory": history})
-            return _response(200, {"application": _application_view(profile, cognito), "emailNotification": {"success": False, "status": "not_configured", "message": "Application decision email is not configured; check application status for updates."}}, request_id)
+                client.transact_write_items(
+                    TransactItems=[
+                        _application_decision_update_action(application_id, profile, table, compatibility),
+                        notification_action,
+                    ],
+                    ClientRequestToken=f"oa-{decision_id}",
+                )
+                profile = _get(client, table, organization_profile_key(application_id)) or profile
+            return _response(200, {"application": _application_view(profile, cognito), "emailNotification": {"success": True, "status": "queued", "message": "Application decision email queued for delivery."}}, request_id)
         if route.startswith("PUT /admin/organizer-applications/") and route.endswith("/contact"):
             application_id = _path_value(event, "applicationId")
             body = _json_body(event)
@@ -2314,6 +2340,66 @@ def _application_approval_update_action(organization_id: str, profile: dict[str,
             },
         }
     }
+
+
+def _application_decision_update_action(organization_id: str, profile: dict[str, Any], table: str, compatibility: dict[str, Any]) -> dict[str, Any]:
+    """Conditionally transition a non-approval application decision."""
+
+    current = _compatibility(profile)
+    return {
+        "Update": {
+            "TableName": table,
+            "Key": _typed_key(organization_profile_key(organization_id)),
+            "UpdateExpression": "SET compatibilityJson = :compatibility, updatedAtEpoch = :now",
+            "ConditionExpression": "#status = :pending AND compatibilityJson = :expected",
+            "ExpressionAttributeNames": {"#status": "status"},
+            "ExpressionAttributeValues": {
+                ":compatibility": {"S": json.dumps(compatibility, separators=(",", ":"))},
+                ":pending": {"S": _optional_text(profile, "status") or "pending"},
+                ":expected": {"S": json.dumps(current, separators=(",", ":"))},
+                ":now": {"N": str(int(time.time()))},
+            },
+        }
+    }
+
+
+def _application_notification_action(
+    *,
+    application_id: str,
+    profile: dict[str, Any],
+    status: str,
+    reason: str | None,
+    dedupe_key: str,
+    table: str,
+    now: int,
+) -> dict[str, Any]:
+    email = _optional_text(profile, "email") or ""
+    compatibility = _compatibility(profile)
+    recipient_ref = compatibility.get("applicationUserId") or application_id
+    if not isinstance(recipient_ref, str) or not recipient_ref:
+        recipient_ref = application_id
+    template_id = {
+        "approved": "organizer.application.approved",
+        "rejected": "organizer.application.rejected",
+        "changes_requested": "organizer.application.changes_requested",
+    }[status]
+    intent = build_application_notification_intent(
+        application_id=application_id,
+        recipient_ref=recipient_ref,
+        email=email,
+        template_id=template_id,
+        variables={
+            "applicant_name": _optional_text(profile, "responsiblePerson") or _optional_text(profile, "name") or "Organizer",
+            "organization_name": _optional_text(profile, "name") or "Organization",
+            "application_id": application_id,
+            "reason": reason or "",
+            "status_url": "https://sportpassindia.com/signup?type=organizer&status=1",
+        },
+        dedupe_key=dedupe_key,
+        now_epoch=now,
+    )
+    intent["Put"]["TableName"] = table
+    return intent
 
 
 def _update_paid_verification_admin(client: Any, table: str, organization_id: str, updates: dict[str, Any]) -> dict[str, Any]:

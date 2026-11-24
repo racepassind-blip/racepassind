@@ -30,6 +30,9 @@ _REQUIRED_VARIABLES: dict[str, tuple[str, ...]] = {
     "registration.cancelled": ("event_name", "participant_name", "order_id", "refund_status", "refund_amount_display"),
     "refund.confirmed": ("event_name", "participant_name", "order_id", "refund_amount_display"),
     "refund.failed": ("event_name", "participant_name", "order_id", "refund_status"),
+    "organizer.application.approved": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
+    "organizer.application.rejected": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
+    "organizer.application.changes_requested": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
 }
 
 
@@ -61,6 +64,18 @@ def render_email(template_id: str, template_version: int, locale: str, variables
         subject = f"Refund confirmed — {value['event_name']}"
         text = f"Hi {variables['participant_name']},\n\nYour refund of {variables['refund_amount_display']} for {variables['event_name']} is confirmed. Order: {variables['order_id']}.\n"
         html = _layout(subject, f"Hi {value['participant_name']},", f"Your refund of <strong>{value['refund_amount_display']}</strong> for <strong>{value['event_name']}</strong> is confirmed.", value["order_id"], None)
+    elif template_id == "organizer.application.approved":
+        subject = f"Organizer application approved — {value['organization_name']}"
+        text = f"Hi {variables['applicant_name']},\n\nYour organizer application for {variables['organization_name']} has been approved. You can sign in and finish your organizer setup.\nApplication: {variables['application_id']}\nCheck status: {variables['status_url']}\n"
+        html = _application_layout(subject, f"Hi {value['applicant_name']},", f"Your organizer application for <strong>{value['organization_name']}</strong> has been approved. You can sign in and finish your organizer setup.", value["application_id"], value["status_url"], value["reason"])
+    elif template_id == "organizer.application.rejected":
+        subject = f"Organizer application update — {value['organization_name']}"
+        text = f"Hi {variables['applicant_name']},\n\nYour organizer application for {variables['organization_name']} was not approved.\nReason: {variables['reason']}\nApplication: {variables['application_id']}\nCheck status: {variables['status_url']}\n"
+        html = _application_layout(subject, f"Hi {value['applicant_name']},", f"Your organizer application for <strong>{value['organization_name']}</strong> was not approved.", value["application_id"], value["status_url"], value["reason"])
+    elif template_id == "organizer.application.changes_requested":
+        subject = f"Corrections requested — {value['organization_name']}"
+        text = f"Hi {variables['applicant_name']},\n\nSportPass needs corrections to your organizer application for {variables['organization_name']}.\nRequested corrections: {variables['reason']}\nApplication: {variables['application_id']}\nUpdate your application: {variables['status_url']}\n"
+        html = _application_layout(subject, f"Hi {value['applicant_name']},", f"SportPass needs corrections to your organizer application for <strong>{value['organization_name']}</strong>.", value["application_id"], value["status_url"], value["reason"])
     else:
         subject = f"Refund update — {value['event_name']}"
         text = f"Hi {variables['participant_name']},\n\nYour refund for {variables['event_name']} needs review. Status: {variables['refund_status']}. Order: {variables['order_id']}.\n"
@@ -89,8 +104,18 @@ def _validate_template(template_id: str, template_version: int, locale: str, var
         parsed = urlparse(ticket_url)
         if parsed.scheme != "https" or parsed.netloc != "sportpassindia.com" or not parsed.path.startswith("/"):
             raise NotificationCommandError("ticket_url is not an approved HTTPS URL")
+    status_url = variables.get("status_url")
+    if status_url is not None:
+        parsed = urlparse(status_url)
+        if parsed.scheme != "https" or parsed.netloc != "sportpassindia.com" or parsed.path != "/signup":
+            raise NotificationCommandError("status_url is not an approved HTTPS URL")
 
 
 def _layout(subject: str, greeting: str, message: str, order_id: str, ticket_url: str | None) -> str:
     ticket = f'<p><a href="{ticket_url}">View your ticket</a></p>' if ticket_url else ""
     return f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>{greeting}</p><p>{message}</p><p>Order: <code>{escape(order_id)}</code></p>{ticket}<p>SportPass India</p></body></html>"
+
+
+def _application_layout(subject: str, greeting: str, message: str, application_id: str, status_url: str, reason: str) -> str:
+    details = f"<p>Reason: {escape(reason)}</p>" if reason else ""
+    return f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>{greeting}</p><p>{message}</p>{details}<p>Application: <code>{escape(application_id)}</code></p><p><a href=\"{escape(status_url)}\">Check your application</a></p><p>SportPass India</p></body></html>"

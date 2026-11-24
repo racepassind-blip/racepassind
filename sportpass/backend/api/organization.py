@@ -57,7 +57,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
                 document, content, content_type = _document_upload(event)
                 document["objectKey"] = f"verification/{organization_id}/{document['id']}"
-                boto3.client("s3").put_object(
+                s3 = boto3.client("s3")
+                s3.put_object(
                     Bucket=_required_environment("VERIFICATION_BUCKET"),
                     Key=document["objectKey"],
                     Body=content,
@@ -65,9 +66,25 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     ServerSideEncryption="AES256",
                 )
                 documents = _verification_documents(profile)
+                replaced = [item for item in documents if item.get("documentType") == document["documentType"]]
+                documents = [item for item in documents if item.get("documentType") != document["documentType"]]
                 documents.append(document)
-                profile = _update_verification_fields(dynamodb, organization_id, {"verificationDocuments": json.dumps(documents, separators=(",", ":"))})
-                return _response(201, _document_views(boto3.client("s3"), [document])[0], request_id)
+                try:
+                    profile = _update_verification_fields(dynamodb, organization_id, {"verificationDocuments": json.dumps(documents, separators=(",", ":"))})
+                except Exception:
+                    try:
+                        s3.delete_object(Bucket=_required_environment("VERIFICATION_BUCKET"), Key=document["objectKey"])
+                    except Exception as cleanup_error:  # pragma: no cover - provider cleanup boundary
+                        print(json.dumps({"event": "verification_document_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
+                    raise
+                for previous in replaced:
+                    previous_key = previous.get("objectKey")
+                    if isinstance(previous_key, str) and previous_key and previous_key != document["objectKey"]:
+                        try:
+                            s3.delete_object(Bucket=_required_environment("VERIFICATION_BUCKET"), Key=previous_key)
+                        except Exception as cleanup_error:  # pragma: no cover - provider cleanup boundary
+                            print(json.dumps({"event": "verification_document_replacement_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
+                return _response(201, _document_views(s3, [document])[0], request_id)
             if route == "POST /organizer/organizations/{organizationId}/payment-methods/request":
                 body = _json_body(event)
                 profile = _request_payment_methods(dynamodb, organization_id, profile, body)

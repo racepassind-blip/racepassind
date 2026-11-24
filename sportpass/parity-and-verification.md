@@ -58,6 +58,11 @@ their state to V2 contracts. In particular:
 - Organizer signup and application status use the V1 form contract while storing
   only a password verifier and private proof metadata. Admin approval activates
   the V2 organization and creates the Cognito organizer membership.
+- Organizer application approval, rejection and correction decisions now require
+  verified email plus a linked Cognito user, update the application and durable
+  notification intent in one transaction, and use the shared Notifications
+  service for decision emails. Paid-verification document replacement keeps one
+  current document per type and cleans up superseded private S3 objects.
 - Admin-approved Cashfree refunds publish the shared payment-service
   `RequestRefund` command with deterministic idempotency. Manual provider IDs are
   duplicate-checked, and the admin screen reads the durable webhook-backed

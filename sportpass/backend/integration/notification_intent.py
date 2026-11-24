@@ -60,6 +60,49 @@ def build_notification_intent(
     return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
 
 
+def build_application_notification_intent(
+    *,
+    application_id: str,
+    recipient_ref: str,
+    email: str,
+    template_id: str,
+    variables: dict[str, str],
+    dedupe_key: str,
+    now_epoch: int,
+) -> dict[str, Any]:
+    """Return a Core outbox Put request for an organizer application email."""
+
+    item: dict[str, Any] = {
+        "PK": {"S": f"ORG#{application_id}#OUTBOX#application-{dedupe_key}"},
+        "SK": {"S": "META"},
+        "entityType": {"S": "JOB_INTENT"},
+        "schemaVersion": {"N": "1"},
+        "jobType": {"S": "SEND_NOTIFICATION"},
+        "aggregateType": {"S": "ORGANIZER_APPLICATION"},
+        "aggregateId": {"S": application_id},
+        "outboxId": {"S": f"application-{dedupe_key}"},
+        "orgId": {"S": application_id},
+        "eventId": {"S": application_id},
+        "registrationId": {"S": application_id},
+        "orderId": {"S": application_id},
+        "notificationTemplateId": {"S": template_id},
+        "notificationTemplateVersion": {"N": "1"},
+        "notificationChannel": {"S": "email"},
+        "notificationLocale": {"S": "en-in"},
+        "notificationPurpose": {"S": "transactional"},
+        "notificationRecipientRef": {"S": recipient_ref},
+        "notificationEmail": {"S": email},
+        "notificationVariablesJson": {"S": json.dumps(variables, sort_keys=True, separators=(",", ":"))},
+        "notificationExpiresAtEpoch": {"N": str(now_epoch + 31_536_000)},
+        "notificationDedupeKey": {"S": dedupe_key},
+        "status": {"S": "pending"},
+        "attempts": {"N": "0"},
+        "availableAtEpoch": {"N": str(now_epoch)},
+        "createdAtEpoch": {"N": str(now_epoch)},
+    }
+    return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
+
+
 def ticket_url(registration_id: str) -> str:
     return f"https://sportpassindia.com/registrations/{registration_id}"
 
