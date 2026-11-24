@@ -223,33 +223,6 @@ resources:
         MessageRetentionPeriod: 1209600
         SqsManagedSseEnabled: true
 
-    NotificationConfigSecret:
-      Type: AWS::SecretsManager::Secret
-      DeletionPolicy: Retain
-      UpdateReplacePolicy: Retain
-      Properties:
-        Name: ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
-        Description: SportPass V2 notification sender configuration. Values are managed by the admin API.
-        SecretString: '{}'
-
-    NotificationResendSecret:
-      Type: AWS::SecretsManager::Secret
-      DeletionPolicy: Retain
-      UpdateReplacePolicy: Retain
-      Properties:
-        Name: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
-        Description: SportPass V2 Resend API credentials. Values are managed by the admin API.
-        SecretString: '{}'
-
-    NotificationWhatsAppSecret:
-      Type: AWS::SecretsManager::Secret
-      DeletionPolicy: Retain
-      UpdateReplacePolicy: Retain
-      Properties:
-        Name: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
-        Description: SportPass V2 WhatsApp Cloud API credentials. Values are managed by the admin API.
-        SecretString: '{}'
-
     NotificationCommandRole:
       Type: AWS::IAM::Role
       Properties:
@@ -339,9 +312,33 @@ resources:
                 - Effect: Allow
                   Action: [secretsmanager:GetSecretValue]
                   Resource:
-                    - Fn::GetAtt: [NotificationWhatsAppSecret, Arn]
-                    - Fn::GetAtt: [NotificationResendSecret, Arn]
-                    - Fn::GetAtt: [NotificationConfigSecret, Arn]
+                    - Fn::Join:
+                        - ''
+                        - - 'arn:aws:secretsmanager:'
+                          - Ref: AWS::Region
+                          - ':'
+                          - Ref: AWS::AccountId
+                          - ':secret:'
+                          - ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
+                          - '-*'
+                    - Fn::Join:
+                        - ''
+                        - - 'arn:aws:secretsmanager:'
+                          - Ref: AWS::Region
+                          - ':'
+                          - Ref: AWS::AccountId
+                          - ':secret:'
+                          - ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+                          - '-*'
+                    - Fn::Join:
+                        - ''
+                        - - 'arn:aws:secretsmanager:'
+                          - Ref: AWS::Region
+                          - ':'
+                          - Ref: AWS::AccountId
+                          - ':secret:'
+                          - ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+                          - '-*'
 
     NotificationPublisherRole:
       Type: AWS::IAM::Role

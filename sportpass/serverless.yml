@@ -2151,6 +2151,16 @@ resources:
                         - ':secret:'
                         - ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
                         - '-*'
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:CreateSecret
+                  Resource: '*'
+                  Condition:
+                    StringEquals:
+                      secretsmanager:Name:
+                        - ${env:NOTIFICATION_CONFIG_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/config'}
+                        - ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
+                        - ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
           - PolicyName: admin-logs
             PolicyDocument:
               Version: '2012-10-17'

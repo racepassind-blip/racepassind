@@ -26,6 +26,14 @@ class _Secrets:
         self.documents[SecretId] = document
         self.puts.append((SecretId, document))
 
+    def create_secret(self, **kwargs):
+        name = kwargs["Name"]
+        if name in self.documents and self.documents[name] is not None:
+            error = RuntimeError("exists")
+            error.response = {"Error": {"Code": "ResourceExistsException"}}
+            raise error
+        self.documents[name] = json.loads(kwargs["SecretString"])
+
     def tag_resource(self, **kwargs):
         return None
 
@@ -65,15 +73,18 @@ def test_provider_credentials_are_merged_and_never_returned(monkeypatch):
     assert client.documents["whatsapp"]["WHATSAPP_ACCESS_TOKEN"] == "x" * 24
 
 
-def test_provider_credentials_reject_updates_before_stack_provisions_secrets(monkeypatch):
+def test_provider_credentials_provision_missing_secrets_on_first_save(monkeypatch):
     client = _Secrets({"config": {}, "resend": None, "whatsapp": {}})
     monkeypatch.setattr(credentials, "_client", lambda: client)
     monkeypatch.setenv("NOTIFICATION_CONFIG_SECRET_NAME", "config")
     monkeypatch.setenv("NOTIFICATION_RESEND_SECRET_NAME", "resend")
     monkeypatch.setenv("NOTIFICATION_WHATSAPP_SECRET_NAME", "whatsapp")
 
-    with pytest.raises(ValueError, match="not provisioned"):
-        credentials.update_credentials({"resend_api_key": "re_1234567890"}, "admin")
+    assert credentials.credential_status()["resend"]["provisioned"] is False
+    result = credentials.update_credentials({"resend_api_key": "re_1234567890"}, "admin")
+
+    assert result["resend"]["configured"] is True
+    assert set(client.documents) == {"config", "resend", "whatsapp"}
 
 
 def test_provider_credentials_can_clear_optional_fields(monkeypatch):

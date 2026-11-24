@@ -44,11 +44,11 @@ changing preview URL, then set `SPORTPASS_DEV_ALLOWED_ORIGIN` to
 
 ## AWS Secrets Manager contract
 
-The deployment creates the notification configuration documents in
-`ap-south-1`. Configure their values only from the V2 admin page at
-`/admin/communication`; the browser sends a write-only form to the Core admin
-API, and the API stores the values in Secrets Manager. The response contains
-readiness flags only, never a credential value.
+The V2 admin page at `/admin/communication` creates the notification
+configuration documents on the first save in `ap-south-1`. The browser sends a
+write-only form to the Core admin API, and the API creates or updates only the
+three allowlisted Secrets Manager names. The response contains readiness flags
+only, never a credential value.
 
 The values are JSON objects, and the names below must match the deployment
 variables or the workflow defaults:

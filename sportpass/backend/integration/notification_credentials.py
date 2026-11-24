@@ -26,9 +26,9 @@ def credential_status() -> dict[str, Any]:
     config_name = _secret_name("NOTIFICATION_CONFIG_SECRET_NAME", "config")
     resend_name = _secret_name("NOTIFICATION_RESEND_SECRET_NAME", "resend")
     whatsapp_name = _secret_name("NOTIFICATION_WHATSAPP_SECRET_NAME", "whatsapp")
-    config = _read_document(client, config_name) or {}
-    resend = _read_document(client, resend_name) or {}
-    whatsapp = _read_document(client, whatsapp_name) or {}
+    config = _read_document(client, config_name)
+    resend = _read_document(client, resend_name)
+    whatsapp = _read_document(client, whatsapp_name)
     return {
         "config": _readiness(config_name, config, ("NOTIFICATION_FROM_EMAIL", "NOTIFICATION_REPLY_TO_EMAIL", "NOTIFICATION_SENDER_NAME"), required=("NOTIFICATION_FROM_EMAIL",)),
         "resend": _readiness(resend_name, resend, ("RESEND_API_KEY",)),
@@ -74,11 +74,12 @@ def update_credentials(body: dict[str, Any], actor: str) -> dict[str, Any]:
     config_name = _secret_name("NOTIFICATION_CONFIG_SECRET_NAME", "config")
     resend_name = _secret_name("NOTIFICATION_RESEND_SECRET_NAME", "resend")
     whatsapp_name = _secret_name("NOTIFICATION_WHATSAPP_SECRET_NAME", "whatsapp")
-    config = _read_document(client, config_name)
-    resend = _read_document(client, resend_name)
-    whatsapp = _read_document(client, whatsapp_name)
-    if config is None or resend is None or whatsapp is None:
-        raise ValueError("notification provider secrets are not provisioned; deploy the V2 Notifications stack first")
+    config_document = _read_document(client, config_name)
+    resend_document = _read_document(client, resend_name)
+    whatsapp_document = _read_document(client, whatsapp_name)
+    config = config_document or {}
+    resend = resend_document or {}
+    whatsapp = whatsapp_document or {}
 
     _merge(config, body, "from_email", "NOTIFICATION_FROM_EMAIL", _email)
     _merge(config, body, "reply_to_email", "NOTIFICATION_REPLY_TO_EMAIL", _email, allow_empty=True)
@@ -88,9 +89,9 @@ def update_credentials(body: dict[str, Any], actor: str) -> dict[str, Any]:
     _merge(whatsapp, body, "whatsapp_phone_number_id", "WHATSAPP_PHONE_NUMBER_ID", lambda value: _match(value, _PHONE_ID_RE, "whatsapp_phone_number_id"))
     _merge(whatsapp, body, "whatsapp_graph_version", "WHATSAPP_GRAPH_VERSION", lambda value: _match(value, _GRAPH_VERSION_RE, "whatsapp_graph_version"))
 
-    _put_document(client, config_name, config, actor)
-    _put_document(client, resend_name, resend, actor)
-    _put_document(client, whatsapp_name, whatsapp, actor)
+    _put_document(client, config_name, config, actor, provision=config_document is None)
+    _put_document(client, resend_name, resend, actor, provision=resend_document is None)
+    _put_document(client, whatsapp_name, whatsapp, actor, provision=whatsapp_document is None)
     return credential_status()
 
 
@@ -169,8 +170,10 @@ def _read_document(client: Any, name: str) -> dict[str, str] | None:
     return decoded
 
 
-def _put_document(client: Any, name: str, document: dict[str, str], actor: str) -> None:
+def _put_document(client: Any, name: str, document: dict[str, str], actor: str, *, provision: bool) -> None:
     try:
+        if provision:
+            _ensure_secret(client, name, actor)
         client.put_secret_value(SecretId=name, SecretString=json.dumps(document, sort_keys=True, separators=(",", ":")))
         # Tags are metadata only.  Failure here must not make a successful
         # credential update look like a failed update.
@@ -180,6 +183,21 @@ def _put_document(client: Any, name: str, document: dict[str, str], actor: str) 
             pass
     except Exception as error:
         raise RuntimeError("notification provider secret could not be saved") from error
+
+
+def _ensure_secret(client: Any, name: str, actor: str) -> None:
+    try:
+        client.create_secret(
+            Name=name,
+            Description="SportPass V2 notification provider configuration managed by the admin UI.",
+            SecretString="{}",
+            Tags=[{"Key": "sportpass:managed-by", "Value": "v2-admin-ui"}, {"Key": "sportpass:last-configured-by", "Value": _safe_tag(actor)}],
+        )
+    except Exception as error:
+        details = getattr(error, "response", None)
+        code = details.get("Error", {}).get("Code") if isinstance(details, dict) else None
+        if code not in {"ResourceExistsException", "ResourceExists"}:
+            raise RuntimeError("notification provider secret could not be provisioned") from error
 
 
 def _safe_tag(value: str) -> str:

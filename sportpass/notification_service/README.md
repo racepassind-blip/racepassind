@@ -33,11 +33,11 @@ confirms money or registration state.
 
 ## Provider configuration
 
-Deploying `notification_service/serverless.yml` provisions three retained
-Secrets Manager documents: `sportpass/<stage>/notifications/config`,
+The V2 admin communication page provisions and writes three retained Secrets
+Manager documents on the first save: `sportpass/<stage>/notifications/config`,
 `sportpass/<stage>/notifications/resend`, and
-`sportpass/<stage>/notifications/whatsapp`. The V2 admin communication page
-writes validated sender, Resend and WhatsApp values through the Core admin API;
+`sportpass/<stage>/notifications/whatsapp`. It writes validated sender, Resend
+and WhatsApp values through the Core admin API;
 the browser receives readiness flags only, never secret values. The notification
 workers are the only runtime readers of those secrets. Legacy environment
 fallbacks remain supported for migration, but are not required for the UI flow.
