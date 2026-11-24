@@ -109,9 +109,10 @@ and ticket access remain valid when notification delivery fails.
 ## Notifications and operational requirements
 
 One notification deployment supports both channels. The V2 admin communication
-surface stores provider order and WhatsApp test-template metadata in the
-SportPass Core settings record, while provider credentials are written through
-the admin API into retained Secrets Manager documents owned by the Notifications
+surface stores provider order and the test recipient in the SportPass Core
+settings record. The complete V1-compatible WhatsApp provider configuration,
+including connection, template and webhook fields, is written through the admin
+API into the retained WhatsApp Secrets Manager document owned by the Notifications
 deployment. Admin email tests and WhatsApp tests enter the same authenticated
 command queue as transactional sends. Separate transactional and bulk
 concurrency budgets prevent announcements from delaying tickets; the current

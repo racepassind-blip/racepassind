@@ -59,7 +59,7 @@ variables or the workflow defaults:
 | `sportpass/dev/payments/cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET` | Payment worker and Cashfree webhook ingress |
 | `sportpass/dev/notifications/config` | `NOTIFICATION_FROM_EMAIL`, optional reply-to/sender name | SES sender configuration |
 | `sportpass/dev/notifications/resend` | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | Resend email delivery when selected |
-| `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_VERSION` | Optional WhatsApp delivery |
+| `sportpass/dev/notifications/whatsapp` | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_GRAPH_API_VERSION`, `WHATSAPP_TEST_TEMPLATE_NAME`, `WHATSAPP_TICKET_TEMPLATE_NAME`, `WHATSAPP_TICKET_TEMPLATE_LANGUAGE`, `WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET` | Optional WhatsApp delivery and Meta callback/template configuration |
 
 The ticket signing value should be a randomly generated value of at least 32
 characters. Do not place these values in GitHub variables, repository files,

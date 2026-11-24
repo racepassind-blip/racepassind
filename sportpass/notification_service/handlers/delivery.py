@@ -13,12 +13,14 @@ if __package__ and __package__.startswith("notification_service"):
     from notification_service.notification_persistence.store import JobClaim, NotificationStore
     from notification_service.notification_providers.email import build_email_provider
     from notification_service.notification_providers.whatsapp import MetaWhatsAppProvider
+    from notification_service.secrets import whatsapp_environment
 else:
     from notification_domain.errors import NotificationCommandError, ProviderDeliveryError
     from notification_domain.templates import render_email, render_whatsapp
     from notification_persistence.store import JobClaim, NotificationStore
     from notification_providers.email import build_email_provider
     from notification_providers.whatsapp import MetaWhatsAppProvider
+    from secrets import whatsapp_environment
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
@@ -104,13 +106,22 @@ def _send(claim: JobClaim) -> str:
         raise ProviderDeliveryError("email provider is not configured", retryable=False)
     if claim.phone is None:
         raise ProviderDeliveryError("WhatsApp destination is missing", retryable=False)
+    template_name = claim.whatsapp_template_name
+    language = claim.whatsapp_template_language
+    if not template_name or not language:
+        environment = whatsapp_environment()
+        if not template_name:
+            template_key = "WHATSAPP_TEST_TEMPLATE_NAME" if claim.template_id == "admin.provider_test" else "WHATSAPP_TICKET_TEMPLATE_NAME"
+            template_name = environment.get(template_key) or None
+        if not language:
+            language = environment.get("WHATSAPP_TICKET_TEMPLATE_LANGUAGE") or None
     message = render_whatsapp(
         claim.template_id,
         claim.template_version,
         claim.locale,
         claim.variables,
-        template_name=claim.whatsapp_template_name,
-        language_code=claim.whatsapp_template_language,
+        template_name=template_name,
+        language_code=language,
     )
     return MetaWhatsAppProvider().send(destination=claim.phone, message=message, idempotency_key=f"{claim.job_id}:{claim.attempt_number}")
 

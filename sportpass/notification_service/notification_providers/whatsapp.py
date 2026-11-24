@@ -26,7 +26,11 @@ class MetaWhatsAppProvider:
         environment = whatsapp_environment()
         token = _required_environment("WHATSAPP_ACCESS_TOKEN", environment)
         phone_number_id = _required_environment("WHATSAPP_PHONE_NUMBER_ID", environment)
-        version = _required_environment("WHATSAPP_GRAPH_VERSION", environment)
+        version = _required_environment(
+            "WHATSAPP_GRAPH_API_VERSION",
+            environment,
+            aliases=("WHATSAPP_GRAPH_VERSION",),
+        )
         url = f"https://graph.facebook.com/{version}/{phone_number_id}/messages"
         payload = {
             "messaging_product": "whatsapp",
@@ -63,8 +67,10 @@ class MetaWhatsAppProvider:
         return message_id
 
 
-def _required_environment(name: str, environment: dict[str, str]) -> str:
+def _required_environment(name: str, environment: dict[str, str], *, aliases: tuple[str, ...] = ()) -> str:
     value = environment.get(name)
+    if not value:
+        value = next((environment.get(alias) for alias in aliases if environment.get(alias)), None)
     if not value:
         raise RuntimeError(f"missing required environment setting: {name}")
     return value

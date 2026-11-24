@@ -55,10 +55,18 @@ idempotency key so retries do not create duplicate sends. The worker does not
 silently fail over after an ambiguous provider response.
 
 Admin email and WhatsApp tests enter the same command queue as transactional
-notifications. Configure the WhatsApp access token, phone-number ID, Graph
-version and approved template names/languages in the same UI before enabling
-WhatsApp commands. Enabling a selected provider is rejected until its required
-secret fields are configured, which prevents accidental queues of guaranteed
+notifications. The V2 UI accepts the complete V1-compatible WhatsApp
+configuration in the retained WhatsApp Secrets Manager document:
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
+`WHATSAPP_GRAPH_API_VERSION`, `WHATSAPP_TEST_TEMPLATE_NAME`,
+`WHATSAPP_TICKET_TEMPLATE_NAME`, `WHATSAPP_TICKET_TEMPLATE_LANGUAGE`,
+`WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`,
+`WHATSAPP_BUSINESS_ACCOUNT_ID` and `WHATSAPP_APP_SECRET`. The previous V2
+`WHATSAPP_GRAPH_VERSION` key remains a read-compatible migration alias, while
+new writes use the V1-compatible key. Test and ticket template defaults are
+loaded by the delivery worker from Secrets Manager when a command does not
+override them. Enabling a selected provider is rejected until its required
+connection fields are configured, which prevents accidental queues of guaranteed
 failures. Provider acceptance is recorded separately from later
 delivery/read evidence; provider webhooks, bounce/complaint suppression and
 sandbox acceptance remain release gates until the provider endpoints are

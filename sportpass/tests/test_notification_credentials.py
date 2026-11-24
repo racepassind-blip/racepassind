@@ -129,6 +129,45 @@ def test_resend_requires_both_api_key_and_from_address(monkeypatch):
     assert credentials.credential_status()["resend"]["configured"] is False
 
 
+def test_v1_whatsapp_configuration_fields_are_persisted_in_v2_secret(monkeypatch):
+    client = _Secrets(_documents())
+    monkeypatch.setattr(credentials, "_client", lambda: client)
+    monkeypatch.setenv("NOTIFICATION_CONFIG_SECRET_NAME", "config")
+    monkeypatch.setenv("NOTIFICATION_RESEND_SECRET_NAME", "resend")
+    monkeypatch.setenv("NOTIFICATION_WHATSAPP_SECRET_NAME", "whatsapp")
+
+    result = credentials.update_credentials(
+        {
+            "whatsapp_access_token": "x" * 24,
+            "whatsapp_phone_number_id": "123456789",
+            "whatsapp_graph_api_version": "v23.0",
+            "whatsapp_test_template_name": "3p_direct_integration_test_template",
+            "whatsapp_ticket_template_language": "en_US",
+            "whatsapp_ticket_template_name": "sportpass_ticket",
+            "whatsapp_ticket_template_variable_name": "registration_ref",
+            "whatsapp_webhook_verify_token": "verify-token-123",
+            "whatsapp_business_account_id": "987654321",
+            "whatsapp_app_secret": "a" * 32,
+        },
+        "admin",
+    )
+
+    assert result["whatsapp"]["configured"] is True
+    assert all(result["whatsapp"]["fields"].values())
+    assert client.documents["whatsapp"] == {
+        "WHATSAPP_ACCESS_TOKEN": "x" * 24,
+        "WHATSAPP_APP_SECRET": "a" * 32,
+        "WHATSAPP_BUSINESS_ACCOUNT_ID": "987654321",
+        "WHATSAPP_GRAPH_API_VERSION": "v23.0",
+        "WHATSAPP_PHONE_NUMBER_ID": "123456789",
+        "WHATSAPP_TEST_TEMPLATE_NAME": "3p_direct_integration_test_template",
+        "WHATSAPP_TICKET_TEMPLATE_LANGUAGE": "en_US",
+        "WHATSAPP_TICKET_TEMPLATE_NAME": "sportpass_ticket",
+        "WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME": "registration_ref",
+        "WHATSAPP_WEBHOOK_VERIFY_TOKEN": "verify-token-123",
+    }
+
+
 def test_enabling_delivery_requires_only_the_selected_ready_channels(monkeypatch):
     monkeypatch.setattr(
         admin,

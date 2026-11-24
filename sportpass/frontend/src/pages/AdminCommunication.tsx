@@ -24,8 +24,6 @@ interface CommunicationSettings {
   email_providers: Array<{ id: ProviderId; label: string; secrets_managed_by: string }>;
   whatsapp_enabled: boolean;
   whatsapp_test_recipient: string;
-  whatsapp_test_template_name: string;
-  whatsapp_test_template_language: string;
 }
 
 interface ProviderCredentialReadiness {
@@ -60,8 +58,8 @@ const emptyTestState = (): TestState => ({ status: "idle", message: "" });
 const AdminCommunication = () => {
   const [settings, setSettings] = useState<CommunicationSettings | null>(null);
   const [credentialStatus, setCredentialStatus] = useState<ProviderCredentialStatus | null>(null);
-  const [credentialForm, setCredentialForm] = useState({ fromEmail: "", replyToEmail: "", resendApiKey: "", resendFromEmail: "", whatsappAccessToken: "", whatsappPhoneNumberId: "", whatsappGraphVersion: "" });
-  const [clearCredential, setClearCredential] = useState({ fromEmail: false, replyToEmail: false, resendApiKey: false, resendFromEmail: false, whatsappAccessToken: false, whatsappPhoneNumberId: false, whatsappGraphVersion: false });
+  const [credentialForm, setCredentialForm] = useState({ fromEmail: "", replyToEmail: "", resendApiKey: "", resendFromEmail: "", whatsappAccessToken: "", whatsappPhoneNumberId: "", whatsappGraphApiVersion: "", whatsappTestTemplateName: "", whatsappTicketTemplateLanguage: "", whatsappTicketTemplateName: "", whatsappTicketTemplateVariableName: "", whatsappWebhookVerifyToken: "", whatsappBusinessAccountId: "", whatsappAppSecret: "" });
+  const [clearCredential, setClearCredential] = useState({ fromEmail: false, replyToEmail: false, resendApiKey: false, resendFromEmail: false, whatsappAccessToken: false, whatsappPhoneNumberId: false, whatsappGraphApiVersion: false, whatsappTestTemplateName: false, whatsappTicketTemplateLanguage: false, whatsappTicketTemplateName: false, whatsappTicketTemplateVariableName: false, whatsappWebhookVerifyToken: false, whatsappBusinessAccountId: false, whatsappAppSecret: false });
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -113,8 +111,6 @@ const AdminCommunication = () => {
           email_provider_secondary: settings.email_provider_secondary,
           whatsapp_enabled: settings.whatsapp_enabled,
           whatsapp_test_recipient: settings.whatsapp_test_recipient,
-          whatsapp_test_template_name: settings.whatsapp_test_template_name,
-          whatsapp_test_template_language: settings.whatsapp_test_template_language,
         }),
       });
       setSettings(updated);
@@ -157,19 +153,33 @@ const AdminCommunication = () => {
           ...(credentialForm.resendFromEmail ? { resend_from_email: credentialForm.resendFromEmail } : {}),
           ...(credentialForm.whatsappAccessToken ? { whatsapp_access_token: credentialForm.whatsappAccessToken } : {}),
           ...(credentialForm.whatsappPhoneNumberId ? { whatsapp_phone_number_id: credentialForm.whatsappPhoneNumberId } : {}),
-          ...(credentialForm.whatsappGraphVersion ? { whatsapp_graph_version: credentialForm.whatsappGraphVersion } : {}),
+          ...(credentialForm.whatsappGraphApiVersion ? { whatsapp_graph_api_version: credentialForm.whatsappGraphApiVersion } : {}),
+          ...(credentialForm.whatsappTestTemplateName ? { whatsapp_test_template_name: credentialForm.whatsappTestTemplateName } : {}),
+          ...(credentialForm.whatsappTicketTemplateLanguage ? { whatsapp_ticket_template_language: credentialForm.whatsappTicketTemplateLanguage } : {}),
+          ...(credentialForm.whatsappTicketTemplateName ? { whatsapp_ticket_template_name: credentialForm.whatsappTicketTemplateName } : {}),
+          ...(credentialForm.whatsappTicketTemplateVariableName ? { whatsapp_ticket_template_variable_name: credentialForm.whatsappTicketTemplateVariableName } : {}),
+          ...(credentialForm.whatsappWebhookVerifyToken ? { whatsapp_webhook_verify_token: credentialForm.whatsappWebhookVerifyToken } : {}),
+          ...(credentialForm.whatsappBusinessAccountId ? { whatsapp_business_account_id: credentialForm.whatsappBusinessAccountId } : {}),
+          ...(credentialForm.whatsappAppSecret ? { whatsapp_app_secret: credentialForm.whatsappAppSecret } : {}),
           ...(clearCredential.fromEmail ? { clear_from_email: true } : {}),
           ...(clearCredential.replyToEmail ? { clear_reply_to_email: true } : {}),
           ...(clearCredential.resendApiKey ? { clear_resend_api_key: true } : {}),
           ...(clearCredential.resendFromEmail ? { clear_resend_from_email: true } : {}),
           ...(clearCredential.whatsappAccessToken ? { clear_whatsapp_access_token: true } : {}),
           ...(clearCredential.whatsappPhoneNumberId ? { clear_whatsapp_phone_number_id: true } : {}),
-          ...(clearCredential.whatsappGraphVersion ? { clear_whatsapp_graph_version: true } : {}),
+          ...(clearCredential.whatsappGraphApiVersion ? { clear_whatsapp_graph_api_version: true } : {}),
+          ...(clearCredential.whatsappTestTemplateName ? { clear_whatsapp_test_template_name: true } : {}),
+          ...(clearCredential.whatsappTicketTemplateLanguage ? { clear_whatsapp_ticket_template_language: true } : {}),
+          ...(clearCredential.whatsappTicketTemplateName ? { clear_whatsapp_ticket_template_name: true } : {}),
+          ...(clearCredential.whatsappTicketTemplateVariableName ? { clear_whatsapp_ticket_template_variable_name: true } : {}),
+          ...(clearCredential.whatsappWebhookVerifyToken ? { clear_whatsapp_webhook_verify_token: true } : {}),
+          ...(clearCredential.whatsappBusinessAccountId ? { clear_whatsapp_business_account_id: true } : {}),
+          ...(clearCredential.whatsappAppSecret ? { clear_whatsapp_app_secret: true } : {}),
         }),
       });
       setCredentialStatus(response);
-      setCredentialForm({ fromEmail: "", replyToEmail: "", resendApiKey: "", resendFromEmail: "", whatsappAccessToken: "", whatsappPhoneNumberId: "", whatsappGraphVersion: "" });
-      setClearCredential({ fromEmail: false, replyToEmail: false, resendApiKey: false, resendFromEmail: false, whatsappAccessToken: false, whatsappPhoneNumberId: false, whatsappGraphVersion: false });
+      setCredentialForm({ fromEmail: "", replyToEmail: "", resendApiKey: "", resendFromEmail: "", whatsappAccessToken: "", whatsappPhoneNumberId: "", whatsappGraphApiVersion: "", whatsappTestTemplateName: "", whatsappTicketTemplateLanguage: "", whatsappTicketTemplateName: "", whatsappTicketTemplateVariableName: "", whatsappWebhookVerifyToken: "", whatsappBusinessAccountId: "", whatsappAppSecret: "" });
+      setClearCredential({ fromEmail: false, replyToEmail: false, resendApiKey: false, resendFromEmail: false, whatsappAccessToken: false, whatsappPhoneNumberId: false, whatsappGraphApiVersion: false, whatsappTestTemplateName: false, whatsappTicketTemplateLanguage: false, whatsappTicketTemplateName: false, whatsappTicketTemplateVariableName: false, whatsappWebhookVerifyToken: false, whatsappBusinessAccountId: false, whatsappAppSecret: false });
       toast.success("Provider credentials saved securely in AWS Secrets Manager");
     } catch (saveError) {
       toast.error(saveError instanceof Error ? saveError.message : "Could not save provider credentials.");
@@ -179,8 +189,8 @@ const AdminCommunication = () => {
   };
 
   const handleSendWhatsAppTest = async () => {
-    if (!settings?.whatsapp_test_recipient || !settings.whatsapp_test_template_name) {
-      toast.error("Save a WhatsApp recipient and approved template name first");
+    if (!settings?.whatsapp_test_recipient || !credentialStatus?.whatsapp.fields.WHATSAPP_TEST_TEMPLATE_NAME) {
+      toast.error("Save a WhatsApp recipient and test template name first");
       return;
     }
     setWhatsappTest({ status: "sending", message: "Queueing WhatsApp test…" });
@@ -277,10 +287,29 @@ const AdminCommunication = () => {
                 </div>
               </div>
             </div>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-4">
               <div className="space-y-2"><Label htmlFor="whatsapp-token">WhatsApp access token</Label><Input id="whatsapp-token" type="password" autoComplete="new-password" value={credentialForm.whatsappAccessToken} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappAccessToken: event.target.value }))} placeholder={credentialStatus.whatsapp.configured ? "Configured — enter only to replace" : "Meta access token"} />{credentialStatus.whatsapp.fields.WHATSAPP_ACCESS_TOKEN && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappAccessToken} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappAccessToken: event.target.checked }))} />Clear stored token</label>}</div>
               <div className="space-y-2"><Label htmlFor="whatsapp-phone-number-id">WhatsApp phone number ID</Label><Input id="whatsapp-phone-number-id" value={credentialForm.whatsappPhoneNumberId} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappPhoneNumberId: event.target.value }))} placeholder="Meta phone number ID" />{credentialStatus.whatsapp.fields.WHATSAPP_PHONE_NUMBER_ID && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappPhoneNumberId} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappPhoneNumberId: event.target.checked }))} />Clear stored phone ID</label>}</div>
-              <div className="space-y-2"><Label htmlFor="whatsapp-graph-version">WhatsApp Graph API version</Label><Input id="whatsapp-graph-version" value={credentialForm.whatsappGraphVersion} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappGraphVersion: event.target.value }))} placeholder="v23.0" />{credentialStatus.whatsapp.fields.WHATSAPP_GRAPH_VERSION && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappGraphVersion} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappGraphVersion: event.target.checked }))} />Clear stored version</label>}</div>
+              <div className="space-y-2"><Label htmlFor="whatsapp-graph-api-version">WhatsApp Graph API version</Label><Input id="whatsapp-graph-api-version" value={credentialForm.whatsappGraphApiVersion} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappGraphApiVersion: event.target.value }))} placeholder="v23.0" />{credentialStatus.whatsapp.fields.WHATSAPP_GRAPH_API_VERSION && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappGraphApiVersion} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappGraphApiVersion: event.target.checked }))} />Clear stored version</label>}</div>
+              <div className="space-y-2"><Label htmlFor="whatsapp-business-account-id">Business account ID</Label><Input id="whatsapp-business-account-id" value={credentialForm.whatsappBusinessAccountId} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappBusinessAccountId: event.target.value }))} placeholder="Meta business account ID" />{credentialStatus.whatsapp.fields.WHATSAPP_BUSINESS_ACCOUNT_ID && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappBusinessAccountId} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappBusinessAccountId: event.target.checked }))} />Clear stored business ID</label>}</div>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-4 rounded-lg border p-4">
+                <div><p className="font-semibold">WhatsApp template configuration</p><p className="mt-1 text-xs text-muted-foreground">These values are loaded by V2 delivery workers from Secrets Manager. Template names must already be approved in Meta.</p></div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2"><Label htmlFor="whatsapp-test-template-name">Test template name</Label><Input id="whatsapp-test-template-name" value={credentialForm.whatsappTestTemplateName} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappTestTemplateName: event.target.value }))} placeholder="3p_direct_integration_test_template" />{credentialStatus.whatsapp.fields.WHATSAPP_TEST_TEMPLATE_NAME && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappTestTemplateName} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappTestTemplateName: event.target.checked }))} />Clear stored test template</label>}</div>
+                  <div className="space-y-2"><Label htmlFor="whatsapp-ticket-template-name">Ticket template name</Label><Input id="whatsapp-ticket-template-name" value={credentialForm.whatsappTicketTemplateName} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappTicketTemplateName: event.target.value }))} placeholder="sportpass_ticket" />{credentialStatus.whatsapp.fields.WHATSAPP_TICKET_TEMPLATE_NAME && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappTicketTemplateName} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappTicketTemplateName: event.target.checked }))} />Clear stored ticket template</label>}</div>
+                  <div className="space-y-2"><Label htmlFor="whatsapp-ticket-template-language">Ticket template language</Label><Input id="whatsapp-ticket-template-language" value={credentialForm.whatsappTicketTemplateLanguage} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappTicketTemplateLanguage: event.target.value }))} placeholder="en_US" />{credentialStatus.whatsapp.fields.WHATSAPP_TICKET_TEMPLATE_LANGUAGE && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappTicketTemplateLanguage} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappTicketTemplateLanguage: event.target.checked }))} />Clear stored language</label>}</div>
+                  <div className="space-y-2"><Label htmlFor="whatsapp-ticket-template-variable">Ticket variable name</Label><Input id="whatsapp-ticket-template-variable" value={credentialForm.whatsappTicketTemplateVariableName} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappTicketTemplateVariableName: event.target.value }))} placeholder="registration_ref" />{credentialStatus.whatsapp.fields.WHATSAPP_TICKET_TEMPLATE_VARIABLE_NAME && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappTicketTemplateVariableName} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappTicketTemplateVariableName: event.target.checked }))} />Clear stored variable</label>}</div>
+                </div>
+              </div>
+              <div className="space-y-4 rounded-lg border p-4">
+                <div><p className="font-semibold">WhatsApp webhook configuration</p><p className="mt-1 text-xs text-muted-foreground">Used to verify Meta callbacks when the V2 webhook endpoint is enabled. Values are never returned to the browser.</p></div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2"><Label htmlFor="whatsapp-webhook-verify-token">Webhook verify token</Label><Input id="whatsapp-webhook-verify-token" type="password" autoComplete="new-password" value={credentialForm.whatsappWebhookVerifyToken} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappWebhookVerifyToken: event.target.value }))} placeholder={credentialStatus.whatsapp.configured ? "Configured — enter only to replace" : "Meta verify token"} />{credentialStatus.whatsapp.fields.WHATSAPP_WEBHOOK_VERIFY_TOKEN && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappWebhookVerifyToken} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappWebhookVerifyToken: event.target.checked }))} />Clear stored verify token</label>}</div>
+                  <div className="space-y-2"><Label htmlFor="whatsapp-app-secret">App secret</Label><Input id="whatsapp-app-secret" type="password" autoComplete="new-password" value={credentialForm.whatsappAppSecret} onChange={(event) => setCredentialForm((previous) => ({ ...previous, whatsappAppSecret: event.target.value }))} placeholder={credentialStatus.whatsapp.configured ? "Configured — enter only to replace" : "Meta app secret"} />{credentialStatus.whatsapp.fields.WHATSAPP_APP_SECRET && <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={clearCredential.whatsappAppSecret} onChange={(event) => setClearCredential((previous) => ({ ...previous, whatsappAppSecret: event.target.checked }))} />Clear stored app secret</label>}</div>
+                </div>
+              </div>
             </div>
           </CardContent>
           <CardFooter className="justify-between border-t bg-muted/30 px-6 py-4"><p className="text-xs text-muted-foreground">Saving replaces only fields you enter or explicitly clear.</p><Button onClick={() => void handleSaveCredentials()} disabled={savingCredentials} className="gap-2"><Save className="h-4 w-4" />{savingCredentials ? "Saving securely…" : "Save credentials"}</Button></CardFooter>
@@ -299,7 +328,7 @@ const AdminCommunication = () => {
 
         <Card>
           <CardHeader><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><CardTitle className="flex items-center gap-2"><MessageSquare className="h-5 w-5" />WhatsApp</CardTitle><CardDescription className="mt-1">Configure the Meta WhatsApp template used for the admin connectivity test. Business credentials remain in the shared Notifications service.</CardDescription></div><div className="flex items-center gap-2"><Switch id="whatsapp-enabled" checked={settings.whatsapp_enabled} onCheckedChange={(checked) => updateSetting("whatsapp_enabled", checked)} /><Label htmlFor="whatsapp-enabled" className="font-normal">Enable WhatsApp</Label></div></div></CardHeader>
-          <CardContent className="space-y-5"><div className="grid gap-4 md:grid-cols-3"><div className="space-y-2"><Label htmlFor="whatsapp-recipient">Test recipient</Label><Input id="whatsapp-recipient" value={settings.whatsapp_test_recipient} onChange={(event) => updateSetting("whatsapp_test_recipient", event.target.value)} placeholder="+919876543210" /><p className="text-xs text-muted-foreground">Use E.164 format.</p></div><div className="space-y-2"><Label htmlFor="whatsapp-template">Approved template name</Label><Input id="whatsapp-template" value={settings.whatsapp_test_template_name} onChange={(event) => updateSetting("whatsapp_test_template_name", event.target.value)} placeholder="sportpass_admin_provider_test" /></div><div className="space-y-2"><Label htmlFor="whatsapp-language">Template language</Label><Input id="whatsapp-language" value={settings.whatsapp_test_template_language} onChange={(event) => updateSetting("whatsapp_test_template_language", event.target.value)} placeholder="en_US" /></div></div><div className="flex flex-col gap-3 rounded-lg border border-dashed p-4 text-sm sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">Send WhatsApp test</p><p className="mt-1 text-muted-foreground">The template must already be approved in Meta and available to the configured phone number.</p>{whatsappTest.status !== "idle" && <p className={`mt-2 text-xs ${whatsappTest.status === "success" ? "text-emerald-700" : whatsappTest.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>{whatsappTest.message}</p>}</div><Button variant="outline" onClick={() => void handleSendWhatsAppTest()} disabled={whatsappTest.status === "sending" || !settings.whatsapp_test_recipient || !settings.whatsapp_test_template_name || !credentialStatus.whatsapp.configured} className="gap-2">{whatsappTest.status === "sending" ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Send WhatsApp test</Button></div></CardContent>
+          <CardContent className="space-y-5"><div className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label htmlFor="whatsapp-recipient">Test recipient</Label><Input id="whatsapp-recipient" value={settings.whatsapp_test_recipient} onChange={(event) => updateSetting("whatsapp_test_recipient", event.target.value)} placeholder="+919876543210" /><p className="text-xs text-muted-foreground">Use E.164 format.</p></div><div className="flex items-end rounded-lg bg-muted/30 p-3 text-xs text-muted-foreground">The test template and language are managed in the secure provider credentials section above.</div></div><div className="flex flex-col gap-3 rounded-lg border border-dashed p-4 text-sm sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">Send WhatsApp test</p><p className="mt-1 text-muted-foreground">The configured test template must already be approved in Meta and available to the configured phone number.</p>{whatsappTest.status !== "idle" && <p className={`mt-2 text-xs ${whatsappTest.status === "success" ? "text-emerald-700" : whatsappTest.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>{whatsappTest.message}</p>}</div><Button variant="outline" onClick={() => void handleSendWhatsAppTest()} disabled={whatsappTest.status === "sending" || !settings.whatsapp_test_recipient || !credentialStatus.whatsapp.fields.WHATSAPP_TEST_TEMPLATE_NAME || !credentialStatus.whatsapp.configured} className="gap-2">{whatsappTest.status === "sending" ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Send WhatsApp test</Button></div></CardContent>
           <CardFooter className="justify-between border-t bg-muted/30 px-6 py-4"><Link to="/admin/whatsapp" className="text-sm font-medium text-primary underline-offset-4 hover:underline">View WhatsApp usage and delivery history</Link><Button onClick={() => void handleSave()} disabled={saving} className="gap-2"><Save className="h-4 w-4" />{saving ? "Saving…" : "Save WhatsApp settings"}</Button></CardFooter>
         </Card>
 

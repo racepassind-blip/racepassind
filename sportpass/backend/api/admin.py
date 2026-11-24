@@ -1316,12 +1316,17 @@ def _queue_communication_test(client: Any, table: str, body: dict[str, Any], act
     else:
         _require_communication_credentials(None, None, True)
         recipient = _communication_test_phone(body.get("recipient_phone") or settings["whatsapp_test_recipient"])
-        template_name = _communication_template_name(settings["whatsapp_test_template_name"])
-        language = _communication_template_language(settings["whatsapp_test_template_language"])
         command["phone"] = recipient
         command["variables"]["provider_name"] = "WhatsApp"
-        command["whatsapp_template_name"] = template_name
-        command["whatsapp_template_language"] = language
+        # V2 now reads the provider-level test template from the WhatsApp
+        # Secrets Manager document. Keep accepting the older Core settings
+        # values so existing queued/admin clients continue to work.
+        legacy_template_name = settings.get("whatsapp_test_template_name")
+        legacy_language = settings.get("whatsapp_test_template_language")
+        if isinstance(legacy_template_name, str) and legacy_template_name.strip():
+            command["whatsapp_template_name"] = _communication_template_name(legacy_template_name)
+        if command.get("whatsapp_template_name") and isinstance(legacy_language, str) and legacy_language.strip():
+            command["whatsapp_template_language"] = _communication_template_language(legacy_language)
     digest = _notification_payload_digest(command)
     envelope = {
         "schema_version": 1,
