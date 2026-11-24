@@ -726,7 +726,7 @@ def _credit_wallet(client: Any, table: str, user_id: str, query: dict[str, str])
     accounts = []
     for organization in organizations:
         account = _get(client, table, _credit_account_key(organization["id"]))
-        accounts.append({"organizationId": organization["id"], "balancePaise": _number(account, "balancePaise", 0) if account else 0})
+        accounts.append({"organizationId": organization["id"], "balancePaise": _number_or_default(account, "balancePaise") if account else 0})
     settings = _get(client, table, {"PK": "ADMIN#SETTINGS", "SK": "CREDITS"}) or {}
     upi_id = _optional_text(settings, "upiId")
     payee_name = _optional_text(settings, "payeeName") or "SportPass India"
@@ -748,7 +748,7 @@ def _credit_transactions(client: Any, table: str, user_id: str, query: dict[str,
     if query.get("direction") in {"CREDIT", "DEBIT"}:
         rows = [row for row in rows if _optional_text(row, "direction") == query["direction"]]
     rows = _filter_epoch_month(rows, query.get("month"))
-    rows.sort(key=lambda row: _number(row, "createdAtEpoch", 0), reverse=True)
+    rows.sort(key=lambda row: _number_or_default(row, "createdAtEpoch"), reverse=True)
     page = max(1, _query_integer(query, "page", 1))
     page_size = min(100, max(1, _query_integer(query, "page_size", 25)))
     events = _event_options(client, table, organization_ids)
@@ -762,7 +762,7 @@ def _credit_topups(client: Any, table: str, user_id: str, query: dict[str, str])
     rows = _filter_epoch_month(rows, query.get("month"))
     if query.get("topup_status"):
         rows = [row for row in rows if _optional_text(row, "status") == query["topup_status"]]
-    rows.sort(key=lambda row: _number(row, "requestedAtEpoch", 0), reverse=True)
+    rows.sort(key=lambda row: _number_or_default(row, "requestedAtEpoch"), reverse=True)
     page = max(1, _query_integer(query, "page", 1))
     page_size = min(100, max(1, _query_integer(query, "page_size", 25)))
     start = (page - 1) * page_size
@@ -809,12 +809,12 @@ def _all_topups(client: Any, table: str) -> list[dict[str, Any]]:
 
 def _credit_transaction_view(row: dict[str, Any]) -> dict[str, Any]:
     direction = _optional_text(row, "direction") or "CREDIT"
-    amount = _number(row, "amountPaise", 0) * (-1 if direction == "DEBIT" else 1)
-    return {"id": _text(row, "transactionId"), "organizationId": _text(row, "organizationId"), "type": _optional_text(row, "type") or "CREDIT", "activityKind": "merchandise" if _optional_text(row, "sourceType") == "PRODUCT_ORDER" else "event" if _optional_text(row, "eventId") else "account", "productOrderId": _optional_text(row, "sourceId") if _optional_text(row, "sourceType") == "PRODUCT_ORDER" else None, "amountPaise": amount, "balanceBeforePaise": _number(row, "balanceBeforePaise", 0), "balanceAfterPaise": _number(row, "balanceAfterPaise", 0), "eventId": _optional_text(row, "eventId"), "eventName": _optional_text(row, "eventName"), "registrationId": _optional_text(row, "registrationId"), "registrationReference": _optional_text(row, "registrationReference"), "description": _optional_text(row, "description") or "Credit activity", "reason": _optional_text(row, "reason"), "createdAt": datetime.fromtimestamp(_number(row, "createdAtEpoch", 0), timezone.utc).isoformat()}
+    amount = _number_or_default(row, "amountPaise") * (-1 if direction == "DEBIT" else 1)
+    return {"id": _text(row, "transactionId"), "organizationId": _text(row, "organizationId"), "type": _optional_text(row, "type") or "CREDIT", "activityKind": "merchandise" if _optional_text(row, "sourceType") == "PRODUCT_ORDER" else "event" if _optional_text(row, "eventId") else "account", "productOrderId": _optional_text(row, "sourceId") if _optional_text(row, "sourceType") == "PRODUCT_ORDER" else None, "amountPaise": amount, "balanceBeforePaise": _number_or_default(row, "balanceBeforePaise"), "balanceAfterPaise": _number_or_default(row, "balanceAfterPaise"), "eventId": _optional_text(row, "eventId"), "eventName": _optional_text(row, "eventName"), "registrationId": _optional_text(row, "registrationId"), "registrationReference": _optional_text(row, "registrationReference"), "description": _optional_text(row, "description") or "Credit activity", "reason": _optional_text(row, "reason"), "createdAt": datetime.fromtimestamp(_number_or_default(row, "createdAtEpoch"), timezone.utc).isoformat()}
 
 
 def _credit_topup_view(row: dict[str, Any]) -> dict[str, Any]:
-    return {"id": _text(row, "topupId"), "organizationId": _text(row, "organizationId"), "amountPaise": _number(row, "amountPaise", 0), "creditsPaise": _number(row, "creditsPaise", 0), "utrReference": _text(row, "utrReference"), "status": _text(row, "status"), "requestedAt": datetime.fromtimestamp(_number(row, "requestedAtEpoch", 0), timezone.utc).isoformat(), "rejectionReason": _optional_text(row, "rejectionReason")}
+    return {"id": _text(row, "topupId"), "organizationId": _text(row, "organizationId"), "amountPaise": _number_or_default(row, "amountPaise"), "creditsPaise": _number_or_default(row, "creditsPaise"), "utrReference": _text(row, "utrReference"), "status": _text(row, "status"), "requestedAt": datetime.fromtimestamp(_number_or_default(row, "requestedAtEpoch"), timezone.utc).isoformat(), "rejectionReason": _optional_text(row, "rejectionReason")}
 
 
 def _event_options(client: Any, table: str, organization_ids: set[str]) -> list[dict[str, str]]:
@@ -846,7 +846,7 @@ def _filter_epoch_month(rows: list[dict[str, Any]], month: str | None) -> list[d
         raise ValueError("month must be a valid YYYY-MM value")
     start = datetime(year, month_number, 1, tzinfo=timezone.utc).timestamp()
     end = datetime(year + (month_number == 12), month_number % 12 + 1, 1, tzinfo=timezone.utc).timestamp()
-    return [row for row in rows if start <= _number(row, "createdAtEpoch", _number(row, "requestedAtEpoch", 0)) < end]
+    return [row for row in rows if start <= _number_or_default(row, "createdAtEpoch", _number_or_default(row, "requestedAtEpoch")) < end]
 
 
 def _credit_qr(upi_id: str, payee_name: str, amount_paise: int) -> str:
@@ -1137,6 +1137,13 @@ def _number(item: dict[str, Any], name: str) -> int:
         return int(value["N"])
     except (KeyError, TypeError, ValueError) as error:
         raise RegistrationUnavailable(f"record is missing {name}") from error
+
+
+def _number_or_default(item: dict[str, Any] | None, name: str, default: int = 0) -> int:
+    if not item:
+        return default
+    value = _optional_number(item, name)
+    return default if value is None else value
 
 
 def _integer(value: Any, name: str, minimum: int) -> int:
