@@ -11,8 +11,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("event_categories", sa.Column("sort_order", sa.Integer(), nullable=True))
-    op.add_column("tickets", sa.Column("sort_order", sa.Integer(), nullable=True))
+    # Add the columns with a usable default immediately. This avoids a second
+    # ALTER COLUMN step, which is unsupported by SQLite and unnecessary on
+    # PostgreSQL because existing rows receive the default before backfill.
+    op.add_column(
+        "event_categories",
+        sa.Column("sort_order", sa.Integer(), nullable=False, server_default=sa.text("0")),
+    )
+    op.add_column(
+        "tickets",
+        sa.Column("sort_order", sa.Integer(), nullable=False, server_default=sa.text("0")),
+    )
     connection = op.get_bind()
 
     # Preserve the existing creation order while introducing explicit ordering.
@@ -53,8 +62,6 @@ def upgrade() -> None:
             tickets.update().where(tickets.c.id == row.id).values(sort_order=position)
         )
         ticket_positions[row.category_id] = position + 1
-    op.alter_column("event_categories", "sort_order", nullable=False, server_default="0")
-    op.alter_column("tickets", "sort_order", nullable=False, server_default="0")
     op.create_index("ix_event_categories_event_sort_order", "event_categories", ["event_id", "sort_order"])
     op.create_index("ix_tickets_category_sort_order", "tickets", ["category_id", "sort_order"])
 
