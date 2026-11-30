@@ -14,7 +14,9 @@ from app.services.ticket_pdf_service import build_ticket_pdf
 from app.services.ticket_service import verified_ticket_qr_payload
 from models import Event, Registration, WhatsAppMessage, EmailLog
 
-logger = logging.getLogger(__name__)
+# Reuse the server's console handler so INFO lifecycle events are visible
+# alongside Uvicorn access logs without enabling verbose HTTP-client logging.
+logger = logging.getLogger("uvicorn.error.whatsapp")
 
 
 class WhatsAppError(RuntimeError):
@@ -91,10 +93,9 @@ class WhatsAppCloudClient:
             code = error.get("code") if isinstance(error, dict) else None
             provider_message = error.get("message") if isinstance(error, dict) else None
             logger.warning(
-                "whatsapp_provider_rejected status=%s code=%s message=%s",
+                "whatsapp_provider_rejected status=%s code=%s",
                 response.status_code,
                 code,
-                provider_message or "unknown",
             )
             detail = provider_message if isinstance(provider_message, str) and provider_message else "WhatsApp rejected the message"
             raise WhatsAppProviderError(detail, code=code)
@@ -247,6 +248,7 @@ def send_registration_confirmation_whatsapp(db: Session, registration: Registrat
         WhatsAppMessage.message_type == "auto_confirmation",
     ).limit(1))
     if existing is not None:
+        logger.info("whatsapp_confirmation_existing registration_id=%s attempt_id=%s status=%s", registration.id, existing.id, existing.status)
         db.commit()
         return True  # The recovery worker owns this attempt, including fallback.
     if registration.status not in {"confirmed", "checked_in"}:
@@ -256,6 +258,7 @@ def send_registration_confirmation_whatsapp(db: Session, registration: Registrat
         message_type="auto_confirmation", recipient_phone="", status="queued")
     db.add(message)
     db.commit()
+    logger.info("whatsapp_confirmation_started registration_id=%s attempt_id=%s", registration.id, message.id)
     try:
         accepted = _send_registration_confirmation_whatsapp(db, registration, message)
         if not accepted and message.status != "uncertain":
@@ -263,8 +266,9 @@ def send_registration_confirmation_whatsapp(db: Session, registration: Registrat
             message.failed_at = dt.datetime.now(dt.timezone.utc)
             db.commit()
         return True  # Durable workflow owns email fallback as well.
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        logger.warning("whatsapp_confirmation_uncertain registration_id=%s error_type=%s", registration.id, type(exc).__name__)
         # A crash/unknown response is recovered after the delivery deadline.
         return True
 
@@ -287,14 +291,17 @@ def _send_registration_confirmation_whatsapp(db: Session, registration: Registra
         .where(Event.id == registration.event_id)
     )
     if event is None:
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=event_missing", registration.id)
         return False
 
     settings = get_settings()
     if not settings.whatsapp_ticket_template_name:
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=template_not_configured", registration.id)
         return False
     try:
         WhatsAppCloudClient(settings)
     except WhatsAppError:
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=credentials_or_api_version_invalid", registration.id)
         return False
 
     try:
@@ -303,15 +310,18 @@ def _send_registration_confirmation_whatsapp(db: Session, registration: Registra
             default_country_code=settings.whatsapp_default_country_code,
         )
     except ValueError:
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=phone_missing_or_invalid", registration.id)
         return False
 
     try:
         qr_payload = verified_ticket_qr_payload(registration)
     except (RuntimeError, ValueError):
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=ticket_signing_unavailable", registration.id)
         # A missing/invalid ticket credential should use the email path rather
         # than blocking the registration confirmation.
         return False
     if not qr_payload:
+        logger.warning("whatsapp_confirmation_skipped registration_id=%s reason=ticket_credential_unavailable", registration.id)
         return False
 
     message.recipient_phone = recipient
@@ -329,6 +339,7 @@ def _send_registration_confirmation_whatsapp(db: Session, registration: Registra
         message_id = _message_id(result)
     except WhatsAppError as exc:
         message.status = "uncertain" if isinstance(exc, WhatsAppProviderError) and exc.code is None else "failed"
+        logger.warning("whatsapp_confirmation_provider_result registration_id=%s attempt_id=%s status=%s error_type=%s", registration.id, message.id, message.status, type(exc).__name__)
         message.failure_stage = "provider"
         message.failed_at = dt.datetime.now(dt.timezone.utc)
         if isinstance(exc, WhatsAppProviderError):
@@ -338,6 +349,7 @@ def _send_registration_confirmation_whatsapp(db: Session, registration: Registra
         return False
     except (RuntimeError, ValueError):
         message.status = "failed"
+        logger.warning("whatsapp_confirmation_failed registration_id=%s attempt_id=%s reason=ticket_generation", registration.id, message.id)
         message.failure_stage = "generation"
         message.provider_error_message = "Ticket generation failed"
         message.failed_at = dt.datetime.now(dt.timezone.utc)
@@ -362,6 +374,7 @@ def _send_registration_confirmation_whatsapp(db: Session, registration: Registra
     message.status = "accepted"
     message.accepted_at = dt.datetime.now(dt.timezone.utc)
     db.commit()
+    logger.info("whatsapp_confirmation_accepted registration_id=%s attempt_id=%s", registration.id, message.id)
     return True
 
 
@@ -412,6 +425,7 @@ def recover_confirmation_fallbacks(session_factory):
                     continue
                 db.commit()
                 result = _deliver_existing_log(db, log)
+                logger.info("whatsapp_email_fallback_result registration_id=%s attempt_id=%s email_status=%s", registration.id, message.id, result.status)
                 registration.email_status = result.status
                 if log.status in {"sent", "failed"}:
                     message.status = "fallback_done"

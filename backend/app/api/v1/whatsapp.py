@@ -23,7 +23,7 @@ from db import get_db
 from models import Registration, User, WhatsAppMessage
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.whatsapp.webhook")
 
 
 def verify_meta_signature(raw_body: bytes, signature: str | None, app_secret: str | None) -> bool:
@@ -101,6 +101,7 @@ def _apply_webhook_status(db: Session, status_payload: dict) -> None:
         message.failed_at = None
     if _STATUS_RANK.get(next_status, 0) >= _STATUS_RANK.get(message.status, 0):
         message.status = next_status
+        logger.info("whatsapp_delivery_update attempt_id=%s registration_id=%s status=%s", message.id, message.registration_id, next_status)
 
 
 @router.post("/whatsapp/webhook", include_in_schema=False)
