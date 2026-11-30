@@ -16,6 +16,7 @@ from app.services.cashfree_gateway import CashfreeGateway
 from app.services.cashfree_registration_service import reconcile_order, reconcile_product_order, expire_cashfree_order, queue_paid_needs_review_notifications
 from app.services.cashfree_refunds import reconcile_cashfree_refund
 from app.services.email_service import _deliver_existing_log, check_email_capacity
+from app.services.whatsapp_service import send_registration_confirmation_whatsapp
 from models import CashfreePaymentResolution, CheckoutPayment, EmailLog, Refund, Registration, Participant, User, REFUND_STATUS_APPROVED, REFUND_STATUS_REFUNDED
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,23 @@ def recover_once(session_factory, stop=None):
                         continue
                     from app.services.registration_email_content import cashfree_booking_registrations
                     registrations = cashfree_booking_registrations(db, UUID(log.reference_id), log.recipient)
+                    whatsapp_sent = False
+                    # Each ticket has its own durable WhatsApp/fallback claim.
+                    if registrations:
+                        outcomes = [(
+                            registration.status in {"confirmed", "checked_in"}
+                            and send_registration_confirmation_whatsapp(db, registration)
+                        ) for registration in registrations]
+                        whatsapp_sent = all(outcomes)
+                    if whatsapp_sent:
+                        log.status = "skipped_whatsapp"
+                        log.provider = "whatsapp"
+                        log.attempted_at = utc_now()
+                        log.sent_at = utc_now()
+                        for registration in registrations:
+                            registration.email_status = None
+                        db.commit()
+                        continue
                     if not check_email_capacity(db)[0]:
                         continue
                     result = _deliver_existing_log(db, log)

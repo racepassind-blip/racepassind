@@ -92,7 +92,7 @@ class SendEmailResult:
         email_log: EmailLog | None = None,
     ):
         self.success = success
-        self.status = status  # SENT, PENDING_LIMIT, FAILED, SKIPPED_DISABLED
+        self.status = status  # SENT, WHATSAPP_SENT, PENDING_LIMIT, FAILED, SKIPPED_DISABLED
         self.message = message
         self.email_log = email_log
         # Background callers often ignore this result. Make every unsuccessful
@@ -680,6 +680,25 @@ def send_registration_confirmation(
     if not is_resend and (registration.computed_total or {}).get("organizerApprovalRequired"):
         from app.services.approval_notifications import deliver_notification
         return deliver_notification(db, registration, approved=True)
+
+    # Try the existing WhatsApp ticket-template integration before email. A
+    # provider-accepted WhatsApp ticket is enough to avoid sending a duplicate
+    # confirmation email. Manual resends remain email-only.
+    if not is_resend and registration.status in {"confirmed", "checked_in"}:
+        from app.services.whatsapp_service import send_registration_confirmation_whatsapp
+
+        try:
+            if send_registration_confirmation_whatsapp(db, registration):
+                registration.email_status = None
+                db.commit()
+                return SendEmailResult(True, "NOTIFICATION_QUEUED", "Registration notification is tracked for delivery and email fallback")
+        except Exception as exc:  # notification fallback must never block email
+            logger.warning(
+                "registration_whatsapp_failed registration_id=%s error_type=%s",
+                registration.id,
+                type(exc).__name__,
+            )
+            db.rollback()
 
     if (registration.payment and registration.payment.payment_gateway == "cashfree"
             and registration.status not in {"confirmed", "checked_in"}):

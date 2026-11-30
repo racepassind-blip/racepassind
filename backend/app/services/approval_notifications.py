@@ -35,6 +35,27 @@ def deliver_notification(db, registration, *, approved=False):
     ).order_by(EmailLog.created_at.desc()).limit(1))
     if log is None:
         return SendEmailResult(False, "SKIPPED", "No approval notification queued")
+    if log.status != "pending_limit":
+        return SendEmailResult(log.status == "sent", "SKIPPED", "Notification already processed", log)
+    if approved and registration.status in {"confirmed", "checked_in"}:
+        from app.services.whatsapp_service import send_registration_confirmation_whatsapp
+
+        try:
+            if send_registration_confirmation_whatsapp(db, registration):
+                log.status = "skipped_whatsapp"
+                log.provider = "whatsapp"
+                log.attempted_at = utc_now()
+                log.sent_at = utc_now()
+                registration.email_status = None
+                db.commit()
+                return SendEmailResult(True, "NOTIFICATION_QUEUED", "Registration notification is tracked for delivery and email fallback", log)
+        except Exception as exc:
+            logger.warning(
+                "approval_whatsapp_failed registration_id=%s error_type=%s",
+                registration.id,
+                type(exc).__name__,
+            )
+            db.rollback()
     result = _deliver_existing_log(db, log)
     if log.status == "pending_limit":
         log.attempted_at = utc_now()
@@ -47,6 +68,8 @@ def recover_notifications(session_factory):
     """Called by the elected worker; row locks also serialize immediate delivery."""
     from uuid import UUID
     from models import Registration
+    from app.services.whatsapp_service import recover_confirmation_fallbacks
+    recover_confirmation_fallbacks(session_factory)
     cutoff = utc_now() - dt.timedelta(minutes=5)
     with session_factory() as db:
         jobs = list(db.execute(select(EmailLog.reference_id, EmailLog.email_type).where(

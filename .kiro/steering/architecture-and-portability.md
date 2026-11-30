@@ -367,6 +367,18 @@ an order. Verified late payments for cancelled orders require payment review.
   centralized email/content services and email logs.
 - Organizer event announcements support draft/published/scheduled/pinned
   states, public display, recipient targeting, and optional Web Push delivery.
+- Confirmed V1 registrations attempt an approved WhatsApp ticket template first
+  using one serialized automatic attempt per registration, including grouped
+  bookings. The existing recovery worker queues individual ticket emails on
+  failure or after ten minutes without delivery confirmation. Ambiguous WhatsApp
+  submissions are not retried; late delivery can overlap the fallback email.
+  Disabled email configuration and capacity limits retain pending fallback work
+  until configuration/capacity permits delivery. Provider-ambiguous email attempts
+  remain subject to the existing manual-review policy.
+  when a valid participant phone and WhatsApp provider configuration exist. If
+  WhatsApp cannot accept the message, the confirmation falls back to email;
+  Resend is used whenever its V1 credentials are configured, with Gmail retained
+  as the compatibility fallback for environments that have not configured Resend.
 - Resend is the primary email provider when `RESEND_API_KEY` and a verified
   `RESEND_FROM_EMAIL` are configured; Gmail remains an explicit fallback for
   deployments that have not migrated. Provider credentials, tokens, cookies,

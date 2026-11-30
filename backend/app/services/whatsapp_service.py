@@ -1,12 +1,18 @@
 """Outbound WhatsApp Cloud API integration."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import re
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import Settings, get_settings
+from app.services.ticket_pdf_service import build_ticket_pdf
+from app.services.ticket_service import verified_ticket_qr_payload
+from models import Event, Registration, WhatsAppMessage, EmailLog
 
 logger = logging.getLogger(__name__)
 
@@ -212,3 +218,204 @@ def send_ticket_document(*, recipient: str, filename: str, pdf: bytes, reference
         filename=filename,
         reference=reference,
     )
+
+
+def _registration_phone(registration: Registration) -> str | None:
+    responses = registration.responses or {}
+    participant_phone = registration.participant.phone if registration.participant is not None else None
+    return (
+        participant_phone
+        or responses.get("phone")
+        or responses.get("whatsapp")
+        or responses.get("guardian_phone")
+    )
+
+
+def _message_id(result: dict) -> str:
+    messages = result.get("messages") if isinstance(result, dict) else None
+    value = messages[0].get("id") if isinstance(messages, list) and messages and isinstance(messages[0], dict) else None
+    if not isinstance(value, str) or not value:
+        raise WhatsAppProviderError("WhatsApp did not return a message ID")
+    return value
+
+
+def send_registration_confirmation_whatsapp(db: Session, registration: Registration) -> bool:
+    # Serialize the durable claim on the registration before contacting Meta.
+    db.scalar(select(Registration).where(Registration.id == registration.id).with_for_update())
+    existing = db.scalar(select(WhatsAppMessage).where(
+        WhatsAppMessage.registration_id == registration.id,
+        WhatsAppMessage.message_type == "auto_confirmation",
+    ).limit(1))
+    if existing is not None:
+        db.commit()
+        return True  # The recovery worker owns this attempt, including fallback.
+    if registration.status not in {"confirmed", "checked_in"}:
+        db.commit()
+        return False
+    message = WhatsAppMessage(registration_id=registration.id, event_id=registration.event_id,
+        message_type="auto_confirmation", recipient_phone="", status="queued")
+    db.add(message)
+    db.commit()
+    try:
+        accepted = _send_registration_confirmation_whatsapp(db, registration, message)
+        if not accepted and message.status != "uncertain":
+            message.status = "failed"
+            message.failed_at = dt.datetime.now(dt.timezone.utc)
+            db.commit()
+        return True  # Durable workflow owns email fallback as well.
+    except Exception:
+        db.rollback()
+        # A crash/unknown response is recovered after the delivery deadline.
+        return True
+
+
+def _send_registration_confirmation_whatsapp(db: Session, registration: Registration, message) -> bool:
+    """Try to send a confirmed registration ticket through WhatsApp.
+
+    The message is recorded before the Meta request and moved to ``accepted``
+    only after Meta returns a provider message ID. Any configuration,
+    generation, normalization, or provider failure returns ``False`` so the
+    caller can use the email fallback. Delivery/read/failure webhooks continue
+    to update the persisted WhatsApp message after acceptance.
+    """
+    if registration.status not in {"confirmed", "checked_in"}:
+        return False
+
+    event = db.scalar(
+        select(Event)
+        .options(selectinload(Event.organization))
+        .where(Event.id == registration.event_id)
+    )
+    if event is None:
+        return False
+
+    settings = get_settings()
+    if not settings.whatsapp_ticket_template_name:
+        return False
+    try:
+        WhatsAppCloudClient(settings)
+    except WhatsAppError:
+        return False
+
+    try:
+        recipient = normalize_whatsapp_recipient(
+            _registration_phone(registration),
+            default_country_code=settings.whatsapp_default_country_code,
+        )
+    except ValueError:
+        return False
+
+    try:
+        qr_payload = verified_ticket_qr_payload(registration)
+    except (RuntimeError, ValueError):
+        # A missing/invalid ticket credential should use the email path rather
+        # than blocking the registration confirmation.
+        return False
+    if not qr_payload:
+        return False
+
+    message.recipient_phone = recipient
+    db.commit()
+
+    try:
+        pdf = build_ticket_pdf(registration, event, qr_payload)
+        reference = registration.registration_reference or str(registration.id)
+        result = send_ticket_document(
+            recipient=recipient,
+            filename=f"sportpass-ticket-{reference}.pdf",
+            pdf=pdf,
+            reference=reference,
+        )
+        message_id = _message_id(result)
+    except WhatsAppError as exc:
+        message.status = "uncertain" if isinstance(exc, WhatsAppProviderError) and exc.code is None else "failed"
+        message.failure_stage = "provider"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        if isinstance(exc, WhatsAppProviderError):
+            message.provider_error_code = exc.code
+            message.provider_error_message = "WhatsApp provider rejected or could not confirm the request"
+        db.commit()
+        return False
+    except (RuntimeError, ValueError):
+        message.status = "failed"
+        message.failure_stage = "generation"
+        message.provider_error_message = "Ticket generation failed"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+        return False
+    except Exception as exc:
+        # Keep the notification fallback resilient to unexpected PDF or client
+        # errors without exposing provider details in logs or persisted state.
+        logger.warning(
+            "registration_whatsapp_send_failed registration_id=%s error_type=%s",
+            registration.id,
+            type(exc).__name__,
+        )
+        message.status = "failed"
+        message.failure_stage = "generation"
+        message.provider_error_message = "Ticket generation or delivery failed"
+        message.failed_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+        return False
+
+    message.provider_message_id = message_id
+    message.status = "accepted"
+    message.accepted_at = dt.datetime.now(dt.timezone.utc)
+    db.commit()
+    return True
+
+
+def recover_confirmation_fallbacks(session_factory):
+    """Recover failed or unconfirmed automatic sends after ten minutes.
+
+    A late WhatsApp delivery can still overlap email; never retry an ambiguous
+    WhatsApp submission. Email provider ambiguity keeps its existing safeguards.
+    """
+    from app.services.email_service import _deliver_existing_log
+    now = dt.datetime.now(dt.timezone.utc)
+    cutoff = now - dt.timedelta(minutes=10)
+    with session_factory() as db:
+        ids = list(db.scalars(select(WhatsAppMessage.id).where(
+            WhatsAppMessage.message_type == "auto_confirmation",
+            WhatsAppMessage.status.notin_(["delivered", "read", "fallback_done"]),
+            (WhatsAppMessage.status == "failed") | (WhatsAppMessage.created_at <= cutoff),
+        ).order_by(WhatsAppMessage.created_at).limit(100)))
+    for identifier in ids:
+        with session_factory() as db:
+            try:
+                message = db.get(WhatsAppMessage, identifier)
+                registration = db.scalar(select(Registration).where(
+                    Registration.id == message.registration_id).with_for_update())
+                db.refresh(message)
+                if message.status in {"delivered", "read", "fallback_done"}:
+                    continue
+                if registration is None or registration.status not in {"confirmed", "checked_in"}:
+                    continue
+                recipient = (registration.responses or {}).get("email") or (registration.participant.email if registration.participant else None)
+                if not recipient:
+                    continue
+                log = db.scalar(select(EmailLog).where(
+                    EmailLog.reference_type == "REGISTRATION",
+                    EmailLog.reference_id == str(registration.id),
+                    EmailLog.email_type.in_(["REGISTRATION_CONFIRMATION", "REGISTRATION_APPROVED"]),
+                ).order_by(EmailLog.created_at.desc()).limit(1))
+                if log is None:
+                    log = EmailLog(recipient=recipient, event_id=registration.event_id,
+                        subject="Your registration ticket", email_type="REGISTRATION_CONFIRMATION",
+                        reference_type="REGISTRATION", reference_id=str(registration.id), status="pending_limit")
+                    db.add(log)
+                elif log.status in {"skipped_whatsapp", "skipped_disabled"}:
+                    log.status = "pending_limit"
+                elif log.status != "pending_limit":
+                    message.status = "fallback_done"
+                    db.commit()
+                    continue
+                db.commit()
+                result = _deliver_existing_log(db, log)
+                registration.email_status = result.status
+                if log.status in {"sent", "failed"}:
+                    message.status = "fallback_done"
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                logger.warning("confirmation_fallback_failed error_type=%s", type(exc).__name__)

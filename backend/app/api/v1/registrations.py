@@ -138,9 +138,9 @@ def _send_confirmation_email_safe(db: Session, registration) -> str:
         db.rollback()
         return "failed"
 
-    if result.status == "SENT":
+    if result.status in {"SENT", "WHATSAPP_SENT"}:
         return "sent"
-    if result.status == "PENDING_LIMIT":
+    if result.status in {"PENDING_LIMIT", "NOTIFICATION_QUEUED"}:
         return "delayed"
     if result.status == "SKIPPED_DISABLED":
         return "disabled"

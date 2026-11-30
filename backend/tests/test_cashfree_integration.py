@@ -283,13 +283,16 @@ class CashfreeIntegrationTests(unittest.TestCase):
             log.status = "sent"
             db.commit()
             return SendEmailResult(True, "SENT", "Sent", log)
-        with patch("app.services.cashfree_recovery.CashfreeGateway", return_value=gateway), patch("app.services.cashfree_recovery.check_email_capacity", return_value=(True, 0, None)), patch("app.services.cashfree_recovery._deliver_existing_log", side_effect=delivered) as send:
+        from app.services.whatsapp_service import recover_confirmation_fallbacks
+        with patch("app.services.cashfree_recovery.CashfreeGateway", return_value=gateway), patch("app.services.email_service._deliver_existing_log", side_effect=delivered) as send:
             recover_once(sessionmaker(bind=self.engine))
+            recover_confirmation_fallbacks(sessionmaker(bind=self.engine))
             recover_once(sessionmaker(bind=self.engine))
+            recover_confirmation_fallbacks(sessionmaker(bind=self.engine))
             self.assertEqual(send.call_count, 1)
         self.db.expire_all()
         self.assertEqual(self.registration.email_status, "SENT")
-        self.assertEqual(self.db.scalar(select(EmailLog)).status, "sent")
+        self.assertEqual(len(list(self.db.scalars(select(EmailLog).where(EmailLog.status == "sent")))), 1)
 
     def test_multiple_paid_entries_queue_one_booking_email(self):
         from models import EmailLog
