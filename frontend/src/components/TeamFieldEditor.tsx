@@ -84,10 +84,10 @@ function Section({ title, description, fields, lockedId, onChange, customIdPrefi
               </div>
               <div className="min-w-[10rem] flex-1 space-y-1">
                 <Label className="text-xs">Label {field.required ? "*" : ""}</Label>
-                {field.predefined ? (
+                {field.predefined && field.id !== "jersey_size" ? (
                   <Input value={field.label} disabled />
                 ) : (
-                  <Input value={field.label} onChange={(e) => update(field.id, { label: e.target.value })} placeholder="Field label" />
+                  <Input value={field.label} onChange={(e) => update(field.id, { label: e.target.value })} placeholder={field.id === "jersey_size" ? "Jersey size or T-shirt size" : "Field label"} maxLength={160} />
                 )}
               </div>
               <div className="w-32 space-y-1">

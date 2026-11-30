@@ -491,7 +491,7 @@ def create_event(
     db.flush()
     db.add(EventCheckpoint(event_id=event.id, name="Check-In", position=1))
 
-    for category_payload in payload.categories:
+    for category_index, category_payload in enumerate(payload.categories):
         category = EventCategory(
             event_id=event.id,
             name=category_payload.name.strip(),
@@ -502,12 +502,13 @@ def create_event(
             gender=category_payload.gender,
             entry_type=category_payload.entry_type,
             participants_per_entry=category_payload.participants_per_entry,
+            sort_order=category_index,
             team_size_min=category_payload.team_size_min,
             team_size_max=category_payload.team_size_max,
         )
         db.add(category)
         db.flush()
-        for ticket_payload in category_payload.tickets:
+        for ticket_index, ticket_payload in enumerate(category_payload.tickets):
             db.add(
                 Ticket(
                     event_id=event.id,
@@ -519,6 +520,7 @@ def create_event(
                     quantity_total=ticket_payload.quantity,
                     quantity_sold=0,
                     quantity_reserved=0,
+                    sort_order=ticket_index,
                     sale_start=ticket_payload.sale_start,
                     sale_end=ticket_payload.sale_end,
                     max_per_user=ticket_payload.max_per_user,
@@ -901,7 +903,7 @@ def update_event(
     if payload.refund_policy_text is not None:
         event.refund_policy_text = payload.refund_policy_text
 
-    for category_payload in payload.categories:
+    for category_index, category_payload in enumerate(payload.categories):
         category = existing_categories.get(category_payload.id) if category_payload.id else None
         if category_payload.id and category is None:
             raise HTTPException(status_code=422, detail="Category does not belong to this event")
@@ -916,6 +918,7 @@ def update_event(
                 gender=category_payload.gender,
                 entry_type=category_payload.entry_type,
                 participants_per_entry=category_payload.participants_per_entry,
+                sort_order=category_index,
                 team_size_min=category_payload.team_size_min,
                 team_size_max=category_payload.team_size_max,
             )
@@ -938,12 +941,13 @@ def update_event(
         category.gender = category_payload.gender
         category.entry_type = category_payload.entry_type
         category.participants_per_entry = category_payload.participants_per_entry
+        category.sort_order = category_index
         category.team_size_min = category_payload.team_size_min
         category.team_size_max = category_payload.team_size_max
 
         existing_tickets = {ticket.id: ticket for ticket in category.tickets}
         submitted_ticket_ids: set[UUID] = set()
-        for ticket_payload in category_payload.tickets:
+        for ticket_index, ticket_payload in enumerate(category_payload.tickets):
             ticket = existing_tickets.get(ticket_payload.id) if ticket_payload.id else None
             if ticket_payload.id and ticket is None:
                 raise HTTPException(status_code=422, detail="Ticket does not belong to this category")
@@ -961,6 +965,7 @@ def update_event(
                     quantity_total=ticket_payload.quantity,
                     quantity_sold=0,
                     quantity_reserved=0,
+                    sort_order=ticket_index,
                     sale_start=ticket_payload.sale_start,
                     sale_end=ticket_payload.sale_end,
                     max_per_user=ticket_payload.max_per_user,
@@ -979,6 +984,7 @@ def update_event(
             ticket.description = ticket_description
             ticket.price = ticket_price
             ticket.quantity_total = ticket_payload.quantity
+            ticket.sort_order = ticket_index
             ticket.sale_start = ticket_payload.sale_start
             ticket.sale_end = ticket_payload.sale_end
             ticket.max_per_user = ticket_payload.max_per_user

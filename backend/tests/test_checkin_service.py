@@ -144,7 +144,7 @@ class CheckinServiceTests(unittest.TestCase):
                     registration.registration_reference = _human_reference()
                     db.commit()
                 reference = registration.registration_reference
-                with patch("app.services.email_service.send_email", return_value=SendEmailResult(success=True, status="SENT", message="sent")) as send:
+                with patch("app.services.whatsapp_service.send_registration_confirmation_whatsapp", return_value=False), patch("app.services.email_service.send_email", return_value=SendEmailResult(success=True, status="SENT", message="sent")) as send:
                     for resend in (False, True):
                         result = send_registration_confirmation(db, registration, is_resend=resend)
                         self.assertTrue(result.success)

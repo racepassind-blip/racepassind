@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { eachDayOfInterval, format, startOfDay } from "date-fns";
-import { ArrowLeft, ArrowRight, Calculator, CalendarIcon, Check, CircleHelp, ClipboardList, Clock3, Eye, Loader2, Minus, Plus, Save, ShieldCheck, Shirt, Sparkles, Trash2, UserRound, UtensilsCrossed } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calculator, CalendarIcon, Check, ChevronDown, ChevronUp, CircleHelp, ClipboardList, Clock3, Eye, Loader2, Minus, Plus, Save, ShieldCheck, Shirt, Sparkles, Trash2, UserRound, UtensilsCrossed } from "lucide-react";
 import { toast } from "sonner";
 
 import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout";
@@ -23,6 +23,7 @@ import { getSportConfig, sportOptions, normalizeSport, eventSupportsWaiver, even
 import { transitionSportFields } from "@/lib/sportRegistrationFields";
 import type { CommunicationEvent } from "@/lib/eventCommunication";
 import { cn } from "@/lib/utils";
+import { moveItem } from "@/lib/reorder";
 import { formatBirthDateRange } from "@/lib/age-categories";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -738,6 +739,13 @@ const OrganizerEventCreate = () => {
     if (categories.length > 1) setCategories((current) => current.filter((category) => category.id !== id));
   };
 
+  const moveCategory = (id: string, direction: -1 | 1) => {
+    setCategories((current) => {
+      const index = current.findIndex((category) => category.id === id);
+      return moveItem(current, index, direction);
+    });
+  };
+
   const updateTicket = (categoryId: string, ticketId: string, field: "name" | "description" | "price" | "quantity", value: string) => {
     if (field === "price" && !paidPricingAvailable && Number(value) > 0) {
       toast.error("Enable a payment method before setting a ticket price.");
@@ -757,6 +765,15 @@ const OrganizerEventCreate = () => {
     setCategories((current) => current.map((category) => category.id !== categoryId || category.tickets.length <= 1 ? category : {
       ...category,
       tickets: category.tickets.filter((ticket) => ticket.id !== ticketId),
+    }));
+  };
+
+  const moveTicket = (categoryId: string, ticketId: string, direction: -1 | 1) => {
+    setCategories((current) => current.map((category) => {
+      if (category.id !== categoryId) return category;
+      const index = category.tickets.findIndex((ticket) => ticket.id === ticketId);
+      const tickets = moveItem(category.tickets, index, direction);
+      return tickets === category.tickets ? category : { ...category, tickets };
     }));
   };
 
@@ -870,7 +887,7 @@ const OrganizerEventCreate = () => {
         return template ? [...current, { ...makeFieldEditor(template, current.length + 1), required: true }] : current;
       });
     }
-    toast.success("Jersey size will be required for every participant.");
+    toast.success("The participant size field will be required for every participant.");
   };
 
   const mapTeamSection = (fields: TeamFieldEditorItem[]): ParticipantFieldConfig[] =>
@@ -994,6 +1011,10 @@ const OrganizerEventCreate = () => {
           toast.error("Give every custom field a label.");
           return false;
         }
+        if (allTeamFields.some((field) => field.id === "jersey_size" && !field.label.trim())) {
+          toast.error("Give the participant size field a name.");
+          return false;
+        }
         if (allTeamFields.some((field) => (field.type === "select" || field.type === "dropdown") && (!field.options || field.options.length === 0))) {
           toast.error("Add at least one option to every dropdown field.");
           return false;
@@ -1002,6 +1023,10 @@ const OrganizerEventCreate = () => {
       }
       if (!fieldConfig.fields.some((field) => field.id === "email" && field.required) && !fieldConfig.fields.some((field) => field.id === "phone" && field.required)) {
         toast.error("Make email or phone required.");
+        return false;
+      }
+      if (fieldConfig.fields.some((field) => field.id === "jersey_size" && !field.label.trim())) {
+        toast.error("Give the participant size field a name.");
         return false;
       }
       if (fieldConfig.fields.some((field) => (field.type === "select" || field.type === "dropdown") && (!field.options || field.options.length === 0))) {
@@ -1117,6 +1142,11 @@ const OrganizerEventCreate = () => {
 
     const fieldConfig = participantConfigPayload();
     const addonConfig = addonConfigPayload();
+    const configuredFields = [...fieldConfig.fields, ...(fieldConfig.main_registrant_fields ?? []), ...(fieldConfig.participant_fields ?? [])];
+    if (configuredFields.some((field) => field.id === "jersey_size" && !field.label.trim())) {
+      toast.error("Give the participant size field a name.");
+      return;
+    }
     if (!hasTeamCategory && !fieldConfig.fields.some((field) => field.id === "email" && field.required) && !fieldConfig.fields.some((field) => field.id === "phone" && field.required)) {
       toast.error("Make email or phone required.");
       return;
@@ -1370,7 +1400,7 @@ const OrganizerEventCreate = () => {
               {currentSportConfig.event_setup === "cricket" && <div className="space-y-4 rounded-xl border border-primary/20 bg-primary/[0.035] p-4 sm:col-span-2"><div><h3 className="font-semibold">Cricket Setup</h3><p className="mt-1 text-sm text-muted-foreground">Basic event defaults for this cricket event.</p></div><div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label>Tournament format</Label><Select value={cricketConfig.tournament_format} onValueChange={(value) => setCricketConfig((current) => ({ ...current, tournament_format: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="league">League</SelectItem><SelectItem value="knockout">Knockout</SelectItem><SelectItem value="league_knockout">League + Knockout</SelectItem></SelectContent></Select></div><div className="space-y-2"><Label>Ball type</Label><Select value={cricketConfig.ball_type} onValueChange={(value) => setCricketConfig((current) => ({ ...current, ball_type: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="tennis">Tennis Ball</SelectItem><SelectItem value="leather">Leather Ball</SelectItem><SelectItem value="other">Other</SelectItem></SelectContent></Select></div><div className="space-y-2"><Label>Overs per innings</Label><Input type="number" min={1} step={1} value={cricketConfig.overs_per_innings} onChange={(event) => setCricketConfig((current) => ({ ...current, overs_per_innings: event.target.value }))} /></div><div className="space-y-2 sm:col-span-2"><Label>Default squad size</Label><div className="grid gap-4 sm:grid-cols-2"><Input aria-label="Minimum players" type="number" min={1} value={cricketConfig.minimum_players} onChange={(event) => setCricketConfig((current) => ({ ...current, minimum_players: event.target.value }))} placeholder="Minimum players" /><Input aria-label="Maximum players" type="number" min={1} value={cricketConfig.maximum_players} onChange={(event) => setCricketConfig((current) => ({ ...current, maximum_players: event.target.value }))} placeholder="Maximum players" /></div></div></div></div>}
               <div className="sm:col-span-2 rounded-xl border border-border/70 bg-muted/20 p-4"><h3 className="font-semibold">Location</h3><p className="mt-1 text-sm text-muted-foreground">Tell participants exactly where the event takes place.</p></div>
               <div className="space-y-2 sm:col-span-2"><Label>Venue or location *</Label><Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Event venue and city" /></div>
-              <div className="space-y-2 sm:col-span-2"><Label>Address</Label><Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street address (optional)" /></div>
+              <div className="space-y-2 sm:col-span-2"><Label>Address</Label><Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street address (optional)" /><p className="text-xs leading-5 text-muted-foreground">Participants will get a Google Maps directions link using this address, or the exact pin below when available.</p></div>
               <div className="space-y-2"><Label>State</Label><Select value={state || undefined} onValueChange={(value) => { setState(value); setDistrict(""); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder="Select state" /></SelectTrigger><SelectContent>{INDIA_STATES.map((stateOption) => <SelectItem key={stateOption} value={stateOption}>{stateOption}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-2"><Label>District</Label><Select value={district || undefined} disabled={!state} onValueChange={(value) => { setDistrict(value); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder={state ? "Select district" : "Select state first"} /></SelectTrigger><SelectContent>{legacyDistrict && !districts.includes(legacyDistrict) && <SelectItem value={legacyDistrict}>Existing value: {legacyDistrict}</SelectItem>}{districts.map((districtOption) => <SelectItem key={districtOption} value={districtOption}>{districtOption}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-2"><Label>City / town</Label><Select value={city || undefined} disabled={!district} onValueChange={setCity}><SelectTrigger><SelectValue placeholder={district ? "Select city or town" : "Select district first"} /></SelectTrigger><SelectContent>{cities.map((cityOption) => <SelectItem key={cityOption} value={cityOption}>{cityOption}</SelectItem>)}</SelectContent></Select></div>
@@ -1453,14 +1483,16 @@ const OrganizerEventCreate = () => {
                 <div className="space-y-2">{definitions.map((definition) => {
                   const field = fieldEditors.find((item) => item.id === definition.id);
                   const isSelected = Boolean(field);
+                  const displayLabel = field?.label || definition.label;
                   return <div key={definition.id} className={cn("rounded-lg border p-3 transition-colors", isSelected ? "border-primary/30 bg-primary/[0.025]" : "bg-background")}>
                     <div className="flex flex-wrap items-center gap-3">
                       <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
                         <input type="checkbox" checked={isSelected} disabled={definition.id === "full_name"} onChange={() => togglePredefinedField(definition)} className="mt-1 h-4 w-4 shrink-0" />
-                        <span><span className="font-medium">{definition.label}</span>{definition.id === "full_name" && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">Always collected</span>}<span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{definition.id === "category_distance" ? `Options come from your categories: ${categoryDistances.join(", ") || "add category distances first"}.` : PARTICIPANT_FIELD_HELP[definition.id]}</span></span>
+                        <span><span className="font-medium">{displayLabel}</span>{definition.id === "full_name" && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">Always collected</span>}<span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{definition.id === "category_distance" ? `Options come from your categories: ${categoryDistances.join(", ") || "add category distances first"}.` : PARTICIPANT_FIELD_HELP[definition.id]}</span></span>
                       </label>
                       {field && (definition.id === "full_name" ? <span className="text-xs font-medium text-muted-foreground">Required</span> : <label className="flex cursor-pointer items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-xs font-medium"><input type="checkbox" checked={field.required} onChange={(event) => updateField(definition.id, { required: event.target.checked })} /> Must answer</label>)}
                     </div>
+                    {field?.id === "jersey_size" && <div className="mt-3 ml-7 max-w-xl space-y-1"><Label htmlFor="participant-field-label-jersey-size">Participant-facing name</Label><Input id="participant-field-label-jersey-size" value={field.label} onChange={(event) => updateField(field.id, { label: event.target.value })} placeholder="Jersey size or T-shirt size" maxLength={160} /><p className="text-xs text-muted-foreground">Keep the size choices below, but name the item the way participants know it.</p></div>}
                   </div>;
                 })}</div>
               </div>;
@@ -1578,7 +1610,7 @@ const OrganizerEventCreate = () => {
               </div>
               <div className="rounded-xl border p-4">
                 <div className="flex items-center gap-2 font-semibold"><Shirt className="h-4 w-4 text-primary" /> Collect sizes correctly</div>
-                <p className="mt-2 text-xs leading-5 text-muted-foreground">Use Jersey size in participant details when every person needs a size. A paid size add-on charges once per entry.</p>
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">Use the participant size field when every person needs a size. A paid size add-on charges once per entry.</p>
                 <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
                   <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={requireJerseySizePerParticipant}>Require participant sizes</Button>
                   <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => addAddon("shirt")}>{paidPricingAvailable ? "Sell one T-shirt" : "Add a free T-shirt option"}</Button>
@@ -1586,7 +1618,7 @@ const OrganizerEventCreate = () => {
               </div>
             </div>
 
-            {hasMultiParticipantCategory && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Your event has doubles or team entries.</strong> One-choice add-ons collect only one shared choice for the pair or team. Use the per-participant Jersey size field when every member needs their own size.</p>}
+            {hasMultiParticipantCategory && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><strong>Your event has doubles or team entries.</strong> One-choice add-ons collect only one shared choice for the pair or team. Use the per-participant size field when every member needs their own size.</p>}
 
             {addonEditors.length === 0 ? (
               <div className="rounded-xl border border-dashed p-6 text-center">
@@ -1653,12 +1685,12 @@ const OrganizerEventCreate = () => {
           {currentStep === 2 && <section className="space-y-5 rounded-xl border bg-card p-6">
             <div className="space-y-2"><Label htmlFor="event-capacity" className="flex items-center gap-1.5">Hard participant limit <span title="The maximum number of people across every category and ticket in this event." aria-label="Hard participant limit means the total number of people across every category and ticket" className="inline-flex cursor-help"><CircleHelp className="h-4 w-4 text-muted-foreground" /></span></Label><Input id="event-capacity" type="number" min="1" max="1000000" value={maxParticipants} onChange={(e) => setMaxParticipants(e.target.value)} /><p className="text-xs text-muted-foreground">Event-wide maximum across all categories and ticket tiers. Each ticket’s Places value remains its own inventory limit. The waiting list opens when either limit is reached.</p></div>
             {!paidPricingAvailable && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><p className="font-semibold">This event can accept free registrations only</p><p className="mt-1">Payment verification is {paidVerificationStatus.replaceAll("_", " ").toLowerCase()}, or no payment method is enabled. Ticket prices are locked at ₹0 until SportPass verifies the organization and approves Direct UPI or the online payment gateway.</p></div>}
-            <div className="flex items-center justify-between"><div><h2 className="text-lg font-bold">{isTrekking ? "Trek tickets" : "Categories and Tickets"}</h2><p className="text-sm text-muted-foreground">{isTrekking ? "This trek uses one shared route and one entry type. Add ticket tiers if needed." : "Add one or more categories and ticket options for this event."}</p></div>{!isTrekking && <Button variant="outline" size="sm" onClick={addCategory}><Plus className="mr-1 h-4 w-4" /> Category</Button>}</div>
+            <div className="flex items-center justify-between"><div><h2 className="text-lg font-bold">{isTrekking ? "Trek tickets" : "Categories and Tickets"}</h2><p className="text-sm text-muted-foreground">{isTrekking ? "This trek uses one shared route and one entry type. Add ticket tiers if needed." : "Add one or more categories and ticket options for this event."}</p><p className="mt-1 text-xs text-muted-foreground">Use the arrows to set the order participants will see.</p></div>{!isTrekking && <Button type="button" variant="outline" size="sm" onClick={addCategory}><Plus className="mr-1 h-4 w-4" /> Category</Button>}</div>
             {categories.map((category, categoryIndex) => <div key={category.id} className="space-y-4 rounded-lg border p-4">
-              {!isTrekking && <div className="flex items-center justify-between"><p className="font-semibold">Category #{categoryIndex + 1}</p>{categories.length > 1 && <Button variant="ghost" size="icon" className="text-destructive" onClick={() => removeCategory(category.id)}><Trash2 className="h-4 w-4" /></Button>}</div>}
+              {!isTrekking && <div className="flex items-center justify-between"><div className="flex items-center gap-2"><p className="font-semibold">Category #{categoryIndex + 1}</p>{categories.length > 1 && <div className="flex items-center"><Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveCategory(category.id, -1)} disabled={categoryIndex === 0} aria-label={`Move category ${categoryIndex + 1} up`} title="Move category up"><ChevronUp className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => moveCategory(category.id, 1)} disabled={categoryIndex === categories.length - 1} aria-label={`Move category ${categoryIndex + 1} down`} title="Move category down"><ChevronDown className="h-4 w-4" /></Button></div>}</div>{categories.length > 1 && <Button type="button" variant="ghost" size="icon" className="text-destructive" onClick={() => removeCategory(category.id)} aria-label={`Delete category ${categoryIndex + 1}`}><Trash2 className="h-4 w-4" /></Button>}</div>}
               <div className="grid gap-4 sm:grid-cols-2">{!isTrekking && <div className="space-y-2"><Label>Category name *</Label><Input value={category.name} onChange={(e) => updateCategory(category.id, "name", e.target.value)} placeholder="Under 16" /></div>}{supportsDistance && <div className="space-y-2"><Label>Distance *</Label><div className="flex gap-2"><Input type="number" min="0" step="any" value={category.distanceValue} onChange={(e) => updateCategory(category.id, "distanceValue", e.target.value)} placeholder="e.g. 21.1" className="flex-1" /><Select value={category.distanceUnit} onValueChange={(v) => updateCategory(category.id, "distanceUnit", v)}><SelectTrigger className="w-24"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="KM"><span className="font-medium">KM</span><span className="ml-2 text-xs text-muted-foreground">Kilometers</span></SelectItem><SelectItem value="M"><span className="font-medium">M</span><span className="ml-2 text-xs text-muted-foreground">Meters</span></SelectItem></SelectContent></Select></div>{category.distanceUnit === "KM" && <p className="text-xs text-muted-foreground">KM = Kilometers (e.g. 5 KM, 21.1 KM, 42.2 KM)</p>}{category.distanceUnit === "M" && <p className="text-xs text-muted-foreground">M = Meters (e.g. 400 M, 800 M)</p>}</div>}{!isTrekking && <div className="space-y-2"><Label>Age eligibility (optional)</Label><div className="grid grid-cols-2 gap-2"><Input aria-label={`Minimum age for ${category.name || `category ${categoryIndex + 1}`}`} type="number" min="0" max="120" placeholder="Min age" value={category.ageMin ?? ""} onChange={(e) => updateCategory(category.id, "ageMin", e.target.value === "" ? null : Number(e.target.value))} /><Input aria-label={`Maximum age for ${category.name || `category ${categoryIndex + 1}`}`} type="number" min="0" max="120" placeholder="Max age" value={category.ageMax ?? ""} onChange={(e) => updateCategory(category.id, "ageMax", e.target.value === "" ? null : Number(e.target.value))} /></div>{category.ageMin != null || category.ageMax != null ? <p className="text-xs leading-5 text-muted-foreground">At checkout, participants will be guided using DOB. Eligible DOB: <strong className="text-foreground">{eventDate ? formatBirthDateRange(format(eventDate, "yyyy-MM-dd"), { name: category.name, ageMin: category.ageMin, ageMax: category.ageMax }) : "set the event date first"}</strong></p> : <p className="text-xs leading-5 text-muted-foreground">Example: min 14, max 16. The exact DOB window will be shown to participants.</p>}</div>}{!isTrekking && <div className="space-y-2"><Label>Entry format *</Label><Select value={category.entryType} onValueChange={(value) => updateEntryType(category.id, value as CategoryForm["entryType"])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="singles">Singles · 1 participant</SelectItem><SelectItem value="doubles">Doubles · 2 participants</SelectItem><SelectItem value="team">Team</SelectItem></SelectContent></Select></div>}{!isTrekking && category.entryType === "team" && <div className="space-y-2 sm:col-span-2"><Label>Team size *</Label><div className="flex items-center gap-3"><div className="flex-1 space-y-1"><p className="text-xs text-muted-foreground">Min participants</p><Input type="number" min={2} max={50} value={category.teamSizeMin ?? ""} onChange={(e) => updateTeamSize(category.id, "teamSizeMin", Number(e.target.value))} placeholder="3" /></div><span className="mt-5 text-sm text-muted-foreground">—</span><div className="flex-1 space-y-1"><p className="text-xs text-muted-foreground">Max participants</p><Input type="number" min={2} max={50} value={category.teamSizeMax ?? ""} onChange={(e) => updateTeamSize(category.id, "teamSizeMax", Number(e.target.value))} placeholder="10" /></div></div><p className="text-xs text-muted-foreground">Ticket price and inventory count per complete team.</p></div>}</div>
               {category.tickets.map((ticket, ticketIndex) => <div key={ticket.id} className="space-y-3 rounded-md bg-muted/40 p-4">
-                <div className="flex items-center justify-between"><p className="text-sm font-medium">Ticket #{ticketIndex + 1}</p>{category.tickets.length > 1 && <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeTicket(category.id, ticket.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}</div>
+                <div className="flex items-center justify-between"><div className="flex items-center gap-2"><p className="text-sm font-medium">Ticket #{ticketIndex + 1}</p>{category.tickets.length > 1 && <div className="flex items-center"><Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => moveTicket(category.id, ticket.id, -1)} disabled={ticketIndex === 0} aria-label={`Move ticket ${ticketIndex + 1} up`} title="Move ticket up"><ChevronUp className="h-3.5 w-3.5" /></Button><Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => moveTicket(category.id, ticket.id, 1)} disabled={ticketIndex === category.tickets.length - 1} aria-label={`Move ticket ${ticketIndex + 1} down`} title="Move ticket down"><ChevronDown className="h-3.5 w-3.5" /></Button></div>}</div>{category.tickets.length > 1 && <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeTicket(category.id, ticket.id)} aria-label={`Delete ticket ${ticketIndex + 1}`}><Trash2 className="h-3.5 w-3.5" /></Button>}</div>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1"><Label className="text-xs">Name *</Label><Input value={ticket.name} onChange={(e) => updateTicket(category.id, ticket.id, "name", e.target.value)} placeholder="Early Bird" /></div>
                   <div className="space-y-1"><Label className="text-xs">Price (₹; 0 = free) *</Label><Input type="number" min="0" step="0.01" value={ticket.price} onChange={(e) => updateTicket(category.id, ticket.id, "price", e.target.value)} placeholder="0 for free" disabled={!paidPricingAvailable} /><p className="text-xs text-muted-foreground">{paidPricingAvailable ? "" : "Payment approval required for paid tickets."}</p></div>
@@ -1666,7 +1698,7 @@ const OrganizerEventCreate = () => {
                   <div className="space-y-1 sm:col-span-3"><Label className="text-xs">What this ticket includes (optional)</Label><Input value={ticket.description} onChange={(e) => updateTicket(category.id, ticket.id, "description", e.target.value)} placeholder="Example: Registration, timing chip, breakfast and finisher medal" /><p className="text-xs text-muted-foreground">Use this for items every participant automatically receives. Do not create a paid add-on for an included item.</p></div>
                 </div>
               </div>)}
-              <Button variant="outline" size="sm" onClick={() => addTicket(category.id)}><Plus className="mr-1 h-4 w-4" /> Ticket tier</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => addTicket(category.id)}><Plus className="mr-1 h-4 w-4" /> Ticket tier</Button>
             </div>)}
 
             <div className="space-y-4 border-t pt-6">

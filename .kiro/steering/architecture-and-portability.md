@@ -168,8 +168,12 @@ Keep these capabilities compatible when changing shared models or APIs:
 - Event creation/editing, publication, archival/recovery, multi-day schedules,
   location and map data, rules, banners, WhatsApp links, registration windows,
   capacity, waitlists, categories, age/gender constraints, individual/team
-  entries, configurable registration fields, add-ons, discount codes, waivers,
-  and event feature gating.
+  entries, configurable registration fields, participant-facing merchandise
+  labels (with stable field ids and size options), add-ons, discount codes,
+  waivers, and event feature gating.
+- Public event locations expose a directions action built from the organizer's
+  exact map coordinates when available, with the saved venue/address as a
+  fallback. Location display must not expose private organizer data.
 - Public availability is authoritative across the event page, checkout, waitlist,
   and registration APIs. After the final event date, the UI clearly reports
   `Event ended`; manual closure reports `Registration closed`; capacity reports
@@ -184,6 +188,10 @@ Keep these capabilities compatible when changing shared models or APIs:
   selecting tickets or asserting gender/other eligibility. DOB stays in local
   component state. Future DOBs are invalid. Maximum age is inclusive: a strict
   Under 18 category must use maximum age 17.
+- When an event has more than six registration categories, the public picker
+  uses a compact category selector and shows ticket tiers for one category at a
+  time. The selector preserves category order and does not remove or alter
+  ticket quantities already selected in the cart.
 - Paid-event tooling is feature-gated from event pricing and payment readiness;
   an admin can explicitly override event feature access. An override must not
   silently change ticket prices, payment methods, organizer verification, or
@@ -193,6 +201,9 @@ Keep these capabilities compatible when changing shared models or APIs:
   or rejection, optional free-event organizer-approval registration mode,
   category transfer, confirmation emails, PDF ticket bundles,
   signed ticket access, and participant registration history.
+- Organizer category and ticket-tier order is explicit, persisted, and used for
+  the participant-facing checkout list. Reordering must not change category or
+  ticket identity, inventory, registrations, payments, or ticket references.
 - Approval-based registration is event-scoped. Public submissions are stored as
   `pending_approval` while holding the reserved inventory; organizer approval
   confirms the free entry and sends an approved email with the PDF ticket.
@@ -502,7 +513,7 @@ an order. Verified late payments for cancelled orders require payment review.
    `PORT`. Production migrations run as an explicit release step with
    `AUTO_MIGRATE=false`; application startup must not create demo data, default
    admins, or silently repair/downgrade the database.
-   The current repository migration head is `0105_observability_request_id`;
+   The current repository migration head is `0106_order_event_categories_and_tickets`;
    migration references in feature specs are historical feature revisions unless
    they explicitly identify the current head.
 6. Health and readiness semantics are stable: `/health` is a cheap process

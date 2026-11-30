@@ -23,6 +23,9 @@ PREDEFINED_FIELD_DEFINITIONS: dict[str, dict[str, Any]] = {
 }
 
 PREDEFINED_FIELD_IDS = frozenset(PREDEFINED_FIELD_DEFINITIONS)
+# These fields keep a stable response id/type/options, but their participant-
+# facing wording can be tailored to the merchandise supplied by an event.
+CUSTOMIZABLE_PREDEFINED_LABEL_IDS = frozenset({"jersey_size"})
 CUSTOM_FIELD_TYPES = frozenset({"text", "number", "dropdown", "yes_no"})
 ADDON_TYPES = frozenset({"single_select", "quantity"})
 _FIELD_ID_PATTERN = re.compile(r"^custom_[a-z0-9_]+$")
@@ -61,6 +64,18 @@ def _clean_text(value: Any, label: str, *, max_length: int = 160) -> str:
     return cleaned
 
 
+def _predefined_field_label(field_id: str, raw: dict[str, Any], definition: dict[str, Any]) -> str:
+    """Resolve a safe participant-facing label for a predefined field.
+
+    Predefined field ids remain stable for response storage and reporting. Only
+    explicitly approved fields may change their display label so arbitrary
+    client input cannot alter the meaning of the rest of the built-in schema.
+    """
+    if field_id not in CUSTOMIZABLE_PREDEFINED_LABEL_IDS:
+        return definition["label"]
+    return _clean_text(raw.get("label", definition["label"]), f"Label for {field_id}")
+
+
 def normalize_field_config(config: dict[str, Any] | None, *, category_options: list[str] | None = None) -> dict[str, list[dict[str, Any]]]:
     if not config or not config.get("fields"):
         return default_field_config(category_options)
@@ -84,7 +99,7 @@ def normalize_field_config(config: dict[str, Any] | None, *, category_options: l
                 raise ValueError("Unknown predefined participant field")
             definition = PREDEFINED_FIELD_DEFINITIONS[field_id]
             field_type = definition["type"]
-            label = definition["label"]
+            label = _predefined_field_label(field_id, raw, definition)
             required = bool(raw.get("required", definition["required"]))
         else:
             custom_count += 1
@@ -183,7 +198,7 @@ def _normalize_team_section(
                 raise ValueError(f"Unknown predefined field '{field_id}' in {section_label}")
             definition = PREDEFINED_FIELD_DEFINITIONS[field_id]
             field_type = definition["type"]
-            label = definition["label"]
+            label = _predefined_field_label(field_id, raw, definition)
             required = bool(raw.get("required", definition["required"]))
         else:
             custom_count_ref[0] += 1

@@ -297,7 +297,11 @@ class Event(Base):
 
     organization: Mapped[Organization] = relationship(back_populates="events")
     tickets: Mapped[list["Ticket"]] = relationship(back_populates="event", cascade="all, delete-orphan")
-    categories: Mapped[list["EventCategory"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+    categories: Mapped[list["EventCategory"]] = relationship(
+        back_populates="event",
+        cascade="all, delete-orphan",
+        order_by="(EventCategory.sort_order, EventCategory.created_at, EventCategory.id)",
+    )
     documents: Mapped[list["EventDocument"]] = relationship(back_populates="event", cascade="all, delete-orphan")
     discount_codes: Mapped[list["DiscountCode"]] = relationship(back_populates="event", cascade="all, delete-orphan")
     payment_settings: Mapped["EventPaymentSettings | None"] = relationship(
@@ -453,6 +457,7 @@ class EventCategory(Base):
     gender: Mapped[str | None] = mapped_column(String, nullable=True)
     entry_type: Mapped[str] = mapped_column(String(20), nullable=False, default="singles", server_default="singles")
     participants_per_entry: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     max_participants: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Team size range — only populated when entry_type == "team"
     team_size_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -471,7 +476,10 @@ class EventCategory(Base):
     team_scoring_config: Mapped["TeamMatchScoring | None"] = relationship(
         back_populates="category", cascade="all, delete-orphan", uselist=False
     )
-    tickets: Mapped[list["Ticket"]] = relationship(back_populates="category")
+    tickets: Mapped[list["Ticket"]] = relationship(
+        back_populates="category",
+        order_by="(Ticket.sort_order, Ticket.created_at, Ticket.id)",
+    )
     # Registration entries in this category (for allocation lookups)
     registrations: Mapped[list["Registration"]] = relationship(back_populates="category")
 
@@ -678,6 +686,7 @@ class Ticket(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     event_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("events.id"), nullable=False, index=True)
     category_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("event_categories.id"), nullable=True, index=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     price: Mapped[int] = mapped_column(Integer, nullable=False)
