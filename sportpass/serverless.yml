@@ -2082,6 +2082,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:PutItem
                     - dynamodb:TransactWriteItems
                   Resource:
                     Fn::GetAtt:

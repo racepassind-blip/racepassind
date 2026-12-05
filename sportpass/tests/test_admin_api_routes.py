@@ -14,3 +14,12 @@ def test_v2_communication_routes_are_explicitly_registered():
     )
     for route in expected_routes:
         assert route in serverless
+
+
+def test_admin_membership_role_can_write_identity_memberships():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+    policy = serverless.split("          - PolicyName: admin-organizer-membership", 1)[1].split(
+        "          - PolicyName:", 1
+    )[0]
+
+    assert "- dynamodb:PutItem" in policy
