@@ -71,7 +71,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         auth = require_authenticated(event)
         if route == "GET /organizer/organizations":
-            return _response(200, _organizer_organizations(dynamodb, table, auth.subject), request_id)
+            return _response(200, _organizer_organizations(dynamodb, table, auth.subject, is_admin=auth.has_at_least("admin")), request_id)
         if route == "GET /organizer/credits":
             return _response(200, _credit_wallet(dynamodb, table, auth.subject, _query(event)), request_id)
         if route == "GET /organizer/credits/transactions":
@@ -584,29 +584,61 @@ def _inventory_summary(client: Any, table: str, listing: dict[str, Any]) -> dict
     return {"products": [{"productId": product.get("id"), "productName": product.get("name"), "variants": [{"variantId": variant.get("id"), "label": variant.get("label"), "stock": _integer(variant.get("stock"), "stock", 0), "sold": sold.get(variant.get("id"), 0)} for variant in product.get("variants", [])]} for product in catalog.get("products", [])]}
 
 
-def _organizer_organizations(client: Any, table: str, user_id: str) -> list[dict[str, Any]]:
-    memberships = list_user_organizations(client, identity_table_name=_required_environment("IDENTITY_TABLE_NAME"), user_id=user_id)
-    result = []
-    for membership in memberships:
-        profile = _get(client, table, organization_profile_key(membership["organizationId"])) or {}
-        organization_id = membership["organizationId"]
-        has_setup = all(_optional_text(profile, field) for field in ("organizationType", "city", "state"))
-        result.append({
-            "id": organization_id,
-            "name": _optional_text(profile, "name") or organization_id,
-            "organizationType": _optional_text(profile, "organizationType"),
-            "city": _optional_text(profile, "city"),
-            "state": _optional_text(profile, "state"),
-            "description": _optional_text(profile, "description"),
-            "website": _optional_text(profile, "website"),
-            "logoUrl": _optional_text(profile, "logoUrl"),
-            "status": _optional_text(profile, "status") or "active",
-            "onboardingStatus": "completed" if has_setup else "pending",
-            "allowDirectUpi": False,
-            "allowCashfree": False,
-            "paidVerificationStatus": "NOT_SUBMITTED",
-        })
-    return result
+def _organizer_organizations(client: Any, table: str, user_id: str, *, is_admin: bool = False) -> list[dict[str, Any]]:
+    if is_admin:
+        profiles = _scan_organization_profiles(client, table)
+    else:
+        memberships = list_user_organizations(client, identity_table_name=_required_environment("IDENTITY_TABLE_NAME"), user_id=user_id)
+        profiles = []
+        for membership in memberships:
+            organization_id = membership["organizationId"]
+            profile = _get(client, table, organization_profile_key(organization_id)) or {}
+            profile.setdefault("organizationId", {"S": organization_id})
+            profiles.append(profile)
+    return [_organizer_organization_view(profile) for profile in profiles if _optional_text(profile, "organizationId")]
+
+
+def _scan_organization_profiles(client: Any, table: str) -> list[dict[str, Any]]:
+    profiles: list[dict[str, Any]] = []
+    last_key = None
+    while len(profiles) < 5000:
+        kwargs: dict[str, Any] = {
+            "TableName": table,
+            "FilterExpression": "#entityType = :organization",
+            "ExpressionAttributeNames": {"#entityType": "entityType"},
+            "ExpressionAttributeValues": {":organization": {"S": "ORGANIZATION"}},
+            "Limit": min(1000, 5000 - len(profiles)),
+        }
+        if last_key:
+            kwargs["ExclusiveStartKey"] = last_key
+        response = client.scan(**kwargs)
+        items = response.get("Items") if isinstance(response, dict) else None
+        if isinstance(items, list):
+            profiles.extend(item for item in items if isinstance(item, dict) and _optional_text(item, "status") == "active")
+        last_key = response.get("LastEvaluatedKey") if isinstance(response, dict) else None
+        if not last_key:
+            break
+    return profiles
+
+
+def _organizer_organization_view(profile: dict[str, Any]) -> dict[str, Any]:
+    organization_id = _optional_text(profile, "organizationId") or ""
+    has_setup = all(_optional_text(profile, field) for field in ("organizationType", "city", "state"))
+    return {
+        "id": organization_id,
+        "name": _optional_text(profile, "name") or organization_id,
+        "organizationType": _optional_text(profile, "organizationType"),
+        "city": _optional_text(profile, "city"),
+        "state": _optional_text(profile, "state"),
+        "description": _optional_text(profile, "description"),
+        "website": _optional_text(profile, "website"),
+        "logoUrl": _optional_text(profile, "logoUrl"),
+        "status": _optional_text(profile, "status") or "active",
+        "onboardingStatus": "completed" if has_setup else "pending",
+        "allowDirectUpi": profile.get("allowDirectUpi", {}).get("BOOL") is True,
+        "allowCashfree": profile.get("allowCashfree", {}).get("BOOL") is True,
+        "paidVerificationStatus": _optional_text(profile, "paidVerificationStatus") or "NOT_SUBMITTED",
+    }
 
 
 def _organizer_list(client: Any, table: str, user_id: str) -> list[dict[str, Any]]:

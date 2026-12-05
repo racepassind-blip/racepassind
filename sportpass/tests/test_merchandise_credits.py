@@ -79,3 +79,65 @@ def test_organizer_credits_returns_existing_account_balance(monkeypatch):
             "configured": True,
         },
     }
+
+
+class _AdminOrganizationsDynamo:
+    def scan(self, **_kwargs):
+        return {
+            "Items": [
+                {
+                    "organizationId": _s("org-active"),
+                    "name": _s("Sportpass Events"),
+                    "status": _s("active"),
+                    "organizationType": _s("club"),
+                    "city": _s("Mysuru"),
+                    "state": _s("Karnataka"),
+                    "allowDirectUpi": {"BOOL": True},
+                    "paidVerificationStatus": _s("VERIFIED"),
+                },
+                {
+                    "organizationId": _s("org-pending"),
+                    "name": _s("Pending Events"),
+                    "status": _s("pending"),
+                },
+            ]
+        }
+
+
+def test_admin_organizer_options_include_active_profiles(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    dynamo = _AdminOrganizationsDynamo()
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamo))
+
+    response = handler(
+        {
+            "routeKey": "GET /organizer/organizations",
+            "requestContext": {
+                "requestId": "request-admin-organizations",
+                "authorizer": {
+                    "jwt": {"claims": {"sub": "admin-1", "groups": ["admin"]}}
+                },
+            },
+        },
+        object(),
+    )
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == [
+        {
+            "id": "org-active",
+            "name": "Sportpass Events",
+            "organizationType": "club",
+            "city": "Mysuru",
+            "state": "Karnataka",
+            "description": None,
+            "website": None,
+            "logoUrl": None,
+            "status": "active",
+            "onboardingStatus": "completed",
+            "allowDirectUpi": True,
+            "allowCashfree": False,
+            "paidVerificationStatus": "VERIFIED",
+        }
+    ]
