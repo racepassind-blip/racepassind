@@ -4,8 +4,6 @@ import json
 import sys
 import types
 
-from botocore.exceptions import ClientError
-
 from backend.api import admin
 from backend.persistence.keys import organization_profile_key, user_profile_key
 
@@ -16,6 +14,10 @@ def _key(key: dict[str, str]) -> tuple[tuple[str, str], ...]:
 
 def _text_item(values: dict[str, str]) -> dict[str, dict[str, str]]:
     return {name: {"S": value} for name, value in values.items()}
+
+
+class TransactionCanceledError(Exception):
+    response = {"Error": {"Code": "TransactionCanceledException", "Message": "conditional write lost a race"}}
 
 
 class FakeDynamo:
@@ -34,10 +36,7 @@ class FakeDynamo:
         update = kwargs["TransactItems"][2]["Update"]
         self.items[profile_key]["status"] = {"S": "active"}
         self.items[profile_key]["compatibilityJson"] = update["ExpressionAttributeValues"][":compatibility"]
-        raise ClientError(
-            {"Error": {"Code": "TransactionCanceledException", "Message": "conditional write lost a race"}},
-            "TransactWriteItems",
-        )
+        raise TransactionCanceledError()
 
 
 class FakeCognito:
