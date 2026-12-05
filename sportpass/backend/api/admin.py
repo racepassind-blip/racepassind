@@ -457,7 +457,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except ValueError as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
-        print(json.dumps({"event": "admin_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
+        print(json.dumps({"event": "admin_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error), "errorMessage": _aws_error_message(error)}))
         return _response(500, {"code": "internal_error", "message": "Unable to load the admin report"}, request_id)
 
 
@@ -2768,6 +2768,15 @@ def _aws_error_code(error: Exception) -> str:
         if isinstance(details, dict) and isinstance(details.get("Code"), str):
             return details["Code"]
     return type(error).__name__
+
+
+def _aws_error_message(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        details = response.get("Error")
+        if isinstance(details, dict) and isinstance(details.get("Message"), str):
+            return details["Message"][:400]
+    return ""
 
 
 def _text(item: dict[str, Any], name: str) -> str:
