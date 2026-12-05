@@ -82,6 +82,9 @@ def test_organizer_credits_returns_existing_account_balance(monkeypatch):
 
 
 class _AdminOrganizationsDynamo:
+    def admin_list_groups_for_user(self, **_kwargs):
+        return {"Groups": [{"GroupName": "admin"}]}
+
     def scan(self, **_kwargs):
         return {
             "Items": [
@@ -107,6 +110,7 @@ class _AdminOrganizationsDynamo:
 def test_admin_organizer_options_include_active_profiles(monkeypatch):
     monkeypatch.setenv("CORE_TABLE_NAME", "core")
     monkeypatch.setenv("IDENTITY_TABLE_NAME", "identity")
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool")
     dynamo = _AdminOrganizationsDynamo()
     monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamo))
 
@@ -116,7 +120,7 @@ def test_admin_organizer_options_include_active_profiles(monkeypatch):
             "requestContext": {
                 "requestId": "request-admin-organizations",
                 "authorizer": {
-                    "jwt": {"claims": {"sub": "admin-1", "groups": ["admin"]}}
+                    "jwt": {"claims": {"sub": "admin-1"}}
                 },
             },
         },

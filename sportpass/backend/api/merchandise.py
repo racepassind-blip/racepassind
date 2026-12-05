@@ -71,6 +71,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
         auth = require_authenticated(event)
         if route == "GET /organizer/organizations":
+            if not auth.roles:
+                auth = require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
             return _response(200, _organizer_organizations(dynamodb, table, auth.subject, is_admin=auth.has_at_least("admin")), request_id)
         if route == "GET /organizer/credits":
             return _response(200, _credit_wallet(dynamodb, table, auth.subject, _query(event)), request_id)
