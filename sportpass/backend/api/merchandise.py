@@ -21,6 +21,13 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import urlencode
 
+# Serverless v4 packages these pinned dependencies in a zip for Lambda. The
+# helper is absent in local tests, where dependencies are installed normally.
+try:
+    import unzip_requirements  # type: ignore[import-not-found,unused-ignore]
+except ModuleNotFoundError:
+    pass
+
 import qrcode
 
 from backend.api.auth import require_authenticated, require_organization_membership, require_privileged_admin
@@ -1207,6 +1214,13 @@ def _json_body(event: dict[str, Any]) -> dict[str, Any]:
 def _query(event: dict[str, Any]) -> dict[str, str]:
     raw = event.get("queryStringParameters")
     return {str(key): str(value) for key, value in raw.items() if value is not None} if isinstance(raw, dict) else {}
+
+
+def _query_integer(query: dict[str, str], name: str, minimum: int) -> int:
+    raw = query.get(name)
+    if raw is None:
+        return minimum
+    return _integer(raw, name, minimum)
 
 
 def _path(event: dict[str, Any], name: str) -> str:
