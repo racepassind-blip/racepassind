@@ -251,19 +251,33 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 raise ValueError("organizer application account is missing; request a new application")
             if action == "approve":
                 approval_action = _application_approval_update_action(application_id, profile, table, compatibility)
-                add_organizer_membership(
-                    client,
-                    client,
-                    cognito,
-                    identity_table_name=_required_environment("IDENTITY_TABLE_NAME"),
-                    core_table_name=table,
-                    user_pool_id=_required_environment("COGNITO_USER_POOL_ID"),
-                    organization_id=application_id,
-                    user_id=application_user_id,
-                    actor_id=_actor(event),
-                    idempotency_key=f"organizer-application-approve-{application_id}",
-                    additional_core_actions=[approval_action, notification_action],
-                )
+                try:
+                    add_organizer_membership(
+                        client,
+                        client,
+                        cognito,
+                        identity_table_name=_required_environment("IDENTITY_TABLE_NAME"),
+                        core_table_name=table,
+                        user_pool_id=_required_environment("COGNITO_USER_POOL_ID"),
+                        organization_id=application_id,
+                        user_id=application_user_id,
+                        actor_id=_actor(event),
+                        idempotency_key=f"organizer-application-approve-{application_id}",
+                        additional_core_actions=[approval_action, notification_action],
+                    )
+                except Exception as error:
+                    # Two admin clicks can race after both read the pending
+                    # profile. DynamoDB cancels the loser atomically, but the
+                    # approval did complete if the winner already committed.
+                    # Treat that safe state as an idempotent success.
+                    if _aws_error_code(error) == "TransactionCanceledException":
+                        completed = _get(client, table, organization_profile_key(application_id))
+                        if completed and _application_is_approved(completed):
+                            profile = completed
+                        else:
+                            raise
+                    else:
+                        raise
                 profile = _get(client, table, organization_profile_key(application_id)) or profile
             else:
                 client.transact_write_items(
@@ -443,7 +457,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except ValueError as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
-        print(json.dumps({"event": "admin_unexpected_error", "requestId": request_id, "errorType": type(error).__name__}))
+        print(json.dumps({"event": "admin_unexpected_error", "requestId": request_id, "errorType": type(error).__name__, "errorCode": _aws_error_code(error)}))
         return _response(500, {"code": "internal_error", "message": "Unable to load the admin report"}, request_id)
 
 
@@ -2533,6 +2547,10 @@ def _application_approval_update_action(organization_id: str, profile: dict[str,
             },
         }
     }
+
+
+def _application_is_approved(profile: dict[str, Any]) -> bool:
+    return _optional_text(profile, "status") == "active" and _compatibility(profile).get("applicationStatus") == "approved"
 
 
 def _application_decision_update_action(organization_id: str, profile: dict[str, Any], table: str, compatibility: dict[str, Any]) -> dict[str, Any]:
