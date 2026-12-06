@@ -70,6 +70,8 @@ provider:
       Ref: OperationsTable
     TICKETS_BUCKET:
       Ref: TicketBucket
+    EVENT_MEDIA_BUCKET:
+      Ref: EventMediaBucket
     MERCHANDISE_BUCKET:
       Ref: MerchandiseBucket
     VERIFICATION_BUCKET:
@@ -353,6 +355,11 @@ functions:
       - httpApi:
           method: PUT
           path: /organizer/events/{eventId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/banner
           authorizer:
             name: sportpassJwt
       - httpApi:
@@ -1860,6 +1867,17 @@ resources:
                     Fn::GetAtt:
                       - SportPassUserPool
                       - Arn
+          - PolicyName: event-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:PutObject
+                    - s3:GetObject
+                    - s3:DeleteObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [EventMediaBucket, Arn], '/*']]
           - PolicyName: event-logs
             PolicyDocument:
               Version: '2012-10-17'
@@ -2742,6 +2760,24 @@ resources:
       UpdateReplacePolicy: Retain
       Properties:
         BucketName: ${self:service}-${self:provider.stage}-tickets
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        VersioningConfiguration:
+          Status: Enabled
+
+    EventMediaBucket:
+      Type: AWS::S3::Bucket
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:service}-${self:provider.stage}-event-media
         BucketEncryption:
           ServerSideEncryptionConfiguration:
             - ServerSideEncryptionByDefault:

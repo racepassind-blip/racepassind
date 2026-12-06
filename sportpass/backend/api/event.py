@@ -7,6 +7,8 @@ import binascii
 import json
 import os
 import uuid
+from email import policy as email_policy
+from email.parser import BytesParser
 from typing import Any
 
 from backend.api.auth import require_authenticated, require_organization_membership
@@ -119,6 +121,51 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 draft=_compat_event_payload(_json_body(event)),
             )
             return _response(200, result, request_id)
+
+        if route == "POST /organizer/events/{eventId}/banner":
+            auth = _authenticated(event)
+            import boto3
+
+            dynamodb = boto3.client("dynamodb")
+            s3 = boto3.client("s3")
+            event_id = _path_value(event, "eventId")
+            organization_id, meta = _organizer_event_context(dynamodb, event_id=event_id, auth=auth)
+            content_type, extension, payload = _banner_upload(event)
+            bucket = _required_environment("EVENT_MEDIA_BUCKET")
+            key = f"events/{organization_id}/{event_id}/banner-{uuid.uuid4().hex}.{extension}"
+            previous_key = _compatibility_from_item(meta).get("bannerKey")
+            try:
+                s3.put_object(
+                    Bucket=bucket,
+                    Key=key,
+                    Body=payload,
+                    ContentType=content_type,
+                    ServerSideEncryption="AES256",
+                )
+                url = s3.generate_presigned_url(
+                    "get_object",
+                    Params={"Bucket": bucket, "Key": key},
+                    ExpiresIn=3600,
+                )
+                _patch_event_compatibility(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    meta=meta,
+                    updates={"bannerKey": key, "bannerUrl": url},
+                )
+            except Exception:
+                try:
+                    s3.delete_object(Bucket=bucket, Key=key)
+                except Exception:
+                    pass
+                raise
+            if isinstance(previous_key, str) and previous_key and previous_key != key:
+                try:
+                    s3.delete_object(Bucket=bucket, Key=previous_key)
+                except Exception as cleanup_error:
+                    print(json.dumps({"event": "event_banner_cleanup_failed", "requestId": request_id, **_safe_error_metadata(cleanup_error)}, sort_keys=True))
+            return _response(201, {"url": url}, request_id)
 
         if route == "POST /organizer/events/ai/rewrite-description":
             auth = _authenticated(event)
@@ -2509,6 +2556,49 @@ def _header(event: dict[str, Any], name: str) -> str:
         if isinstance(key, str) and key.lower() == name.lower():
             return _bounded_text(value, name, 16, 128)
     raise ValueError(f"{name} header is required")
+
+
+def _banner_upload(event: dict[str, Any]) -> tuple[str, str, bytes]:
+    headers = event.get("headers") if isinstance(event.get("headers"), dict) else {}
+    content_type = next(
+        (
+            str(value)
+            for key, value in headers.items()
+            if isinstance(key, str) and key.lower() == "content-type" and value
+        ),
+        "",
+    )
+    if not content_type.lower().startswith("multipart/form-data"):
+        raise ValueError("multipart banner upload is required")
+    raw = event.get("body")
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("banner upload is empty")
+    try:
+        payload = base64.b64decode(raw, validate=True) if event.get("isBase64Encoded") is True else raw.encode("utf-8")
+        message = BytesParser(policy=email_policy.default).parsebytes(
+            (f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n").encode("utf-8") + payload
+        )
+    except (ValueError, TypeError, UnicodeEncodeError) as error:
+        raise ValueError("banner upload is invalid") from error
+    extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+    for part in message.iter_attachments():
+        content_type = part.get_content_type()
+        payload = part.get_payload(decode=True)
+        if not part.get_filename() or not isinstance(payload, bytes):
+            continue
+        if content_type not in extensions:
+            raise ValueError("Only JPEG, PNG, and WebP banners are supported")
+        if len(payload) > 5 * 1024 * 1024:
+            raise ValueError("Banner must be 5 MB or smaller")
+        valid_signature = (
+            (content_type == "image/jpeg" and payload.startswith(b"\xff\xd8\xff"))
+            or (content_type == "image/png" and payload.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (content_type == "image/webp" and payload.startswith(b"RIFF") and payload[8:12] == b"WEBP")
+        )
+        if not valid_signature:
+            raise ValueError("Banner content does not match its declared type")
+        return content_type, extensions[content_type], payload
+    raise ValueError("A banner image is required")
 
 
 def _bounded_text(value: Any, name: str, minimum: int, maximum: int) -> str:

@@ -1195,7 +1195,7 @@ const OrganizerEventCreate = () => {
         refund_policy_text: refundPolicyEnabled && refundPolicyText.trim() ? refundPolicyText.trim() : null,
         address: address || null,
         whatsapp_group_url: whatsappGroupUrl.trim() || null,
-        banner_url: null,
+        banner_url: bannerUrl,
         categories: categories.map((category) => ({
           ...(eventId && category.persisted ? { id: category.id } : {}),
           name: isTrekking ? "Trekking" : category.name,
@@ -1258,7 +1258,10 @@ const OrganizerEventCreate = () => {
 
       const [, paymentResult] = await Promise.all([
         bannerFile
-          ? uploadFile(`/organizer/events/${savedEventId}/banner`, bannerFile)
+          ? uploadFile<{ url: string }>(`/organizer/events/${savedEventId}/banner`, bannerFile).then(({ url }) => {
+              setBannerUrl(url);
+              setBannerFile(null);
+            })
           : Promise.resolve(),
         hasPaidTickets && paymentCollectionMethod === "DIRECT_UPI" && upiId.trim() && payeeName.trim()
           ? apiRequest<{ paymentDestinationStatus: typeof paymentDestinationStatus }>(`/organizer/events/${savedEventId}/payment-settings`, {

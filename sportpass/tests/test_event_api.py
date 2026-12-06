@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from types import SimpleNamespace
 
 from backend.api import event as event_api
-from backend.api.event import _addon_summary, _route, _safe_error_metadata, handler
+from backend.api.event import _addon_summary, _banner_upload, _route, _safe_error_metadata, handler
 
 
 def test_public_event_collection_route_is_distinct_from_event_detail_route():
@@ -176,3 +177,32 @@ def test_provider_error_metadata_includes_first_actionable_reason_without_payloa
         "reason": "not authorized to perform: dynamodb:TransactWriteItems",
         "operation": "TransactWriteItems",
     }
+
+
+def test_banner_upload_accepts_base64_multipart_image():
+    boundary = "banner-boundary"
+    multipart = (
+        f"--{boundary}\r\n"
+        "Content-Disposition: form-data; name=\"file\"; filename=\"banner.png\"\r\n"
+        "Content-Type: image/png\r\n\r\n"
+    ).encode() + b"\x89PNG\r\n\x1a\n" + f"\r\n--{boundary}--\r\n".encode()
+
+    content_type, extension, payload = _banner_upload({
+        "headers": {"content-type": f"multipart/form-data; boundary={boundary}"},
+        "body": base64.b64encode(multipart).decode(),
+        "isBase64Encoded": True,
+    })
+
+    assert (content_type, extension) == ("image/png", "png")
+    assert payload.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_banner_upload_route_requires_authentication():
+    response = handler(
+        {
+            "routeKey": "POST /organizer/events/{eventId}/banner",
+            "pathParameters": {"eventId": "event-1"},
+            "requestContext": {"requestId": "request-1"},
+        },
+        object(),
+    )
