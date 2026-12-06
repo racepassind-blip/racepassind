@@ -986,7 +986,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except Exception as error:  # pragma: no cover - provider/runtime boundary
         if type(error).__name__ == "TransactionCanceledException":
             return _response(409, {"code": "event_changed", "message": "Event changed; retry the command"}, request_id)
-        print(json.dumps({"event": "event_unexpected_error", "requestId": request_id, "errorType": type(error).__name__}))
+        print(json.dumps({"event": "event_unexpected_error", "requestId": request_id, **_safe_error_metadata(error)}))
         return _response(500, {"code": "internal_error", "message": "Unable to process event request"}, request_id)
 
 
@@ -2555,6 +2555,21 @@ def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, EventUnavailable):
         return _response(409, {"code": "event_unavailable", "message": str(error)}, request_id)
     return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
+
+
+def _safe_error_metadata(error: Exception) -> dict[str, str]:
+    """Return non-sensitive provider details useful for correlating failures."""
+
+    metadata = {"errorType": type(error).__name__}
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        provider_error = response.get("Error")
+        if isinstance(provider_error, dict) and isinstance(provider_error.get("Code"), str):
+            metadata["errorCode"] = provider_error["Code"]
+    operation_name = getattr(error, "operation_name", None)
+    if isinstance(operation_name, str):
+        metadata["operation"] = operation_name
+    return metadata
 
 
 def _response(status_code: int, body: dict[str, Any], request_id: str) -> dict[str, Any]:
