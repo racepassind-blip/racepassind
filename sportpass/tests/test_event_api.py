@@ -5,7 +5,7 @@ import sys
 from types import SimpleNamespace
 
 from backend.api import event as event_api
-from backend.api.event import _addon_summary, _route, handler
+from backend.api.event import _addon_summary, _route, _safe_error_metadata, handler
 
 
 def test_public_event_collection_route_is_distinct_from_event_detail_route():
@@ -156,3 +156,23 @@ def test_event_authentication_resolves_omitted_cognito_groups(monkeypatch):
     })
 
     assert auth.has_role("admin")
+
+
+def test_provider_error_metadata_includes_first_actionable_reason_without_payload():
+    class ProviderError(Exception):
+        operation_name = "TransactWriteItems"
+        response = {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": "not authorized to perform: dynamodb:TransactWriteItems",
+            }
+        }
+
+    metadata = _safe_error_metadata(ProviderError())
+
+    assert metadata == {
+        "errorType": "ProviderError",
+        "errorCode": "AccessDeniedException",
+        "reason": "not authorized to perform: dynamodb:TransactWriteItems",
+        "operation": "TransactWriteItems",
+    }

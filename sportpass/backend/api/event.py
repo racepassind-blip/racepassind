@@ -984,9 +984,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except (ValueError, DomainError, PermissionError) as error:
         return _domain_error(error, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
+        log_context = {
+            "event": "event_unexpected_error",
+            "requestId": request_id,
+            "route": _safe_route(event),
+            "stage": os.environ.get("SPORTPASS_STAGE", "unknown"),
+            **_safe_error_metadata(error),
+        }
         if type(error).__name__ == "TransactionCanceledException":
+            log_context["event"] = "event_transaction_cancelled"
+            print(json.dumps(log_context, sort_keys=True))
             return _response(409, {"code": "event_changed", "message": "Event changed; retry the command"}, request_id)
-        print(json.dumps({"event": "event_unexpected_error", "requestId": request_id, **_safe_error_metadata(error)}))
+        print(json.dumps(log_context, sort_keys=True))
         return _response(500, {"code": "internal_error", "message": "Unable to process event request"}, request_id)
 
 
@@ -2564,12 +2573,35 @@ def _safe_error_metadata(error: Exception) -> dict[str, str]:
     response = getattr(error, "response", None)
     if isinstance(response, dict):
         provider_error = response.get("Error")
-        if isinstance(provider_error, dict) and isinstance(provider_error.get("Code"), str):
-            metadata["errorCode"] = provider_error["Code"]
+        if isinstance(provider_error, dict):
+            if isinstance(provider_error.get("Code"), str):
+                metadata["errorCode"] = provider_error["Code"]
+            if isinstance(provider_error.get("Message"), str):
+                metadata["reason"] = _log_text(provider_error["Message"])
+        cancellation_reasons = response.get("CancellationReasons")
+        if isinstance(cancellation_reasons, list):
+            codes = [
+                item.get("Code")
+                for item in cancellation_reasons
+                if isinstance(item, dict) and isinstance(item.get("Code"), str)
+            ]
+            if codes:
+                metadata["cancellationCodes"] = ",".join(codes[:10])
     operation_name = getattr(error, "operation_name", None)
     if isinstance(operation_name, str):
         metadata["operation"] = operation_name
     return metadata
+
+
+def _log_text(value: str) -> str:
+    return " ".join(value.split())[:300]
+
+
+def _safe_route(event: dict[str, Any]) -> str:
+    try:
+        return _route(event)
+    except Exception:
+        return "unknown"
 
 
 def _response(status_code: int, body: dict[str, Any], request_id: str) -> dict[str, Any]:
