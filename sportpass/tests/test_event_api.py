@@ -122,3 +122,32 @@ def test_event_payload_rejects_client_controlled_pricing_policy_fields():
 
     assert response["statusCode"] == 422
     assert json.loads(response["body"])["code"] == "invalid_request"
+
+
+def test_event_authorization_failures_do_not_masquerade_as_authentication_failures():
+    response = event_api._domain_error(PermissionError("organization membership is required"), "request-1")
+
+    assert response["statusCode"] == 403
+    assert json.loads(response["body"]) == {
+        "code": "access_denied",
+        "message": "organization membership is required",
+    }
+
+
+def test_event_authentication_resolves_omitted_cognito_groups(monkeypatch):
+    class CognitoGroups:
+        def admin_list_groups_for_user(self, **kwargs):
+            assert kwargs == {"UserPoolId": "pool-1", "Username": "admin@example.test"}
+            return {"Groups": [{"GroupName": "admin"}]}
+
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+    monkeypatch.setattr("boto3.client", lambda service: CognitoGroups() if service == "cognito-idp" else object())
+    auth = event_api._authenticated({
+        "requestContext": {
+            "authorizer": {
+                "jwt": {"claims": {"sub": "admin-1", "email": "admin@example.test"}},
+            },
+        },
+    })
+
+    assert auth.has_role("admin")

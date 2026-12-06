@@ -23,3 +23,11 @@ def test_admin_membership_role_can_write_identity_memberships():
     )[0]
 
     assert "- dynamodb:PutItem" in policy
+
+
+def test_event_api_role_can_resolve_cognito_groups_when_gateway_omits_them():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+    event_role = serverless.split("    EventApiRole:", 1)[1].split("    CheckInApiRole:", 1)[0]
+
+    assert "PolicyName: event-cognito-groups" in event_role
+    assert "- cognito-idp:AdminListGroupsForUser" in event_role

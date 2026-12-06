@@ -1846,6 +1846,17 @@ resources:
                               - CoreTable
                               - Arn
                           - /index/EventIndex
+          - PolicyName: event-cognito-groups
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminListGroupsForUser
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
           - PolicyName: event-logs
             PolicyDocument:
               Version: '2012-10-17'

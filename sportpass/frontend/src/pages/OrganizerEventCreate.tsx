@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { apiRequest, uploadFile } from "@/lib/api";
+import { buildEventCreateRequest, getEventCreateIdempotencyKey } from "@/lib/eventCreateRequest";
 import type { AddonDefinition, EventAddonConfig, EventFieldConfig, ParticipantFieldConfig, ParticipantFieldType } from "@/data/mockEvents";
 import { TeamFieldEditor, DEFAULT_MAIN_REGISTRANT_FIELDS, DEFAULT_PARTICIPANT_FIELDS, type TeamFieldEditorItem } from "@/components/TeamFieldEditor";
 import { getSportConfig, sportOptions, normalizeSport, eventSupportsWaiver, eventSupportsPickupPoints, meetingPointLabel } from "@/data/sportConfig";
@@ -271,6 +272,8 @@ const OrganizerEventCreate = () => {
   const savingRef = useRef(false);
   // Track the ID of an event created in this session so repeated saves use PUT, not POST
   const createdEventIdRef = useRef<string | null>(null);
+  // Keep retries of the initial POST tied to the same durable command.
+  const createEventIdempotencyKeyRef = useRef<string | null>(null);
   const [organizationId, setOrganizationId] = useState("");
   const [organizationOptions, setOrganizationOptions] = useState<OrganizerOrganizationOption[]>([]);
   const [organizationsLoading, setOrganizationsLoading] = useState(!eventId);
@@ -1217,15 +1220,20 @@ const OrganizerEventCreate = () => {
         })),
       };
       const effectiveEventId = eventId ?? createdEventIdRef.current;
-      const saved = effectiveEventId
-        ? await apiRequest<{ id: string }>(`/organizer/events/${effectiveEventId}`, {
-            method: "PUT",
-            body: JSON.stringify(eventPayload),
-          })
-        : await apiRequest<{ id: string }>("/organizer/events", {
-            method: "POST",
-            body: JSON.stringify({ organization_id: organizationId, ...eventPayload }),
-          });
+      let saved: { id: string };
+      if (effectiveEventId) {
+        saved = await apiRequest<{ id: string }>(`/organizer/events/${effectiveEventId}`, {
+          method: "PUT",
+          body: JSON.stringify(eventPayload),
+        });
+      } else {
+        const idempotencyKey = getEventCreateIdempotencyKey(createEventIdempotencyKeyRef.current);
+        createEventIdempotencyKeyRef.current = idempotencyKey;
+        saved = await apiRequest<{ id: string }>(
+          "/organizer/events",
+          buildEventCreateRequest({ organization_id: organizationId, ...eventPayload }, idempotencyKey),
+        );
+      }
       const savedEventId = effectiveEventId ?? saved.id;
       // Remember the created ID so any repeat save in this session uses PUT
       if (!eventId && !createdEventIdRef.current) {
@@ -1371,9 +1379,9 @@ const OrganizerEventCreate = () => {
               <div className="sm:col-span-2 rounded-xl border border-border/70 bg-muted/20 p-4"><h3 className="font-semibold">Location</h3><p className="mt-1 text-sm text-muted-foreground">Tell participants exactly where the event takes place.</p></div>
               <div className="space-y-2 sm:col-span-2"><Label>Venue or location *</Label><Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Event venue and city" /></div>
               <div className="space-y-2 sm:col-span-2"><Label>Address</Label><Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street address (optional)" /></div>
-              <div className="space-y-2"><Label>State</Label><Select value={state || undefined} onValueChange={(value) => { setState(value); setDistrict(""); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder="Select state" /></SelectTrigger><SelectContent>{INDIA_STATES.map((stateOption) => <SelectItem key={stateOption} value={stateOption}>{stateOption}</SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-2"><Label>District</Label><Select value={district || undefined} disabled={!state} onValueChange={(value) => { setDistrict(value); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder={state ? "Select district" : "Select state first"} /></SelectTrigger><SelectContent>{legacyDistrict && !districts.includes(legacyDistrict) && <SelectItem value={legacyDistrict}>Existing value: {legacyDistrict}</SelectItem>}{districts.map((districtOption) => <SelectItem key={districtOption} value={districtOption}>{districtOption}</SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-2"><Label>City / town</Label><Select value={city || undefined} disabled={!district} onValueChange={setCity}><SelectTrigger><SelectValue placeholder={district ? "Select city or town" : "Select district first"} /></SelectTrigger><SelectContent>{cities.map((cityOption) => <SelectItem key={cityOption} value={cityOption}>{cityOption}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-2"><Label>State</Label><Select value={state} onValueChange={(value) => { setState(value); setDistrict(""); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder="Select state" /></SelectTrigger><SelectContent>{INDIA_STATES.map((stateOption) => <SelectItem key={stateOption} value={stateOption}>{stateOption}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-2"><Label>District</Label><Select value={district} disabled={!state} onValueChange={(value) => { setDistrict(value); setLegacyDistrict(""); setCity(""); }}><SelectTrigger><SelectValue placeholder={state ? "Select district" : "Select state first"} /></SelectTrigger><SelectContent>{legacyDistrict && !districts.includes(legacyDistrict) && <SelectItem value={legacyDistrict}>Existing value: {legacyDistrict}</SelectItem>}{districts.map((districtOption) => <SelectItem key={districtOption} value={districtOption}>{districtOption}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-2"><Label>City / town</Label><Select value={city} disabled={!district} onValueChange={setCity}><SelectTrigger><SelectValue placeholder={district ? "Select city or town" : "Select district first"} /></SelectTrigger><SelectContent>{cities.map((cityOption) => <SelectItem key={cityOption} value={cityOption}>{cityOption}</SelectItem>)}</SelectContent></Select></div>
               {import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim() && <div className="space-y-2 sm:col-span-2"><Label>Pin location on Google Maps</Label><LocationPicker latitude={latitude} longitude={longitude} onChange={(coordinates) => { setLatitude(coordinates?.latitude ?? null); setLongitude(coordinates?.longitude ?? null); }} /></div>}
               <div className="space-y-2 sm:col-span-2"><Label>WhatsApp community link (optional)</Label><Input type="url" value={whatsappGroupUrl} onChange={(e) => setWhatsappGroupUrl(e.target.value)} placeholder="https://chat.whatsapp.com/your-invite-link" /><p className="text-xs text-muted-foreground">Confirmed participants can join this event group after their ticket is generated.</p></div>
               <div className="space-y-2 sm:col-span-2"><Label htmlFor="event-banner">Event banner (optional)</Label><Input id="event-banner" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = validateImageFile(event.target.files?.[0], "Event banner"); setBannerFile(file); if (!file) event.currentTarget.value = ""; }} /><p className="text-xs text-muted-foreground">PNG, JPEG, or WebP. Maximum size: {formatFileSize(MAX_IMAGE_BYTES)}.</p>{bannerFile && <p className="text-xs text-muted-foreground">Selected: {bannerFile.name} ({formatFileSize(bannerFile.size)})</p>}{bannerUrl && <img src={bannerUrl} alt="Current event banner" className="h-32 w-full rounded-lg border object-cover" />}</div>

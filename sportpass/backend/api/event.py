@@ -31,6 +31,17 @@ from backend.persistence.registration_roster_service import list_event_registrat
 from backend.persistence.organization_service import list_user_organizations
 
 
+def _authenticated(event: dict[str, Any]):
+    """Resolve API Gateway claims and fall back to Cognito groups when needed."""
+
+    auth = require_authenticated(event)
+    if auth.roles:
+        return auth
+    import boto3
+
+    return require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = _request_id(event, context)
     try:
@@ -52,7 +63,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # still resolve every organization through the authenticated Cognito
         # subject and delegate writes to the same V2 event transaction.
         if route == "GET /organizer/events":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -73,7 +84,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, [_compat_event_view(item) for item in events], request_id)
 
         if route in {"GET /organizer/events/{eventId}", "PUT /organizer/events/{eventId}"}:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -110,7 +121,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, result, request_id)
 
         if route == "POST /organizer/events/ai/rewrite-description":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             body = _json_body(event)
@@ -128,7 +139,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, {"description": description, "used_original": True}, request_id)
 
         if route == "GET /organizer/event-options":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -153,7 +164,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, options, request_id)
 
         if route == "POST /organizer/events":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             body = _json_body(event)
             organization_id = _bounded_text(body.get("organization_id"), "organization_id", 1, 160)
             import boto3
@@ -180,7 +191,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200 if result.reused_idempotent_result else 201, {"id": result.event_id, **_event_result(result)}, request_id)
 
         if route == "POST /organizer/events/{eventId}/publish":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -210,7 +221,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200 if result.reused_idempotent_result else 202, _event_result(result), request_id)
 
         if route == "GET /organizer/events/{eventId}/dashboard":
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -250,7 +261,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "GET /organizer/events/{eventId}/addons.csv",
             "POST /organizer/events/{eventId}/addons/ai-summary",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -356,7 +367,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "PUT /organizer/events/{eventId}/checkpoints/{checkpointId}",
             "DELETE /organizer/events/{eventId}/checkpoints/{checkpointId}",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -486,7 +497,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "GET /organizer/events/{eventId}/allocations/history",
             "GET /organizer/events/{eventId}/allocations/sport-config",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -601,7 +612,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "POST /organizer/events/{eventId}/race-results/publish",
             "POST /organizer/events/{eventId}/race-results/unpublish",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -688,7 +699,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "PUT /organizer/events/{eventId}/matches/{matchId}/result-approval",
             "GET /organizer/events/{eventId}/categories/{categoryId}/standings",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -865,7 +876,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "DELETE /organizer/events/{eventId}/announcements/{announcementId}",
             "POST /organizer/events/{eventId}/announcements/{announcementId}/broadcast-email",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -917,7 +928,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(200, item, request_id)
 
-        auth = require_authenticated(event)
+        auth = _authenticated(event)
         organization_id = _path_value(event, "organizationId")
         draft = _event_payload(_json_body(event)) if route == "POST /organizations/{organizationId}/events" else None
         import boto3
@@ -2534,7 +2545,9 @@ def _required_environment(name: str) -> str:
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, PermissionError):
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     if isinstance(error, IdempotencyConflict):
         return _response(409, {"code": "idempotency_conflict", "message": str(error)}, request_id)
     if isinstance(error, EventConflict):
