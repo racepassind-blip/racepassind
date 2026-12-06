@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
+from types import SimpleNamespace
 
+from backend.api import event as event_api
 from backend.api.event import _addon_summary, _route, handler
 
 
@@ -141,7 +144,9 @@ def test_event_authentication_resolves_omitted_cognito_groups(monkeypatch):
             return {"Groups": [{"GroupName": "admin"}]}
 
     monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
-    monkeypatch.setattr("boto3.client", lambda service: CognitoGroups() if service == "cognito-idp" else object())
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(
+        client=lambda service: CognitoGroups() if service == "cognito-idp" else object(),
+    ))
     auth = event_api._authenticated({
         "requestContext": {
             "authorizer": {
