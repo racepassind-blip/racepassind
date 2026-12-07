@@ -23,6 +23,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { useAuth } from "@/contexts/AuthContext";
+import { useOrganizerEvents } from "@/hooks/useEvents";
 import { apiRequest } from "@/lib/api";
 
 interface RefundRecord {
@@ -722,9 +724,11 @@ function RefundDetailDrawer({ refund, onClose }: { refund: RefundRecord; onClose
 const OrganizerRefunds = ({ embedded = false }: { embedded?: boolean }) => {
   const [refundDates, setRefundDates] = useState(emptyRefundDates);
   const { eventId: pathEventId } = useParams<{ eventId?: string }>();
+  const { user } = useAuth();
+  const { data: organizerEvents = [] } = useOrganizerEvents(user?.role);
   const [searchParams, setSearchParams] = useSearchParams();
   const [refunds, setRefunds] = useState<RefundRecord[]>([]);
-  const [events, setEvents] = useState<EventOption[]>([]);
+  const events: EventOption[] = organizerEvents.map((event) => ({ id: event.id, name: event.name }));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") ?? "all");
@@ -738,12 +742,6 @@ const OrganizerRefunds = ({ embedded = false }: { embedded?: boolean }) => {
   const [markSentTarget, setMarkSentTarget] = useState<RefundRecord | null>(null);
   const [detailTarget, setDetailTarget] = useState<RefundRecord | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
-
-  useEffect(() => {
-    void apiRequest<EventOption[]>("/organizer/events")
-      .then(setEvents)
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams();

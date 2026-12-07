@@ -16,20 +16,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api";
 import { scrollToTop } from "@/lib/scroll";
-import type { OrganizerVisibility } from "@/hooks/useEvents";
-import { useRegistrationRefund } from "@/hooks/useEvents";
+import { useAuth } from "@/contexts/AuthContext";
+import type { OrganizerEvent, OrganizerVisibility } from "@/hooks/useEvents";
+import { useOrganizerEvents, useRegistrationRefund } from "@/hooks/useEvents";
 import { meetingPointLabel } from "@/data/sportConfig";
 
-interface OrganizerEventOption {
-  id: string;
-  name: string;
-  categories: Array<{
-    id: string;
-    name: string;
-    tickets: Array<{ id: string; name: string }>;
-  }>;
-  addonConfig?: { addons?: Array<{ id: string; name: string; type?: string; price_paise?: number }> } | null;
-}
+type OrganizerEventOption = Pick<OrganizerEvent, "id" | "name" | "categories" | "addonConfig">;
 
 const PICKUP_POINT_FIELD_ID = "pickup_point_id";
 
@@ -133,7 +125,7 @@ interface RegistrationPage {
   items: OrganizerRegistration[];
   nextCursor: string | null;
   hasMore: boolean;
-  visibility: OrganizerVisibility;
+  visibility: OrganizerVisibility | null;
 }
 
 const EMPTY_FILTERS: RegistrationFilters = {
@@ -688,9 +680,11 @@ function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, picku
 const OrganizerRegistrations = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { user } = useAuth();
+  const organizerEventsQuery = useOrganizerEvents(user?.role);
   const eventIdFromUrl = searchParams.get("event_id") ?? "";
   const eventScoped = Boolean(eventIdFromUrl);
-  const [events, setEvents] = useState<OrganizerEventOption[]>([]);
+  const events = useMemo<OrganizerEventOption[]>(() => organizerEventsQuery.data ?? [], [organizerEventsQuery.data]);
   const [filters, setFilters] = useState<RegistrationFilters>(() => ({
     ...EMPTY_FILTERS,
     eventId: eventIdFromUrl,
@@ -708,9 +702,7 @@ const OrganizerRegistrations = () => {
   const [registrations, setRegistrations] = useState<OrganizerRegistration[]>([]);
   const [visibility, setVisibility] = useState<OrganizerVisibility | null>(null);
   const [loading, setLoading] = useState(true);
-  const [eventsLoading, setEventsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [eventsError, setEventsError] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [cursorHistory, setCursorHistory] = useState<string[]>([]);
@@ -734,22 +726,19 @@ const OrganizerRegistrations = () => {
   const [pickupSummaryData, setPickupSummaryData] = useState<PickupSummaryResponse | null>(null);
   const [pickupFilter, setPickupFilter] = useState("all");
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setEventsLoading(true);
-    void apiRequest<OrganizerEventOption[]>("/organizer/events", { signal: controller.signal })
-      .then(setEvents)
-      .catch((loadError) => {
-        if (!controller.signal.aborted) setEventsError(loadError instanceof Error ? loadError.message : "Could not load events");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setEventsLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
+  const eventsLoading = organizerEventsQuery.isLoading;
+  const eventsError = organizerEventsQuery.error instanceof Error
+    ? organizerEventsQuery.error.message
+    : organizerEventsQuery.isError
+      ? "Could not load events"
+      : null;
 
   useEffect(() => {
     const controller = new AbortController();
+    if (!user || (user.role === "admin" && !filters.eventId && !organizerEventsQuery.isSuccess)) {
+      setLoading(false);
+      return () => controller.abort();
+    }
     const params = new URLSearchParams({ page_size: "50", status: filters.status });
     if (cursor) params.set("cursor", cursor);
     if (filters.eventId) params.set("event_id", filters.eventId);
@@ -766,7 +755,30 @@ const OrganizerRegistrations = () => {
 
     setLoading(true);
     setError(null);
-    void apiRequest<RegistrationPage>(`/organizer/registrations?${params.toString()}`, { signal: controller.signal })
+    const requestPage = async (): Promise<RegistrationPage> => {
+      if (user.role !== "admin" || filters.eventId) {
+        return apiRequest<RegistrationPage>(`/organizer/registrations?${params.toString()}`, { signal: controller.signal });
+      }
+
+      const pages = await Promise.all(events.map((event) => {
+        const scopedParams = new URLSearchParams(params);
+        scopedParams.set("event_id", event.id);
+        scopedParams.set("limit", "100");
+        scopedParams.delete("cursor");
+        return apiRequest<RegistrationPage>(`/organizer/registrations?${scopedParams.toString()}`, { signal: controller.signal });
+      }));
+      const items = pages
+        .flatMap((page) => page.items)
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+      return {
+        items: items.slice(0, 50),
+        nextCursor: null,
+        hasMore: items.length > 50,
+        visibility: pages.find((page) => page.visibility)?.visibility ?? null,
+      };
+    };
+
+    void requestPage()
       .then((page) => {
         setRegistrations(page.items);
         setVisibility(page.visibility);
@@ -779,7 +791,7 @@ const OrganizerRegistrations = () => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [cursor, filters, pickupFilter, refreshNonce]);
+  }, [cursor, filters, pickupFilter, refreshNonce, user, events, organizerEventsQuery.isSuccess]);
 
   // Load the selected event's pickup-points config (id -> name) for the
   // client-side pickup column/filter/summary. Cleared when no single event is scoped.

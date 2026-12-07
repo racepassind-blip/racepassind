@@ -1530,6 +1530,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:Query
                   Resource:
                     Fn::GetAtt:
                       - IdentityTable
@@ -1844,6 +1845,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:Query
                   Resource:
                     Fn::GetAtt:
                       - IdentityTable

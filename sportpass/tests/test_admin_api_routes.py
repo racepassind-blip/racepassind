@@ -40,3 +40,23 @@ def test_event_api_role_can_batch_read_participant_snapshots():
 
     assert "Fn::GetAtt:" in batch_read
     assert "- CoreTable" in batch_read
+
+
+def test_roster_roles_can_query_identity_memberships():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+
+    event_role = serverless.split("    EventApiRole:", 1)[1].split("    CheckInApiRole:", 1)[0]
+    event_identity = event_role.split("          - PolicyName: event-identity-access", 1)[1].split(
+        "          - PolicyName:", 1
+    )[0]
+    organizer_role = serverless.split("    OrganizerRegistrationApiRole:", 1)[1].split(
+        "    ProfileApiRole:", 1
+    )[0]
+    organizer_identity = organizer_role.split("          - PolicyName: organizer-roster-identity-read", 1)[1].split(
+        "          - PolicyName:", 1
+    )[0]
+
+    assert "- dynamodb:GetItem" in event_identity
+    assert "- dynamodb:Query" in event_identity
+    assert "- dynamodb:GetItem" in organizer_identity
+    assert "- dynamodb:Query" in organizer_identity

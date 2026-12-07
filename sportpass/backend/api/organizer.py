@@ -497,8 +497,23 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except (ValueError, DomainError, PermissionError) as error:
         return _domain_error(error, request_id)
     except Exception as error:  # pragma: no cover - AWS/runtime boundary
-        print(json.dumps({"event": "organizer_roster_unexpected_error", "requestId": request_id, "errorType": type(error).__name__}))
-        return _response(500, {"code": "internal_error", "message": "Unable to load event registrations"}, request_id)
+        log_context = {
+            "event": "organizer_roster_unexpected_error",
+            "requestId": request_id,
+            "route": _safe_route(event),
+            "stage": os.environ.get("SPORTPASS_STAGE", "unknown"),
+            **_safe_error_metadata(error),
+        }
+        print(json.dumps(log_context, sort_keys=True))
+        response_body: dict[str, Any] = {
+            "code": "internal_error",
+            "message": "Unable to load event registrations",
+        }
+        if os.environ.get("SPORTPASS_STAGE", "").lower() != "prod":
+            for key in ("errorCode", "reason", "operation"):
+                if isinstance(log_context.get(key), str):
+                    response_body[key] = log_context[key]
+        return _response(500, response_body, request_id)
 
 
 def _limit(event: dict[str, Any]) -> int:
@@ -1691,6 +1706,48 @@ def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, RegistrationUnavailable):
         return _response(409, {"code": "roster_unavailable", "message": str(error)}, request_id)
     return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
+
+
+def _safe_error_metadata(error: Exception) -> dict[str, str]:
+    """Return bounded provider details without logging request payloads or secrets."""
+
+    metadata = {"errorType": type(error).__name__}
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        provider_error = response.get("Error")
+        if isinstance(provider_error, dict):
+            if isinstance(provider_error.get("Code"), str):
+                metadata["errorCode"] = provider_error["Code"]
+            if isinstance(provider_error.get("Message"), str):
+                metadata["reason"] = _log_text(provider_error["Message"])
+        cancellation_reasons = response.get("CancellationReasons")
+        if isinstance(cancellation_reasons, list):
+            codes = [
+                item.get("Code")
+                for item in cancellation_reasons
+                if isinstance(item, dict) and isinstance(item.get("Code"), str)
+            ]
+            if codes:
+                metadata["cancellationCodes"] = ",".join(codes[:10])
+    operation_name = getattr(error, "operation_name", None)
+    if isinstance(operation_name, str):
+        metadata["operation"] = operation_name
+    if "reason" not in metadata:
+        reason = str(error).strip()
+        if reason:
+            metadata["reason"] = _log_text(reason)
+    return metadata
+
+
+def _log_text(value: str) -> str:
+    return " ".join(value.split())[:300]
+
+
+def _safe_route(event: dict[str, Any]) -> str:
+    try:
+        return _route(event)
+    except Exception:
+        return "unknown"
 
 
 def _response(status_code: int, body: dict[str, Any], request_id: str) -> dict[str, Any]:
