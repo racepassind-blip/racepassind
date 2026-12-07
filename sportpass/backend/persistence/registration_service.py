@@ -21,6 +21,7 @@ from .keys import (
     ticket_inventory_key,
     ticket_meta_key,
 )
+from .guest_registration_service import derive_guest_credentials
 from .registration_transaction import (
     ParticipantSnapshot,
     RegistrationTransactionInput,
@@ -44,6 +45,8 @@ class RegistrationResult:
     currency: str
     reused_idempotent_result: bool = False
     status: str = "pending_payment"
+    confirmation_token: str | None = None
+    claim_code: str | None = None
 
 
 def create_registration(
@@ -60,6 +63,8 @@ def create_registration(
     now_epoch: int | None = None,
     addons_subtotal_paise: int = 0,
     allow_closed_registration: bool = False,
+    owner_type: str = "account",
+    guest_credential_secret: bytes | None = None,
 ) -> RegistrationResult:
     """Create one individual registration with an atomic inventory hold.
 
@@ -76,7 +81,7 @@ def create_registration(
     if existing is not None:
         if _required_text(existing, "payloadDigest") != payload_digest:
             raise IdempotencyConflict("idempotency key was reused with a different request")
-        return RegistrationResult(
+        existing_result = RegistrationResult(
             registration_id=_required_text(existing, "resultId"),
             order_id=_required_text(existing, "resultOrderId"),
             participant_payable_paise=_required_number(existing, "participantPayablePaise"),
@@ -84,6 +89,22 @@ def create_registration(
             reused_idempotent_result=True,
             status=_optional_text(existing, "resultStatus", "pending_payment"),
         )
+        if owner_type == "guest":
+            credentials = derive_guest_credentials(
+                secret=guest_credential_secret or b"",
+                registration_id=existing_result.registration_id,
+                idempotency_key=idempotency_key,
+                now_epoch=now,
+            )
+            return RegistrationResult(
+                **{field: getattr(existing_result, field) for field in (
+                    "registration_id", "order_id", "participant_payable_paise", "currency",
+                    "reused_idempotent_result", "status",
+                )},
+                confirmation_token=credentials.confirmation_token,
+                claim_code=credentials.claim_code,
+            )
+        return existing_result
 
     event = _get_required(client, core_table_name, event_meta_key(org_id, event_id))
     ticket = _get_required(client, core_table_name, ticket_meta_key(org_id, event_id, ticket_id))
@@ -131,6 +152,14 @@ def create_registration(
 
     registration_id = uuid.uuid4().hex
     order_id = uuid.uuid4().hex
+    guest_credentials = None
+    if owner_type == "guest":
+        guest_credentials = derive_guest_credentials(
+            secret=guest_credential_secret or b"",
+            registration_id=registration_id,
+            idempotency_key=idempotency_key,
+            now_epoch=now,
+        )
     transaction = build_registration_transaction(
         RegistrationTransactionInput(
             org_id=org_id,
@@ -160,6 +189,11 @@ def create_registration(
             refund_percentage=_optional_number_or_none(event, "refundPercentage"),
             platform_fee_refundable=_optional_bool(event, "platformFeeRefundable", False),
             allow_closed_registration=allow_closed_registration,
+            owner_type=owner_type,
+            confirmation_token_hash=guest_credentials.confirmation_token_hash if guest_credentials else None,
+            confirmation_token_expires_at_epoch=guest_credentials.expires_at_epoch if guest_credentials else None,
+            claim_code_hash=guest_credentials.claim_code_hash if guest_credentials else None,
+            claim_code_expires_at_epoch=guest_credentials.expires_at_epoch if guest_credentials else None,
         )
     )
     client.transact_write_items(
@@ -171,6 +205,8 @@ def create_registration(
         participant_payable_paise=reservation.pricing.participant_payable_paise,
         currency=currency,
         status="confirmed" if reservation.pricing.participant_payable_paise == 0 else "pending_payment",
+        confirmation_token=guest_credentials.confirmation_token if guest_credentials else None,
+        claim_code=guest_credentials.claim_code if guest_credentials else None,
     )
 
 

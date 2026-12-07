@@ -7,6 +7,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import issued_ticket_key, order_meta_key, registration_lookup_key, registration_meta_key
+from .guest_registration_service import get_guest_records
 
 
 class TicketAccessClient(Protocol):
@@ -35,6 +36,47 @@ def get_ticket_access(
     order = _get(client, core_table_name, order_meta_key(org_id, _text(lookup, "orderId")))
     ticket = _get(client, core_table_name, issued_ticket_key(org_id, registration_id))
     if registration is None or order is None or ticket is None:
+        raise RegistrationUnavailable("ticket is still being prepared")
+    if _text(registration, "status") != "confirmed" or _text(ticket, "status") != "ready":
+        raise RegistrationUnavailable("ticket is not available")
+    object_key = _text(ticket, "objectKey")
+    download_url = object_client.generate_presigned_url(
+        ClientMethod="get_object",
+        Params={"Bucket": ticket_bucket, "Key": object_key},
+        ExpiresIn=url_expiration_seconds,
+    )
+    return {
+        "registrationId": registration_id,
+        "ticketId": _text(ticket, "ticketId"),
+        "orderId": _text(order, "orderId"),
+        "status": _text(ticket, "status"),
+        "issuedAtEpoch": _number(ticket, "issuedAtEpoch"),
+        "downloadUrl": download_url,
+        "downloadUrlExpiresInSeconds": url_expiration_seconds,
+    }
+
+
+def get_guest_ticket_access(
+    client: TicketAccessClient,
+    object_client: TicketObjectClient,
+    *,
+    core_table_name: str,
+    ticket_bucket: str,
+    registration_id: str,
+    confirmation_token: str,
+    url_expiration_seconds: int = 300,
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    lookup, registration, order = get_guest_records(
+        client,
+        core_table_name=core_table_name,
+        registration_id=registration_id,
+        confirmation_token=confirmation_token,
+        now_epoch=now_epoch,
+    )
+    org_id = _text(lookup, "orgId")
+    ticket = _get(client, core_table_name, issued_ticket_key(org_id, registration_id))
+    if ticket is None:
         raise RegistrationUnavailable("ticket is still being prepared")
     if _text(registration, "status") != "confirmed" or _text(ticket, "status") != "ready":
         raise RegistrationUnavailable("ticket is not available")

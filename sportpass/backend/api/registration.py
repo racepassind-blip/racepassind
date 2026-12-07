@@ -23,6 +23,7 @@ from backend.persistence.keys import event_lookup_key, event_meta_key, order_met
 from backend.persistence.cancellation_service import canonical_cancellation_digest, cancel_registration
 from backend.persistence.registration_status_service import get_registration_status
 from backend.persistence.waitlist_service import join_waitlist, resolve_offer
+from backend.persistence.guest_registration_service import claim_guest_registration, get_guest_status, guest_owner_id
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -59,6 +60,84 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 raise ValueError("body must contain only token")
             token = _bounded_text(body.get("token"), "token", 40, 200)
             return _response(200, resolve_offer(boto3.client("dynamodb"), table=_required_environment("CORE_TABLE_NAME"), token=token), request_id)
+
+        if route == "POST /guest/events/{eventId}/registrations":
+            body = _json_body(event)
+            if "participants" not in body:
+                raise ValueError("guest checkout requires an individual participant")
+            if not isinstance(body.get("participants"), list) or len(body["participants"]) != 1:
+                raise ValueError("guest checkout supports one participant")
+            event_id = _path_value(event, "eventId")
+            dynamodb = boto3.client("dynamodb")
+            ticket_id, participant_snapshots, addons_subtotal_paise = _registration_group_payload(
+                dynamodb,
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                event_id=event_id,
+                body=body,
+            )
+            idempotency_key = _header(event, "idempotency-key")
+            result = create_registration(
+                dynamodb,
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                event_id=event_id,
+                ticket_id=ticket_id,
+                caller_id=guest_owner_id(idempotency_key),
+                idempotency_key=idempotency_key,
+                payload_digest=canonical_payload_digest(
+                    event_id=event_id,
+                    ticket_id=ticket_id,
+                    participant=participant_snapshots[0],
+                    participants=participant_snapshots,
+                    addons_subtotal_paise=addons_subtotal_paise,
+                ),
+                participant=participant_snapshots[0],
+                participants=participant_snapshots,
+                addons_subtotal_paise=addons_subtotal_paise,
+                owner_type="guest",
+                guest_credential_secret=_required_environment("GUEST_CREDENTIAL_KEY").encode("utf-8"),
+            )
+            return _response(
+                200 if result.reused_idempotent_result else 201,
+                {
+                    "registrationId": result.registration_id,
+                    "orderId": result.order_id,
+                    "status": result.status,
+                    "paymentStatus": "free" if result.status == "confirmed" else "pending",
+                    "participantPayablePaise": result.participant_payable_paise,
+                    "currency": result.currency,
+                    "confirmationToken": result.confirmation_token,
+                    "claimCode": result.claim_code,
+                },
+                request_id,
+            )
+
+        if route == "POST /guest/registrations/{registrationId}/status":
+            body = _json_body(event)
+            if set(body) != {"confirmationToken"}:
+                raise ValueError("body must contain only confirmationToken")
+            status = get_guest_status(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                registration_id=_path_value(event, "registrationId"),
+                confirmation_token=_bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200),
+            )
+            return _response(200, status, request_id)
+
+        if route == "POST /guest/registrations/{registrationId}/ticket":
+            body = _json_body(event)
+            if set(body) != {"confirmationToken"}:
+                raise ValueError("body must contain only confirmationToken")
+            from backend.persistence.ticket_service import get_guest_ticket_access
+
+            ticket = get_guest_ticket_access(
+                boto3.client("dynamodb"),
+                boto3.client("s3"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                ticket_bucket=_required_environment("TICKETS_BUCKET"),
+                registration_id=_path_value(event, "registrationId"),
+                confirmation_token=_bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200),
+            )
+            return _response(200, ticket, request_id)
 
         caller_id = require_authenticated(event).subject
         if route == "GET /participant/announcements":
@@ -158,6 +237,26 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 ExpressionAttributeValues={":now": {"N": str(confirmed_at)}, ":refund": {"S": refund_id}, ":confirmed": {"S": "confirmed"}},
             )
             return _response(200, {"id": refund_id, "status": "REFUNDED", "confirmedAt": _iso_timestamp(confirmed_at)}, request_id)
+        if route == "POST /registrations/claim":
+            body = _json_body(event)
+            if set(body) != {"registration_reference", "claim_code"}:
+                raise ValueError("body must contain registration_reference and claim_code")
+            registration_id = _bounded_text(body.get("registration_reference"), "registration_reference", 1, 160)
+            claim_code = _bounded_text(body.get("claim_code"), "claim_code", 8, 128)
+            result = claim_guest_registration(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                registration_id=registration_id,
+                participant_id=caller_id,
+                claim_code=claim_code,
+            )
+            registrations = list_participant_registrations(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                participant_id=caller_id,
+            )
+            claimed = next((item for item in registrations if item.get("id") == registration_id or item.get("registrationReference") == registration_id), None)
+            return _response(200, claimed or result, request_id)
         event_id = _path_value(event, "eventId")
         body = _json_body(event)
         dynamodb = boto3.client("dynamodb")
@@ -370,6 +469,12 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /waitlist"
     if method == "POST" and path == "/waitlist/offer":
         return "POST /waitlist/offer"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/events/") and path.endswith("/registrations"):
+        return "POST /guest/events/{eventId}/registrations"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/status"):
+        return "POST /guest/registrations/{registrationId}/status"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/ticket"):
+        return "POST /guest/registrations/{registrationId}/ticket"
     if method == "GET" and path == "/participant/announcements":
         return "GET /participant/announcements"
     if method == "GET" and path == "/registrations/me":
@@ -384,6 +489,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /registrations/{registrationId}/refund-request"
     if method == "POST" and isinstance(path, str) and path.startswith("/refunds/") and path.endswith("/confirm-received"):
         return "POST /refunds/{refundId}/confirm-received"
+    if method == "POST" and path == "/registrations/claim":
+        return "POST /registrations/claim"
     if method == "POST" and isinstance(path, str) and path.startswith("/events/") and path.endswith("/registrations"):
         return "POST /events/{eventId}/registrations"
     raise ValueError("request route is not supported")

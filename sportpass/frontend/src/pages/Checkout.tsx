@@ -21,6 +21,7 @@ import { launchCashfree } from "@/lib/cashfree";
 import { ageOnDate, formatBirthDateRange, matchingAgeCategories, type AgeCategoryRule } from "@/lib/age-categories";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
+const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
 type ResponseValue = string | boolean;
 type CartLine = { ticketId: string; quantity: number };
 type RiderDraft = {
@@ -806,9 +807,6 @@ const Checkout = () => {
       const idempotencyKey = registrationRequestKeyRef.current ?? crypto.randomUUID();
       registrationRequestKeyRef.current = idempotencyKey;
       if (isV2Api) {
-        if (!isParticipant || !user) {
-          throw new Error("Please sign in with your participant account to register for this event.");
-        }
         if (entryGroups.length !== 1) {
           throw new Error("Please complete one event entry at a time.");
         }
@@ -823,11 +821,13 @@ const Checkout = () => {
         }
         const v2Result = await apiRequest<{
           registrationId: string;
+          confirmationToken?: string | null;
+          claimCode?: string | null;
           status: string;
           paymentStatus: string;
           participantPayablePaise: number;
           currency: string;
-        }>(`/events/${encodeURIComponent(eventId)}/registrations`, {
+        }>(`${isParticipant && user ? "/events" : "/guest/events"}/${encodeURIComponent(eventId)}/registrations`, {
           method: "POST",
           headers: { "Idempotency-Key": idempotencyKey },
           body: JSON.stringify({
@@ -845,7 +845,8 @@ const Checkout = () => {
         const tier = tierById.get(rider.ticketId);
         const child: RegistrationResponse = {
           registrationReference: v2Result.registrationId,
-          confirmationToken: "",
+          confirmationToken: v2Result.confirmationToken ?? "",
+          claimCode: v2Result.claimCode ?? null,
           amountPaise: v2Result.participantPayablePaise,
           participantTotalPaise: v2Result.participantPayablePaise,
           status: v2Result.status,
@@ -859,6 +860,8 @@ const Checkout = () => {
         };
         const mapped: BatchRegistrationResponse = { ...child, registrations: [child] };
         registrationRequestKeyRef.current = null;
+        sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify(mapped));
+        if (child.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, child.confirmationToken);
         setRegistration(mapped);
         if (v2Result.participantPayablePaise === 0) {
           toast.success("Registration confirmed.");
@@ -969,12 +972,23 @@ const Checkout = () => {
     }
   };
 
+  const loadV2Status = async (currentRegistration: RegistrationResponse): Promise<V2RegistrationStatus> => {
+    if (!currentRegistration.v2RegistrationId) throw new Error("Registration reference is missing");
+    if (currentRegistration.confirmationToken) {
+      return apiRequest<V2RegistrationStatus>(`/guest/registrations/${encodeURIComponent(currentRegistration.v2RegistrationId)}/status`, {
+        method: "POST",
+        body: JSON.stringify({ confirmationToken: currentRegistration.confirmationToken }),
+      });
+    }
+    return apiRequest<V2RegistrationStatus>(`/registrations/${encodeURIComponent(currentRegistration.v2RegistrationId)}`);
+  };
+
   const payWithCashfree = async () => {
     if (!registration?.confirmationToken && !registration?.v2RegistrationId) return;
     setLoading(true);
     try {
       if (isV2Api && registration.v2RegistrationId) {
-        const current = await apiRequest<V2RegistrationStatus>(`/registrations/${encodeURIComponent(registration.v2RegistrationId)}`);
+        const current = await loadV2Status(registration);
         const currentStatus = v2GatewayStatus(current);
         setGatewayStatus(currentStatus);
         if (currentStatus === "successful") return;
@@ -987,7 +1001,7 @@ const Checkout = () => {
         const result = await launchCashfree(current.checkoutToken, environment);
         if (result.error) throw new Error(result.error.message || "Payment did not complete");
         if (!result.redirect) {
-          const status = await apiRequest<V2RegistrationStatus>(`/registrations/${encodeURIComponent(registration.v2RegistrationId)}`);
+          const status = await loadV2Status(registration);
           setGatewayStatus(v2GatewayStatus(status));
         }
         return;
@@ -1029,7 +1043,7 @@ const Checkout = () => {
     setLoading(true);
     try {
       if (isV2Api && registration.v2RegistrationId) {
-        const result = await apiRequest<V2RegistrationStatus>(`/registrations/${encodeURIComponent(registration.v2RegistrationId)}`);
+        const result = await loadV2Status(registration);
         const status = v2GatewayStatus(result);
         setGatewayStatus(status);
         if (status === "successful") toast.success("Payment verified successfully.");
@@ -1055,7 +1069,7 @@ const Checkout = () => {
     setLoading(true);
     try {
       if (isV2Api && registration.v2RegistrationId) {
-        const fresh = await apiRequest<V2RegistrationStatus>(`/registrations/${encodeURIComponent(registration.v2RegistrationId)}`);
+        const fresh = await loadV2Status(registration);
         if (v2GatewayStatus(fresh) !== "successful") {
           setGatewayStatus(v2GatewayStatus(fresh));
           toast.error("Payment is not confirmed yet. Do not pay again.");
@@ -1063,6 +1077,7 @@ const Checkout = () => {
         }
         const child = registration.registrations[0] ?? registration;
         const confirmed = { ...child, status: "confirmed", paymentStatus: "paid", v2RegistrationId: registration.v2RegistrationId };
+        sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify({ ...registration, ...confirmed, registrations: [confirmed] }));
         navigate("/confirmation", { state: { ...registration, ...confirmed, registrations: [confirmed] } });
         return;
       }

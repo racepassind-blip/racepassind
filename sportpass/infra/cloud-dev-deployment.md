@@ -84,6 +84,13 @@ is green. The sender identity must be verified by the selected provider. The
 worker uses Resend's idempotency key for retries and does not blindly fail over
 after an ambiguous provider response.
 
+Guest V2 confirmation and claim credentials use the deployment-only
+`GUEST_CREDENTIAL_KEY` environment value. Set the GitHub Actions secret
+`SPORTPASS_DEV_GUEST_CREDENTIAL_KEY` to a randomly generated value of at least
+32 characters before deploying the Core stack. Do not place it in the frontend,
+repository, logs, or Cloudflare Pages variables; rotating it invalidates existing
+guest credentials and should be treated as an operational migration.
+
 ## GitHub configuration
 
 Create these GitHub Actions values for the repository:
@@ -91,6 +98,8 @@ Create these GitHub Actions values for the repository:
 - Variable `SPORTPASS_DEV_AWS_ROLE_ARN`: the dev deployment role trusted by
   GitHub's OIDC provider.
 - Secret `SERVERLESS_ACCESS_KEY`: the Serverless Framework v4 access key.
+- Secret `SPORTPASS_DEV_GUEST_CREDENTIAL_KEY`: stable HMAC material for V2 guest
+  confirmation and one-time claim credentials.
 - Variables `SPORTPASS_DEV_ALLOWED_ORIGIN` and
   `SPORTPASS_DEV_BUDGET_ALERT_EMAIL`.
 - Optional notification secret-name variables

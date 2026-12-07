@@ -95,6 +95,11 @@ class RegistrationTransactionInput:
     platform_fee_refundable: bool = False
     allow_closed_registration: bool = False
     participants: tuple[ParticipantSnapshot, ...] | None = None
+    owner_type: str = "account"
+    confirmation_token_hash: str | None = None
+    confirmation_token_expires_at_epoch: int | None = None
+    claim_code_hash: str | None = None
+    claim_code_expires_at_epoch: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,10 +156,15 @@ def build_registration_transaction(
         "schemaVersion": _n(1),
         "registrationId": _s(values.registration_id),
         "participantId": _s(values.caller_id),
+        "ownerType": _s(values.owner_type),
         "orgId": _s(values.org_id),
         "eventId": _s(values.event_id),
         "orderId": _s(values.order_id),
         "createdAtEpoch": _n(values.now_epoch),
+        **_optional_string("confirmationTokenHash", values.confirmation_token_hash),
+        **_optional_number("confirmationTokenExpiresAtEpoch", values.confirmation_token_expires_at_epoch),
+        **_optional_string("claimCodeHash", values.claim_code_hash),
+        **_optional_number("claimCodeExpiresAtEpoch", values.claim_code_expires_at_epoch),
     }
 
     participant_count = values.reservation.participant_count
@@ -318,33 +328,36 @@ def build_registration_transaction(
         }
     }
 
+    registration_item = {
+        **_item_key(registration_key),
+        "entityType": _s("REGISTRATION"),
+        "schemaVersion": _n(1),
+        "version": _n(1),
+        "orgId": _s(values.org_id),
+        "registrationId": _s(values.registration_id),
+        "eventId": _s(values.event_id),
+        "ticketId": _s(values.ticket_id),
+        "orderId": _s(values.order_id),
+        "participantId": _s(values.caller_id),
+        "ownerType": _s(values.owner_type),
+        "status": _s("confirmed" if free_checkout else "pending_payment"),
+        "paymentStatus": _s("free" if free_checkout else "pending"),
+        "participantCount": _n(participant_count),
+        "createdAtEpoch": _n(values.now_epoch),
+        "G2PK": _s(f"ORG#{values.org_id}#EVENT#{values.event_id}#REGS"),
+        "G2SK": _s(f"{values.now_epoch:013d}#{values.registration_id}"),
+    }
+    if values.owner_type == "account":
+        # OwnerIndex is the participant's registration history index. Guest
+        # registrations intentionally do not enter it until a claim succeeds.
+        registration_item.update({
+            "G1PK": _s(f"USER#{values.caller_id}"),
+            "G1SK": _s(f"REG#{values.now_epoch:013d}#{values.registration_id}"),
+        })
     registration_put = {
         "Put": {
             "TableName": "__CORE_TABLE_NAME__",
-            "Item": {
-                **_item_key(registration_key),
-                "entityType": _s("REGISTRATION"),
-                "schemaVersion": _n(1),
-                "version": _n(1),
-                "orgId": _s(values.org_id),
-                "registrationId": _s(values.registration_id),
-                "eventId": _s(values.event_id),
-                "ticketId": _s(values.ticket_id),
-                "orderId": _s(values.order_id),
-                "participantId": _s(values.caller_id),
-                "status": _s("confirmed" if free_checkout else "pending_payment"),
-                "paymentStatus": _s("free" if free_checkout else "pending"),
-                "participantCount": _n(participant_count),
-                "createdAtEpoch": _n(values.now_epoch),
-                # OwnerIndex is the participant's registration history index.
-                # Keep this on the canonical registration item so the account
-                # dashboard never needs a table scan or an organization hint
-                # supplied by the browser.
-                "G1PK": _s(f"USER#{values.caller_id}"),
-                "G1SK": _s(f"REG#{values.now_epoch:013d}#{values.registration_id}"),
-                "G2PK": _s(f"ORG#{values.org_id}#EVENT#{values.event_id}#REGS"),
-                "G2SK": _s(f"{values.now_epoch:013d}#{values.registration_id}"),
-            },
+            "Item": registration_item,
             "ConditionExpression": "attribute_not_exists(PK)",
         }
     }
@@ -444,6 +457,15 @@ def _validate_input(values: RegistrationTransactionInput) -> None:
     for name, value in identifiers:
         if not isinstance(value, str) or not value.strip() or len(value) > 256:
             raise InvalidRegistrationCommand(f"{name} must be a non-empty bounded string")
+    if values.owner_type not in {"account", "guest"}:
+        raise InvalidRegistrationCommand("owner_type is invalid")
+    if values.owner_type == "guest":
+        if not values.caller_id.startswith("GUEST:"):
+            raise InvalidRegistrationCommand("guest registrations require a guest owner")
+        if not all((values.confirmation_token_hash, values.claim_code_hash)):
+            raise InvalidRegistrationCommand("guest credentials are incomplete")
+        if values.confirmation_token_expires_at_epoch is None or values.claim_code_expires_at_epoch is None:
+            raise InvalidRegistrationCommand("guest credential expiry is incomplete")
     if values.reservation.event_id != values.event_id or values.reservation.ticket_id != values.ticket_id:
         raise InvalidRegistrationCommand("reservation identifiers do not match command identifiers")
     participants = values.participants or (values.participant,)

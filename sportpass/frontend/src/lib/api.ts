@@ -159,3 +159,20 @@ export async function downloadPrivateTicket(registrationId: string, fallbackFile
   link.click();
   link.remove();
 }
+
+/** Download a guest V2 ticket using its confirmation credential. */
+export async function downloadGuestTicket(registrationId: string, confirmationToken: string, fallbackFilename: string): Promise<void> {
+  const access = await apiRequest<{ downloadUrl?: string }>(`/guest/registrations/${encodeURIComponent(registrationId)}/ticket`, {
+    method: "POST",
+    body: JSON.stringify({ confirmationToken }),
+  });
+  if (!access.downloadUrl) throw new Error("The ticket is still being prepared. Please try again shortly.");
+  const link = document.createElement("a");
+  link.href = access.downloadUrl;
+  link.download = fallbackFilename;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}

@@ -88,6 +88,9 @@ provider:
     # copy provider secrets into this stack.
     PAYMENT_MERCHANT_ACCOUNT_ID: ${env:PAYMENT_MERCHANT_ACCOUNT_ID, ''}
     PAYMENT_PROVIDER_ENVIRONMENT: ${env:CASHFREE_ENVIRONMENT, 'sandbox'}
+    # Deployment-provided secret used only to derive guest confirmation and
+    # claim credentials. The registration table stores hashes, never this value.
+    GUEST_CREDENTIAL_KEY: ${env:GUEST_CREDENTIAL_KEY, ''}
     PAYMENT_RETURN_URL: ${env:PAYMENT_RETURN_URL, 'https://dev.sportpassindia.com/checkout'}
     PAYMENT_COMMAND_QUEUE_URL:
       Fn::Join:
@@ -853,6 +856,20 @@ functions:
       - httpApi:
           method: POST
           path: /waitlist/offer
+      - httpApi:
+          method: POST
+          path: /guest/events/{eventId}/registrations
+      - httpApi:
+          method: POST
+          path: /guest/registrations/{registrationId}/status
+      - httpApi:
+          method: POST
+          path: /guest/registrations/{registrationId}/ticket
+      - httpApi:
+          method: POST
+          path: /registrations/claim
+          authorizer:
+            name: sportpassJwt
       - httpApi:
           method: POST
           path: /events/{eventId}/registrations
@@ -2256,6 +2273,7 @@ resources:
                     - dynamodb:GetItem
                     - dynamodb:PutItem
                     - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
                     - dynamodb:Query
                     - dynamodb:Scan
                   Resource:

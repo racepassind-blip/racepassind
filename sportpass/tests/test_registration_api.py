@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from backend.api.registration import _registration_payload, handler
+from backend.api.registration import _registration_payload, _route, handler
 
 
 def test_handler_rejects_requests_without_jwt_subject() -> None:
@@ -28,3 +28,22 @@ def test_registration_payload_rejects_client_pricing_and_tenant_fields() -> None
                 },
             }
         )
+
+
+def test_account_creation_route_still_requires_jwt() -> None:
+    response = handler(
+        {
+            "routeKey": "POST /events/{eventId}/registrations",
+            "requestContext": {"requestId": "request-2"},
+        },
+        object(),
+    )
+
+    assert response["statusCode"] == 401
+    assert json.loads(response["body"])["code"] == "authentication_required"
+
+
+def test_guest_routes_are_distinct_public_contracts() -> None:
+    assert _route({"routeKey": "POST /guest/events/{eventId}/registrations"}) == "POST /guest/events/{eventId}/registrations"
+    assert _route({"routeKey": "POST /guest/registrations/{registrationId}/status"}) == "POST /guest/registrations/{registrationId}/status"
+    assert _route({"routeKey": "POST /guest/registrations/{registrationId}/ticket"}) == "POST /guest/registrations/{registrationId}/ticket"

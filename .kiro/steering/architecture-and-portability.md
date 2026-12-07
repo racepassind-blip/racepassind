@@ -81,6 +81,12 @@ SportPass notification intents cover free confirmation, paid capture receipt,
 cancellation and refund outcomes; delivery does not determine financial or
 registration state. The service stacks remain undeployed and provider sandbox,
 IAM, delivery-webhook and recovery acceptance gates remain pending.
+The V2 individual-entry checkout also supports unauthenticated guest creation
+for free and Cashfree-managed registrations. Guest status and ticket access use
+short-lived confirmation credentials whose hashes and expiry metadata are stored
+in CoreTable; a one-time claim code atomically transfers ownership to a signed-in
+participant and creates the account history index. Guest privacy preview/erasure
+uses the same verified credential and retains payment records where required.
 Confirmed registrations now also create durable ticket-issuance work. The
 ticket worker renders a signed QR/PDF into private encrypted S3, and the
 participant ticket route returns a short-lived download URL only after ownership
@@ -201,6 +207,10 @@ Keep these capabilities compatible when changing shared models or APIs:
   or rejection, optional free-event organizer-approval registration mode,
   category transfer, confirmation emails, PDF ticket bundles,
   signed ticket access, and participant registration history.
+- In the current V2 slice, guest checkout is intentionally limited to one
+  individual entry per request. Public guest status/ticket routes require the
+  short-lived confirmation credential, while account registration remains
+  JWT-only.
 - Organizer category and ticket-tier order is explicit, persisted, and used for
   the participant-facing checkout list. Reordering must not change category or
   ticket identity, inventory, registrations, payments, or ticket references.

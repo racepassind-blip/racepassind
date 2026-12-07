@@ -24,9 +24,12 @@ Full product parity remains. The next event vertical slice now includes organize
 draft creation/listing, conditional publish, fee-aware pricing snapshots and a
 published public event projection for checkout discovery. The participant
 checkout slice now covers public event reads, phone/consent capture, atomic free
-registration, Cashfree payment-session polling and participant-owned status
-reads. The service stacks remain undeployed and provider sandbox acceptance is
-still pending.
+registration, unauthenticated individual guest checkout, short-lived credentialed
+status/ticket access, one-time authenticated claim, Cashfree payment-session
+polling and participant-owned status reads. Guest privacy preview/erasure is
+credential-checked and retains required payment records. The service stacks have
+dev-stage definitions and a manual deployment workflow; provider sandbox
+acceptance is still pending.
 
 The ticket slice now issues confirmed registrations through a Core outbox and
 worker, renders a signed QR/PDF into a private encrypted S3 bucket, exposes an

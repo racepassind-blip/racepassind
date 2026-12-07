@@ -15,6 +15,9 @@ import uuid
 from typing import Any
 
 from backend.api.auth import require_authenticated, require_privileged_admin
+from backend.domain.errors import RegistrationUnavailable
+from backend.persistence.guest_registration_service import get_guest_records
+from backend.persistence.keys import registration_meta_key
 
 
 REQUEST_TYPES = {"erasure", "access", "correction", "withdrawal", "grievance"}
@@ -55,10 +58,75 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(201, {"requestId": created["requestId"], "message": "Your privacy request was submitted for review."}, request_id)
 
-        if route in {"POST /privacy/guest/preview", "POST /privacy/guest/erase"}:
-            # V2 account registrations do not yet have a guest-token projection.
-            # Do not turn the UI into an unsafe data-disclosure or delete path.
-            raise ValueError("guest privacy confirmation is not available for this V2 registration")
+        if route == "POST /privacy/guest/preview":
+            body = _guest_privacy_body(_json_body(event))
+            lookup, registration, order = get_guest_records(
+                client,
+                core_table_name=table,
+                registration_id=body["registration_reference"],
+                confirmation_token=body["confirmation_token"],
+            )
+            _verify_guest_email(client, table, lookup, body["email"])
+            payment_status = _optional_text(order, "paymentStatus") or "unknown"
+            return _response(200, {
+                "registrationReference": body["registration_reference"],
+                "status": _optional_text(registration, "status") or "unknown",
+                "paymentStatus": payment_status,
+                "ticketAccessWillBeRevoked": True,
+                "paymentRecordWillBeRetained": payment_status != "free",
+                "warning": "This removes guest participant details and revokes future ticket access. Payment records are retained where required and are not automatically cancelled or refunded.",
+            }, request_id)
+
+        if route == "POST /privacy/guest/erase":
+            body = _guest_privacy_body(_json_body(event))
+            if body.get("confirmation") != "DELETE" or body.get("acknowledge") is not True:
+                raise ValueError("type DELETE and acknowledge the erasure impact")
+            lookup, registration, _order = get_guest_records(
+                client,
+                core_table_name=table,
+                registration_id=body["registration_reference"],
+                confirmation_token=body["confirmation_token"],
+            )
+            _verify_guest_email(client, table, lookup, body["email"])
+            org_id = _text(lookup, "orgId")
+            registration_id = body["registration_reference"]
+            now = int(time.time())
+            client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": table,
+                            "Key": _typed_key({"PK": f"UNIQUE#REGISTRATION#{registration_id}", "SK": "OWNER"}),
+                            "UpdateExpression": "SET erasedAtEpoch = :now REMOVE confirmationTokenHash, confirmationTokenExpiresAtEpoch, claimCodeHash, claimCodeExpiresAtEpoch",
+                            "ConditionExpression": "ownerType = :guest AND confirmationTokenHash = :tokenHash",
+                            "ExpressionAttributeValues": {
+                                ":now": {"N": str(now)},
+                                ":guest": {"S": "guest"},
+                                ":tokenHash": {"S": lookup["confirmationTokenHash"]["S"]},
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": table,
+                            "Key": _typed_key(registration_meta_key(org_id, registration_id)),
+                            "UpdateExpression": "SET guestDataErasedAtEpoch = :now",
+                            "ConditionExpression": "ownerType = :guest AND participantId = :guestOwner",
+                            "ExpressionAttributeValues": {":now": {"N": str(now)}, ":guest": {"S": "guest"}, ":guestOwner": {"S": lookup["participantId"]["S"]}},
+                        },
+                    },
+                    {
+                        "Update": {
+                            "TableName": table,
+                            "Key": _typed_key({"PK": f"ORG#{org_id}#REG#{registration_id}", "SK": "PERSON#PRIMARY"}),
+                            "UpdateExpression": "SET erasedAtEpoch = :now REMOVE fullName, email, phone, dateOfBirth, responsesJson, selectionsJson",
+                            "ConditionExpression": "attribute_exists(PK)",
+                            "ExpressionAttributeValues": {":now": {"N": str(now)}},
+                        }
+                    },
+                ]
+            )
+            return _response(200, {"message": "Guest registration data was erased. Payment records, where required, were retained."}, request_id)
 
         if route == "GET /privacy/admin/requests":
             require_privileged_admin(event)
@@ -88,6 +156,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         return _response(404, {"code": "not_found", "message": "Route not found"}, request_id)
     except PermissionError:
         return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+    except RegistrationUnavailable:
+        return _response(409, {"code": "registration_unavailable", "message": "Guest registration is not available"}, request_id)
     except ValueError as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
@@ -219,6 +289,33 @@ def _path_value(event: dict[str, Any], name: str) -> str:
     parameters = event.get("pathParameters")
     value = parameters.get(name) if isinstance(parameters, dict) else None
     return _bounded(value, name, 1, 160)
+
+
+def _guest_privacy_body(body: dict[str, Any]) -> dict[str, Any]:
+    required = {"registration_reference", "confirmation_token", "email"}
+    allowed = required | {"confirmation", "acknowledge"}
+    if not required.issubset(body) or set(body) - allowed:
+        raise ValueError("registration_reference, confirmation_token, and email are required")
+    return {
+        **body,
+        "registration_reference": _bounded(body.get("registration_reference"), "registration_reference", 1, 160),
+        "confirmation_token": _bounded(body.get("confirmation_token"), "confirmation_token", 40, 200),
+        "email": _bounded(body.get("email"), "email", 3, 320).lower(),
+    }
+
+
+def _verify_guest_email(client: Any, table: str, lookup: dict[str, Any], email: str) -> None:
+    org_id = _text(lookup, "orgId")
+    registration_id = _text(lookup, "registrationId")
+    response = client.get_item(
+        TableName=table,
+        Key=_typed_key({"PK": f"ORG#{org_id}#REG#{registration_id}", "SK": "PERSON#PRIMARY"}),
+        ConsistentRead=True,
+    )
+    item = response.get("Item") if isinstance(response, dict) else None
+    stored_email = _optional_text(item, "email") if isinstance(item, dict) else None
+    if not stored_email or stored_email.lower() != email.lower():
+        raise ValueError("guest registration credentials do not match")
 
 
 def _required_environment(name: str) -> str:

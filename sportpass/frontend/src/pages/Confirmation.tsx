@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Clock3, Copy, FileDown, KeyRound, LayoutDashboard, MessageCircle, QrCode, Share2, XCircle } from "lucide-react";
 
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
-import { apiRequest, ApiError, API_BASE, downloadPrivateTicket, resolveCsrfToken, trackApiRequest } from "@/lib/api";
+import { apiRequest, ApiError, API_BASE, downloadGuestTicket, downloadPrivateTicket, resolveCsrfToken, trackApiRequest } from "@/lib/api";
 import { formatPaise } from "@/lib/platform-fee";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
+const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
 
 interface ConfirmationRegistration {
   confirmationToken?: string;
   claimCode?: string | null;
+  v2RegistrationId?: string;
   registrationReference: string;
   amountPaise: number;
   baseAmountPaise?: number;
@@ -90,9 +92,17 @@ const statusDetails: Record<string, { label: string; description: string }> = {
 const Confirmation = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const initialState = location.state as ConfirmationState | null;
+  const storedState = useMemo(() => {
+    try {
+      const raw = sessionStorage.getItem(V2_CONFIRMATION_KEY);
+      return raw ? JSON.parse(raw) as ConfirmationState : null;
+    } catch {
+      return null;
+    }
+  }, []);
+  const initialState = (location.state as ConfirmationState | null) ?? storedState;
   const [confirmation, setConfirmation] = useState<ConfirmationState | null>(initialState);
-  const [token] = useState(() => initialState?.confirmationToken ?? sessionStorage.getItem(CONFIRMATION_TOKEN_KEY));
+  const [token] = useState(() => initialState?.confirmationToken ?? (initialState?.v2RegistrationId ? null : sessionStorage.getItem(CONFIRMATION_TOKEN_KEY)));
   const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -111,6 +121,22 @@ const Confirmation = () => {
     const controller = new AbortController();
     const loadConfirmation = async () => {
       try {
+        if (initialState?.v2RegistrationId) {
+          const status = token
+            ? await apiRequest<{ status: string; paymentStatus: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
+              method: "POST",
+              signal: controller.signal,
+              body: JSON.stringify({ confirmationToken: token }),
+            })
+            : await apiRequest<{ status: string; paymentStatus: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
+          setConfirmation((current) => current ? {
+            ...current,
+            status: status.status,
+            paymentStatus: status.paymentStatus === "free" ? "not_required" : status.paymentStatus,
+          } : current);
+          setError(null);
+          return;
+        }
         const result = await apiRequest<Omit<ConfirmationState, "confirmationToken">>("/registrations/confirmation", {
           method: "POST",
           signal: controller.signal,
@@ -136,7 +162,7 @@ const Confirmation = () => {
     };
     void loadConfirmation();
     return () => controller.abort();
-  }, [token]);
+  }, [initialState, token]);
 
   if (!token && !initialState) return <Navigate to="/" replace />;
   if (loading || !confirmation) return <Layout><div className="py-20 text-center text-muted-foreground">Loading your registration…</div></Layout>;
@@ -158,6 +184,12 @@ const Confirmation = () => {
       // V2 returns an authenticated registration reference rather than the V1
       // confirmation token. Keep the same button and download behavior for
       // participants while using the V2 short-lived S3 URL bridge.
+      if (confirmation.v2RegistrationId && ticketToken) {
+        await downloadGuestTicket(confirmation.v2RegistrationId, ticketToken, filename);
+        setPdfDownloaded(true);
+        window.setTimeout(() => setPdfDownloaded(false), 1800);
+        return;
+      }
       if (!ticketToken) {
         await downloadPrivateTicket(confirmation.registrationReference, filename);
         setPdfDownloaded(true);

@@ -71,6 +71,12 @@ their state to V2 contracts. In particular:
   reuses the canonical capture transaction, while full refund releases the
   held registration inventory and creates the canonical refund job before the
   payment service contacts Cashfree.
+- V2 individual guest checkout now uses separate public registration, status and
+  ticket routes. Confirmation and claim secrets are derived from a deployment
+  secret, returned only at creation, and stored only as hashes with expiry
+  metadata on the direct lookup item, outside the registration GSIs.
+  Authenticated claim atomically adds the participant history index;
+  guest privacy preview/erasure validates the same confirmation credential.
 
 Payment-provider, email/WhatsApp delivery, edge-observability and tournament
 capabilities remain explicitly bounded by the provider/service contracts; the
