@@ -581,6 +581,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 errors: list[str] = []
                 assigned = 0
                 skipped = 0
+                previous_numbers: dict[str, int | None] = {}
                 for assignment in assignments:
                     if not isinstance(assignment, dict):
                         errors.append("assignment must be an object")
@@ -600,6 +601,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     if number in used and number != previous_number:
                         errors.append(f"allocation number {number} is already assigned")
                         continue
+                    previous_numbers.setdefault(registration_id, previous_number)
                     if isinstance(previous_number, int):
                         used.discard(previous_number)
                     used.add(number)
@@ -610,7 +612,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         "updatedAt": _iso_timestamp(int(__import__("time").time())),
                     }
                     assigned += 1
-                allocations["history"].extend(_allocation_history_rows(auth.subject, rows, assignments, allocations))
+                allocations["history"].extend(_allocation_history_rows(auth.subject, rows, assignments, allocations, previous_numbers))
                 if assigned:
                     _patch_event_compatibility(
                         dynamodb,
@@ -1873,7 +1875,13 @@ def _allocation_summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(grouped.values())
 
 
-def _allocation_history_rows(actor_id: str, rows: list[dict[str, Any]], assignments: list[Any], allocations: dict[str, Any]) -> list[dict[str, Any]]:
+def _allocation_history_rows(
+    actor_id: str,
+    rows: list[dict[str, Any]],
+    assignments: list[Any],
+    allocations: dict[str, Any],
+    previous_numbers: dict[str, int | None],
+) -> list[dict[str, Any]]:
     row_ids = {row.get("id") for row in rows}
     now = _iso_timestamp(int(__import__("time").time()))
     history = []
@@ -1886,7 +1894,7 @@ def _allocation_history_rows(actor_id: str, rows: list[dict[str, Any]], assignme
         number = assignment.get("allocation_number", assignment.get("allocationNumber"))
         if not isinstance(number, int):
             continue
-        history.append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_id, "old_number": None, "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now})
+        history.append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_id, "old_number": previous_numbers.get(registration_id), "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now})
     return history
 
 
