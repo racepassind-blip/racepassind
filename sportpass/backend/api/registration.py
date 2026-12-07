@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import time
+import traceback
 import uuid
 from datetime import date
 from typing import Any
@@ -328,13 +329,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # connected to structured collection later. The provider code is safe
         # diagnostic metadata; the provider message may contain request data
         # and is intentionally excluded.
-        print(json.dumps({
-            "event": "registration_unexpected_error",
-            "requestId": request_id,
-            "errorType": type(error).__name__,
-            "errorCode": error_code,
-            "operation": getattr(error, "operation_name", None),
-        }))
+        print(json.dumps(_provider_error_log(error, request_id, locals()), default=str))
         return _response(500, {"code": "internal_error", "message": "Unable to create registration"}, request_id)
 
 
@@ -451,6 +446,52 @@ def _provider_error_code(error: BaseException) -> str | None:
         return None
     code = details.get("Code")
     return code if isinstance(code, str) and code else None
+
+
+def _provider_error_log(
+    error: BaseException, request_id: str, local_values: dict[str, Any]
+) -> dict[str, Any]:
+    """Build a complete CloudWatch diagnostic without logging request secrets."""
+
+    return {
+        "event": "registration_unexpected_error",
+        "requestId": request_id,
+        "route": local_values.get("route"),
+        "eventId": local_values.get("event_id"),
+        "error": {
+            "type": type(error).__name__,
+            "code": _provider_error_code(error),
+            "operation": getattr(error, "operation_name", None),
+            "message": str(error),
+            "response": _sanitize_log_value(getattr(error, "response", None)),
+            "traceback": traceback.format_exc(),
+        },
+    }
+
+
+_SENSITIVE_LOG_KEYS = {
+    "authorization",
+    "claimcode",
+    "confirmationtoken",
+    "guestcredentialkey",
+    "password",
+    "secret",
+    "token",
+}
+
+
+def _sanitize_log_value(value: Any, key: str | None = None) -> Any:
+    """Redact secret-shaped fields while retaining provider diagnostics."""
+
+    if key is not None and key.replace("_", "").replace("-", "").lower() in _SENSITIVE_LOG_KEYS:
+        return "[REDACTED]"
+    if isinstance(value, dict):
+        return {str(name): _sanitize_log_value(item, str(name)) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_log_value(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return repr(value)
 
 
 def _registration_addon_total(compatibility: dict[str, Any], selections: dict[str, Any]) -> int:
