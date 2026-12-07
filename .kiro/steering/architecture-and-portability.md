@@ -88,6 +88,9 @@ in CoreTable; a one-time claim code atomically transfers ownership to a signed-i
 participant and creates the account history index. Guest privacy preview/erasure
 uses the same verified credential and retains payment records where required.
 Confirmed registrations now also create durable ticket-issuance work. The
+confirmation page shows ticket preparation progress, checks quickly at first and
+then every ten seconds for a bounded period, and offers manual retry afterward.
+Ticket queue consumption uses single-message batches with no batching window.
 ticket worker renders a signed QR/PDF into private encrypted S3, and the
 participant ticket route returns a short-lived download URL only after ownership
 and confirmed-state checks; cancellation blocks retrieval. Organizer/admin

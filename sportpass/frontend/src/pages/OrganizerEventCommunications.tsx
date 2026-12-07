@@ -8,14 +8,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAuth } from "@/contexts/AuthContext";
 import { useOrganizerEventOptions } from "@/hooks/useEvents";
 import { useFreeEventLock } from "@/hooks/useFreeEventLock";
 
 const OrganizerEventCommunications = () => {
   const navigate = useNavigate();
   const { eventId } = useParams();
+  const { user } = useAuth();
   const { data, isLoading, isError, refetch, isFetching, locked } = useFreeEventLock(eventId);
-  const { data: organizerEvents = [] } = useOrganizerEventOptions();
+  const { data: organizerEvents = [] } = useOrganizerEventOptions(user?.role);
 
   if (isLoading || locked) {
     if (locked) {

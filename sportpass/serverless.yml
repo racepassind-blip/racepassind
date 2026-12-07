@@ -1320,8 +1320,8 @@ functions:
             Fn::GetAtt:
               - TicketQueue
               - Arn
-          batchSize: 2
-          maximumBatchingWindow: 2
+          batchSize: 1
+          maximumBatchingWindow: 0
           maximumConcurrency: 3
           functionResponseType: ReportBatchItemFailures
 

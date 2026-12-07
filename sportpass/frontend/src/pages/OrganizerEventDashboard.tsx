@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAuth } from "@/contexts/AuthContext";
 import { useOrganizerEventDashboard, useOrganizerEventOptions } from "@/hooks/useEvents";
 import { apiRequest } from "@/lib/api";
 import { eventSupportsTournament, getSportConfig } from "@/data/sportConfig";
@@ -60,8 +61,9 @@ const chartConfig = {
 const OrganizerEventDashboard = () => {
   const navigate = useNavigate();
   const { eventId } = useParams();
+  const { user } = useAuth();
   const { data, isLoading, isError, refetch, isFetching } = useOrganizerEventDashboard(eventId);
-  const { data: organizerEvents = [] } = useOrganizerEventOptions();
+  const { data: organizerEvents = [] } = useOrganizerEventOptions(user?.role);
   const queryClient = useQueryClient();
   const [resultsCopied, setResultsCopied] = useState(false);
   const [exportingAddons, setExportingAddons] = useState(false);

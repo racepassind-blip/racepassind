@@ -108,6 +108,8 @@ const Confirmation = () => {
   const [error, setError] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [ticketRefresh, setTicketRefresh] = useState(0);
+  const [ticketDelayed, setTicketDelayed] = useState(false);
   const [claimCopied, setClaimCopied] = useState(false);
   const [registrationCopied, setRegistrationCopied] = useState(false);
   const [pdfDownloaded, setPdfDownloaded] = useState(false);
@@ -123,6 +125,7 @@ const Confirmation = () => {
     const controller = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let ticketAttempts = 0;
+    setTicketDelayed(false);
     const loadConfirmation = async () => {
       try {
         if (isV2 && initialState?.v2RegistrationId) {
@@ -160,8 +163,12 @@ const Confirmation = () => {
             paymentStatus: status.paymentStatus === "free" ? "not_required" : status.paymentStatus,
             ticket: ticket ?? (current.ticket?.qrDataUrl ? current.ticket : null),
           } : current);
-          if (!ticket && status.status === "confirmed" && ticketAttempts++ < 12 && !controller.signal.aborted) {
-            retryTimer = setTimeout(() => void loadConfirmation(), 5000);
+          if (!ticket && status.status === "confirmed" && !controller.signal.aborted) {
+            if (ticketAttempts++ < 40) {
+              retryTimer = setTimeout(() => void loadConfirmation(), ticketAttempts < 6 ? 2000 : 10000);
+            } else {
+              setTicketDelayed(true);
+            }
           }
           setError(null);
           return;
@@ -194,7 +201,7 @@ const Confirmation = () => {
       controller.abort();
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [initialState, token]);
+  }, [initialState, token, ticketRefresh]);
 
   if (!token && !initialState) return <Navigate to="/" replace />;
   if (loading || !confirmation) return <Layout><div className="py-20 text-center text-muted-foreground">Loading your registration…</div></Layout>;
@@ -395,7 +402,12 @@ const Confirmation = () => {
               <p className="mt-3 text-xs text-muted-foreground">The PDF includes your event, registration, organizer details, and this QR. The QR contains only an opaque ticket credential.</p>
             </div>}
 
-            {isConfirmed && !confirmation.ticket && <div className="border-t border-dashed pt-4 text-sm"><p className="text-muted-foreground">Your ticket QR is being prepared. You can download the ticket when it is ready.</p><Button type="button" size="sm" variant="outline" className="mt-3 gap-2" onClick={() => void downloadTicketPdf(token, `sportpass-ticket-${confirmation.registrationReference}.pdf`)} disabled={downloadingPdf}><FileDown className="h-4 w-4" /> {downloadingPdf ? "Preparing ticket…" : "Download ticket"}</Button>{pdfError && <p className="mt-2 text-sm text-destructive">{pdfError}</p>}</div>}
+            {isConfirmed && !confirmation.ticket && <div className="border-t border-dashed py-6 text-center text-sm" role="status" aria-live="polite">
+              {!ticketDelayed && <span className="mx-auto mb-3 block h-8 w-8 animate-spin rounded-full border-2 border-primary/20 border-t-primary motion-reduce:animate-none" aria-hidden="true" />}
+              <p className="font-semibold">{ticketDelayed ? "Your ticket is taking longer than expected" : "Preparing your ticket and QR…"}</p>
+              <p className="mt-2 text-muted-foreground">Your registration is confirmed. {ticketDelayed ? "Check again shortly; you do not need to register again." : "Your QR will appear here automatically when it is ready."}</p>
+              {ticketDelayed && <Button type="button" size="sm" variant="outline" className="mt-3" onClick={() => setTicketRefresh((value) => value + 1)}>Check again</Button>}
+            </div>}
           </div>
         </div>
 

@@ -617,28 +617,43 @@ export function usePublicEventAnnouncements(eventId: string | undefined, enabled
   });
 }
 
-export function useOrganizerEvents() {
+async function fetchAdminOrganizerEvents(): Promise<V2OrganizerEvent[]> {
+  type AdminEventPage = { items: Array<{ organization?: { id?: string } }>; total: number };
+  const pageSize = 100;
+  const firstPage = await apiRequest<AdminEventPage>(`/admin/events?archived=false&page=1&page_size=${pageSize}`);
+  const pageCount = Math.max(1, Math.ceil(firstPage.total / pageSize));
+  const pages = await Promise.all([
+    firstPage,
+    ...Array.from({ length: pageCount - 1 }, (_, index) => apiRequest<AdminEventPage>(`/admin/events?archived=false&page=${index + 2}&page_size=${pageSize}`)),
+  ]);
+  const organizationIds = [...new Set(pages.flatMap((page) => page.items.map((item) => item.organization?.id).filter((id): id is string => Boolean(id))))];
+  const organizationPages = await Promise.all(organizationIds.map((organizationId) => apiRequest<{ events: V2OrganizerEvent[] }>(`/organizations/${encodeURIComponent(organizationId)}/events`)));
+  return organizationPages.flatMap((page) => page.events);
+}
+
+async function fetchOrganizerEvents(role?: string): Promise<V2OrganizerEvent[]> {
+  if (role === "admin") return fetchAdminOrganizerEvents();
+  const { organizations } = await apiRequest<V2OrganizationList>("/organizations");
+  const memberships = organizations.filter((organization) => organization.status === "active");
+  const pages = await Promise.all(memberships.map((organization) => apiRequest<{ events: V2OrganizerEvent[] }>(`/organizations/${encodeURIComponent(organization.organizationId)}/events`)));
+  return pages.flatMap((page) => page.events);
+}
+
+export function useOrganizerEvents(role?: string) {
   return useQuery({
-    queryKey: ["organizer-events"],
-    queryFn: async () => {
-      const { organizations } = await apiRequest<V2OrganizationList>("/organizations");
-      const memberships = organizations.filter((organization) => organization.status === "active");
-      const pages = await Promise.all(memberships.map((organization) => apiRequest<{ events: V2OrganizerEvent[] }>(`/organizations/${encodeURIComponent(organization.organizationId)}/events`)));
-      return pages.flatMap((page) => page.events.map((event) => toOrganizerEvent(event)));
-    },
+    queryKey: ["organizer-events", role],
+    enabled: Boolean(role),
+    queryFn: async () => (await fetchOrganizerEvents(role)).map((event) => toOrganizerEvent(event)),
   });
 }
 
-export function useOrganizerEventOptions() {
+export function useOrganizerEventOptions(role?: string) {
   return useQuery({
-    queryKey: ["organizer-event-options"],
+    queryKey: ["organizer-event-options", role],
+    enabled: Boolean(role),
     staleTime: 30_000,
     queryFn: async () => {
-      const events = await (async () => {
-        const { organizations } = await apiRequest<V2OrganizationList>("/organizations");
-        const pages = await Promise.all(organizations.filter((organization) => organization.status === "active").map((organization) => apiRequest<{ events: V2OrganizerEvent[] }>(`/organizations/${encodeURIComponent(organization.organizationId)}/events`)));
-        return pages.flatMap((page) => page.events);
-      })();
+      const events = await fetchOrganizerEvents(role);
       return events.map((event) => ({ id: event.eventId, name: event.name, isArchived: event.status === "archived" }));
     },
   });

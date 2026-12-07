@@ -41,7 +41,7 @@ function formatEventDateRange(start: string, end?: string | null) {
 const OrganizerDashboard = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { data: events = [], isLoading, isError, refetch } = useOrganizerEvents();
+  const { data: events = [], isLoading, isError, refetch } = useOrganizerEvents(user?.role);
   const queryClient = useQueryClient();
   const [updatingEventId, setUpdatingEventId] = useState<string | null>(null);
   const [eventSearch, setEventSearch] = useState("");
