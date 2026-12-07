@@ -1467,9 +1467,12 @@ resources:
               Statement:
                 - Effect: Allow
                   Action:
+                    - dynamodb:ConditionCheckItem
                     - dynamodb:GetItem
+                    - dynamodb:PutItem
                     - dynamodb:Query
                     - dynamodb:TransactWriteItems
+                    - dynamodb:UpdateItem
                   Resource:
                     - Fn::GetAtt:
                         - CoreTable
