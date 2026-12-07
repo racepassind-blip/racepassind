@@ -48,10 +48,7 @@ def render_ticket_pdf(
     ticket_id: str,
     qr_token: str,
 ) -> bytes:
-    qr = qrcode.make(qr_token)
-    qr_buffer = BytesIO()
-    qr.save(qr_buffer, format="PNG")
-    qr_buffer.seek(0)
+    qr_png = render_ticket_qr_png(qr_token)
 
     output = BytesIO()
     document = canvas.Canvas(output, pagesize=A4)
@@ -72,12 +69,21 @@ def render_ticket_pdf(
     document.drawString(56, height - 286, "Order")
     document.setFont("Helvetica", 11)
     document.drawString(56, height - 308, _single_line(order_id))
-    document.drawImage(ImageReader(qr_buffer), width - 220, height - 390, width=150, height=150, preserveAspectRatio=True, mask="auto")
+    document.drawImage(ImageReader(BytesIO(qr_png)), width - 220, height - 390, width=150, height=150, preserveAspectRatio=True, mask="auto")
     document.setFont("Helvetica", 9)
     document.drawString(56, 72, "Present this ticket at check-in. Cancelled registrations are not valid for admission.")
     document.drawString(56, 54, f"Ticket ID: {_single_line(ticket_id)}")
     document.showPage()
     document.save()
+    return output.getvalue()
+
+
+def render_ticket_qr_png(qr_token: str) -> bytes:
+    """Render the opaque signed ticket credential as a private PNG asset."""
+
+    qr = qrcode.make(qr_token)
+    output = BytesIO()
+    qr.save(output, format="PNG")
     return output.getvalue()
 
 

@@ -852,7 +852,7 @@ const Checkout = () => {
           status: v2Result.status,
           paymentStatus: v2Result.paymentStatus === "free" ? "not_required" : v2Result.paymentStatus,
           participant: { name: fullName, email, phone },
-          ticket: { name: tier?.name ?? "Registration", category: null },
+          ticket: null,
           event: { name: event.title, date: event.date, location: event.location },
           paymentSettings: null,
           paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined,

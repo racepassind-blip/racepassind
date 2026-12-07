@@ -45,7 +45,7 @@ def get_ticket_access(
         Params={"Bucket": ticket_bucket, "Key": object_key},
         ExpiresIn=url_expiration_seconds,
     )
-    return {
+    result = {
         "registrationId": registration_id,
         "ticketId": _text(ticket, "ticketId"),
         "orderId": _text(order, "orderId"),
@@ -54,6 +54,14 @@ def get_ticket_access(
         "downloadUrl": download_url,
         "downloadUrlExpiresInSeconds": url_expiration_seconds,
     }
+    qr_object_key = _optional_text(ticket, "qrObjectKey")
+    if qr_object_key:
+        result["qrUrl"] = object_client.generate_presigned_url(
+            ClientMethod="get_object",
+            Params={"Bucket": ticket_bucket, "Key": qr_object_key},
+            ExpiresIn=url_expiration_seconds,
+        )
+    return result
 
 
 def get_guest_ticket_access(
@@ -86,7 +94,7 @@ def get_guest_ticket_access(
         Params={"Bucket": ticket_bucket, "Key": object_key},
         ExpiresIn=url_expiration_seconds,
     )
-    return {
+    result = {
         "registrationId": registration_id,
         "ticketId": _text(ticket, "ticketId"),
         "orderId": _text(order, "orderId"),
@@ -95,6 +103,14 @@ def get_guest_ticket_access(
         "downloadUrl": download_url,
         "downloadUrlExpiresInSeconds": url_expiration_seconds,
     }
+    qr_object_key = _optional_text(ticket, "qrObjectKey")
+    if qr_object_key:
+        result["qrUrl"] = object_client.generate_presigned_url(
+            ClientMethod="get_object",
+            Params={"Bucket": ticket_bucket, "Key": qr_object_key},
+            ExpiresIn=url_expiration_seconds,
+        )
+    return result
 
 
 def _get(client: TicketAccessClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
@@ -112,6 +128,13 @@ def _text(item: dict[str, Any], name: str) -> str:
     if not isinstance(value, dict) or not isinstance(value.get("S"), str) or not value["S"]:
         raise RegistrationUnavailable("ticket record is incomplete")
     return value["S"]
+
+
+def _optional_text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"]:
+        return value["S"]
+    return None
 
 
 def _number(item: dict[str, Any], name: str) -> int:

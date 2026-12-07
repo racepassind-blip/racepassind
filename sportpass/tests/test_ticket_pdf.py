@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token, verify_ticket_token
+from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token, verify_ticket_token
 
 
 def test_ticket_token_is_signed_and_pdf_contains_a_rendered_ticket():
@@ -19,3 +19,4 @@ def test_ticket_token_is_signed_and_pdf_contains_a_rendered_ticket():
     )
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1_000
+    assert render_ticket_qr_png(token).startswith(b"\x89PNG")

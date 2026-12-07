@@ -31,7 +31,8 @@ interface ConfirmationRegistration {
   ticket: {
     version: number;
     format: string;
-    qrDataUrl: string;
+    qrDataUrl?: string;
+    qrUrl?: string;
     name?: string | null;
     category?: string | null;
     quantity?: number;
@@ -113,15 +114,18 @@ const Confirmation = () => {
   const [shareFeedback, setShareFeedback] = useState<"shared" | "copied" | null>(null);
 
   useEffect(() => {
-    if (!token) {
+    const isV2 = Boolean(initialState?.v2RegistrationId);
+    if (!token && !isV2) {
       setLoading(false);
       return;
     }
-    sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, token);
+    if (token) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, token);
     const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let ticketAttempts = 0;
     const loadConfirmation = async () => {
       try {
-        if (initialState?.v2RegistrationId) {
+        if (isV2 && initialState?.v2RegistrationId) {
           const status = token
             ? await apiRequest<{ status: string; paymentStatus: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
               method: "POST",
@@ -129,11 +133,36 @@ const Confirmation = () => {
               body: JSON.stringify({ confirmationToken: token }),
             })
             : await apiRequest<{ status: string; paymentStatus: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
+          let ticket: ConfirmationRegistration["ticket"] = null;
+          try {
+            const access = token
+              ? await apiRequest<{ qrUrl?: string; status?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, {
+                method: "POST",
+                signal: controller.signal,
+                body: JSON.stringify({ confirmationToken: token }),
+              })
+              : await apiRequest<{ qrUrl?: string; status?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, { signal: controller.signal });
+            if (access.qrUrl) {
+              ticket = {
+                version: 1,
+                format: "png",
+                qrDataUrl: access.qrUrl,
+                name: initialState.ticket?.name ?? null,
+                category: initialState.ticket?.category ?? null,
+              };
+            }
+          } catch (ticketError) {
+            if (!(ticketError instanceof ApiError && [404, 409].includes(ticketError.status))) throw ticketError;
+          }
           setConfirmation((current) => current ? {
             ...current,
             status: status.status,
             paymentStatus: status.paymentStatus === "free" ? "not_required" : status.paymentStatus,
+            ticket: ticket ?? (current.ticket?.qrDataUrl ? current.ticket : null),
           } : current);
+          if (!ticket && status.status === "confirmed" && ticketAttempts++ < 12 && !controller.signal.aborted) {
+            retryTimer = setTimeout(() => void loadConfirmation(), 5000);
+          }
           setError(null);
           return;
         }
@@ -161,7 +190,10 @@ const Confirmation = () => {
       }
     };
     void loadConfirmation();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [initialState, token]);
 
   if (!token && !initialState) return <Navigate to="/" replace />;

@@ -16,7 +16,7 @@ except ModuleNotFoundError:
 
 from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
-from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
+from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token
 from backend.secrets import ticket_signing_secret
 
 
@@ -73,6 +73,8 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         secret=ticket_signing_secret(),
     )
     object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.pdf"
+    qr_object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.png"
+    qr_png = render_ticket_qr_png(token)
     pdf = render_ticket_pdf(
         event_name=_text(event_meta, "name"),
         event_start=str(_number(event_meta, "startsAtEpoch")),
@@ -90,6 +92,14 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         ContentDisposition=f'attachment; filename="sportpass-{registration_id}.pdf"',
         ServerSideEncryption="AES256",
     )
+    s3.put_object(
+        Bucket=_required_environment("TICKETS_BUCKET"),
+        Key=qr_object_key,
+        Body=qr_png,
+        ContentType="image/png",
+        ContentDisposition=f'inline; filename="sportpass-{registration_id}-qr.png"',
+        ServerSideEncryption="AES256",
+    )
     ticket_item = {
         **_key(issued_ticket_key(org_id, registration_id)),
         "entityType": {"S": "ISSUED_TICKET"},
@@ -103,6 +113,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         "status": {"S": "ready"},
         "version": {"N": str(version)},
         "objectKey": {"S": object_key},
+        "qrObjectKey": {"S": qr_object_key},
         "qrTokenDigest": {"S": _sha256(token)},
         "issuedAtEpoch": {"N": str(int(time.time()))},
         "G1PK": {"S": f"USER#{_text(registration, 'participantId')}"},

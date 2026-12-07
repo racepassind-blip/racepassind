@@ -88,6 +88,7 @@ def _guest_records() -> tuple[FakeDynamo, str]:
             "ticketId": _s("ticket-1"),
             "status": _s("ready"),
             "objectKey": _s("tickets/org-1/registration-1/ticket-v1.pdf"),
+            "qrObjectKey": _s("tickets/org-1/registration-1/ticket-v1.png"),
             "issuedAtEpoch": _n(1_700_000_000),
         },
     }
@@ -151,6 +152,7 @@ def test_guest_ticket_access_uses_confirmation_credential() -> None:
         now_epoch=1_700_000_001,
     )
     assert result["downloadUrl"] == "https://signed.example/guest-ticket"
+    assert result["qrUrl"] == "https://signed.example/guest-ticket"
     with pytest.raises(RegistrationUnavailable):
         get_guest_ticket_access(
             client,
