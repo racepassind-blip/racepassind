@@ -38,9 +38,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             # requests that do not expose a routable public endpoint.
             require_authenticated(event)
             raise
-        import boto3
-
         if route == "POST /waitlist":
+            import boto3
+
             body = _json_body(event)
             allowed = {"event_id", "ticket_id", "name", "email"}
             if set(body) != allowed:
@@ -55,6 +55,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(201, result, request_id)
         if route == "POST /waitlist/offer":
+            import boto3
+
             body = _json_body(event)
             if set(body) != {"token"}:
                 raise ValueError("body must contain only token")
@@ -62,6 +64,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, resolve_offer(boto3.client("dynamodb"), table=_required_environment("CORE_TABLE_NAME"), token=token), request_id)
 
         if route == "POST /guest/events/{eventId}/registrations":
+            import boto3
+
             body = _json_body(event)
             if "participants" not in body:
                 raise ValueError("guest checkout requires an individual participant")
@@ -112,6 +116,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
 
         if route == "POST /guest/registrations/{registrationId}/status":
+            import boto3
+
             body = _json_body(event)
             if set(body) != {"confirmationToken"}:
                 raise ValueError("body must contain only confirmationToken")
@@ -124,6 +130,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, status, request_id)
 
         if route == "POST /guest/registrations/{registrationId}/ticket":
+            import boto3
+
             body = _json_body(event)
             if set(body) != {"confirmationToken"}:
                 raise ValueError("body must contain only confirmationToken")
@@ -140,6 +148,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, ticket, request_id)
 
         caller_id = require_authenticated(event).subject
+        import boto3
+
         if route == "GET /participant/announcements":
             limit = _query_limit(event)
             items = _participant_announcements(
