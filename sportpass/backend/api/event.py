@@ -1043,7 +1043,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             print(json.dumps(log_context, sort_keys=True))
             return _response(409, {"code": "event_changed", "message": "Event changed; retry the command"}, request_id)
         print(json.dumps(log_context, sort_keys=True))
-        return _response(500, {"code": "internal_error", "message": "Unable to process event request"}, request_id)
+        response_body: dict[str, Any] = {
+            "code": "internal_error",
+            "message": "Unable to process event request",
+        }
+        if os.environ.get("SPORTPASS_STAGE", "").lower() != "prod":
+            for key in ("errorCode", "reason", "operation"):
+                if isinstance(log_context.get(key), str):
+                    response_body[key] = log_context[key]
+        return _response(500, response_body, request_id)
 
 
 def _route(event: dict[str, Any]) -> str:
@@ -2680,6 +2688,10 @@ def _safe_error_metadata(error: Exception) -> dict[str, str]:
     operation_name = getattr(error, "operation_name", None)
     if isinstance(operation_name, str):
         metadata["operation"] = operation_name
+    if "reason" not in metadata:
+        reason = str(error).strip()
+        if reason:
+            metadata["reason"] = _log_text(reason)
     return metadata
 
 

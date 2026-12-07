@@ -206,3 +206,12 @@ def test_banner_upload_route_requires_authentication():
         },
         object(),
     )
+
+    assert response["statusCode"] == 401
+
+
+def test_safe_error_metadata_includes_runtime_reason():
+    assert _safe_error_metadata(RuntimeError("missing required environment setting: EVENT_MEDIA_BUCKET")) == {
+        "errorType": "RuntimeError",
+        "reason": "missing required environment setting: EVENT_MEDIA_BUCKET",
+    }
