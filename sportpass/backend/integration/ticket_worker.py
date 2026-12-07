@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import traceback
 from typing import Any
 
 # The production bundle uses Serverless v4's built-in Python requirements zip
@@ -31,7 +32,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str
         try:
             _process_record(dynamodb, s3, record)
         except Exception as error:  # pragma: no cover - AWS/runtime boundary
-            print(json.dumps({"event": "ticket_issue_retry", "messageId": message_id, "errorType": type(error).__name__}))
+            print(json.dumps({
+                "event": "ticket_issue_retry",
+                "messageId": message_id,
+                "error": {
+                    "type": type(error).__name__,
+                    "code": _provider_error_code(error),
+                    "operation": getattr(error, "operation_name", None),
+                    "message": str(error),
+                    "response": _sanitize_log_value(getattr(error, "response", None)),
+                    "traceback": traceback.format_exc(),
+                },
+            }, default=str))
             failures.append({"itemIdentifier": message_id})
     return {"batchItemFailures": failures}
 
@@ -239,6 +251,32 @@ def _sha256(value: str) -> str:
     import hashlib
 
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _provider_error_code(error: BaseException) -> str | None:
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return None
+    details = response.get("Error")
+    if not isinstance(details, dict):
+        return None
+    code = details.get("Code")
+    return code if isinstance(code, str) and code else None
+
+
+_SENSITIVE_LOG_KEYS = {"authorization", "password", "secret", "token"}
+
+
+def _sanitize_log_value(value: Any, key: str | None = None) -> Any:
+    if key is not None and key.replace("_", "").replace("-", "").lower() in _SENSITIVE_LOG_KEYS:
+        return "[REDACTED]"
+    if isinstance(value, dict):
+        return {str(name): _sanitize_log_value(item, str(name)) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_log_value(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return repr(value)
 
 
 def _identifier(value: Any, name: str) -> str:
