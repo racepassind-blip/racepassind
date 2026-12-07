@@ -8,7 +8,7 @@ import os
 import uuid
 from typing import Any
 
-from backend.api.auth import require_authenticated, require_organization_membership
+from backend.api.auth import require_organization_membership, resolve_authenticated
 from backend.domain.errors import DomainError, RegistrationUnavailable
 from backend.persistence.checkin_service import check_in_registration
 from backend.persistence.keys import event_checkpoint_key, event_lookup_key, event_meta_key, registration_lookup_key, registration_meta_key, ticket_lookup_key
@@ -18,7 +18,7 @@ from backend.secrets import ticket_signing_secret
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = _request_id(event, context)
     try:
-        auth = require_authenticated(event)
+        auth = resolve_authenticated(event)
         route = _route(event)
         if route == "POST /organizer/checkins/scan":
             return _compat_scan(event, auth, request_id)
@@ -247,7 +247,9 @@ def _required_environment(name: str) -> str:
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, PermissionError):
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     if isinstance(error, RegistrationUnavailable):
         return _response(409, {"code": "checkin_unavailable", "message": str(error)}, request_id)
     return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)

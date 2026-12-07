@@ -30,7 +30,7 @@ except ModuleNotFoundError:
 
 import qrcode
 
-from backend.api.auth import require_authenticated, require_organization_membership, require_privileged_admin
+from backend.api.auth import require_organization_membership, require_privileged_admin, resolve_authenticated
 from backend.domain.errors import DomainError, EventUnavailable, RegistrationUnavailable
 from backend.persistence.keys import organization_profile_key
 from backend.persistence.organization_service import list_user_organizations
@@ -69,10 +69,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             require_privileged_admin(event)
             return _response(200, _record_payout(dynamodb, table, _path(event, "listingId"), _json_body(event)), request_id)
 
-        auth = require_authenticated(event)
+        auth = resolve_authenticated(event)
         if route == "GET /organizer/organizations":
-            if not auth.roles:
-                auth = require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
             return _response(200, _organizer_organizations(dynamodb, table, auth.subject, is_admin=auth.has_at_least("admin")), request_id)
         if route == "GET /organizer/credits":
             return _response(200, _credit_wallet(dynamodb, table, auth.subject, _query(event)), request_id)
@@ -1273,7 +1271,9 @@ def _required_environment(name: str) -> str:
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, PermissionError):
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
 
 

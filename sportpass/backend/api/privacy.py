@@ -154,8 +154,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, _get_request(client, table, request_id_value), request_id)
 
         return _response(404, {"code": "not_found", "message": "Route not found"}, request_id)
-    except PermissionError:
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+    except PermissionError as error:
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     except RegistrationUnavailable:
         return _response(409, {"code": "registration_unavailable", "message": "Guest registration is not available"}, request_id)
     except ValueError as error:

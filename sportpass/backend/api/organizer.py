@@ -14,7 +14,7 @@ from datetime import date
 from datetime import datetime, timezone
 from typing import Any
 
-from backend.api.auth import require_authenticated, require_organization_membership
+from backend.api.auth import require_organization_membership, resolve_authenticated
 from backend.domain.errors import DomainError, RegistrationUnavailable
 from backend.domain.pricing import OrderPricingInput, calculate_order_pricing
 from backend.persistence.event_service import list_organization_events
@@ -52,14 +52,7 @@ from backend.persistence.organizer_registration_service import (
 
 
 def _authenticated(event: dict[str, Any]):
-    """Resolve API Gateway claims and recover groups omitted by the JWT authorizer."""
-
-    auth = require_authenticated(event)
-    if auth.roles:
-        return auth
-    import boto3
-
-    return require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
+    return resolve_authenticated(event)
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

@@ -66,6 +66,17 @@ def require_authenticated(event: dict[str, Any], *, cognito_client: Any | None =
     )
 
 
+def resolve_authenticated(event: dict[str, Any]) -> AuthContext:
+    """Resolve verified claims and recover Cognito groups omitted by API Gateway."""
+
+    context = require_authenticated(event)
+    if context.roles:
+        return context
+    import boto3
+
+    return require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
+
+
 def require_role(event: dict[str, Any], *roles: str, cognito_client: Any | None = None) -> AuthContext:
     context = require_authenticated(event, cognito_client=cognito_client)
     normalized = {ROLE_ALIASES.get(role.strip().lower()) for role in roles}

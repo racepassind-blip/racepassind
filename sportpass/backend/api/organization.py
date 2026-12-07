@@ -11,7 +11,7 @@ from email import policy
 from email.parser import BytesParser
 from typing import Any
 
-from backend.api.auth import require_authenticated, require_organization_membership, require_privileged_admin
+from backend.api.auth import require_authenticated, require_organization_membership, require_privileged_admin, resolve_authenticated
 from backend.domain.errors import DomainError, IdempotencyConflict, OrganizationConflict, OrganizationUnavailable
 from backend.persistence.organization_service import (
     add_organizer_membership,
@@ -34,7 +34,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "POST /organizer/organizations/{organizationId}/paid-verification/documents",
             "POST /organizer/organizations/{organizationId}/payment-methods/request",
         }:
-            auth = require_authenticated(event)
+            auth = resolve_authenticated(event)
             import boto3
 
             dynamodb = boto3.client("dynamodb")
@@ -559,7 +559,9 @@ def _required_environment(name: str) -> str:
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, PermissionError):
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     if isinstance(error, IdempotencyConflict):
         return _response(409, {"code": "idempotency_conflict", "message": str(error)}, request_id)
     if isinstance(error, OrganizationConflict):

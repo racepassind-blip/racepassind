@@ -452,8 +452,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             # never invent balances, payment receipts, or verification state.
             return _response(200, _compat_get(route, client, table, _query(event), cognito), request_id)
         return _response(404, {"code": "not_found", "message": "Route not found"}, request_id)
-    except PermissionError:
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+    except PermissionError as error:
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     except ValueError as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
