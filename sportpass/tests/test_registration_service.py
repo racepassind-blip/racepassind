@@ -25,7 +25,8 @@ class FakeDynamoClient:
     def get_item(self, **kwargs: object) -> dict[str, object]:
         key = kwargs["Key"]
         assert isinstance(key, dict)
-        return {"Item": self.items.get((key["PK"], key["SK"]))} if (key["PK"], key["SK"]) in self.items else {}
+        logical_key = (key["PK"]["S"], key["SK"]["S"])
+        return {"Item": self.items[logical_key]} if logical_key in self.items else {}
 
     def transact_write_items(self, **kwargs: object) -> dict[str, object]:
         actions = kwargs["TransactItems"]

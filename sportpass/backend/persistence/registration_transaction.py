@@ -257,7 +257,10 @@ def build_registration_transaction(
             "UpdateExpression": event_inventory_update_expression,
             "ConditionExpression": "#version = :eventInventoryVersion AND #available >= :participants",
             "ExpressionAttributeNames": event_inventory_names,
-            "ExpressionAttributeValues": common_values,
+            "ExpressionAttributeValues": {
+                name: common_values[name]
+                for name in (":one", ":participants", ":eventInventoryVersion")
+            },
         }
     }
 

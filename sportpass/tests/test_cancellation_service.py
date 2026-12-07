@@ -26,7 +26,8 @@ class FakeClient:
         self.transactions = []
 
     def get_item(self, *, Key, **kwargs):
-        return {"Item": self.records.get((Key["PK"], Key["SK"]))} if (Key["PK"], Key["SK"]) in self.records else {}
+        logical_key = (Key["PK"]["S"], Key["SK"]["S"])
+        return {"Item": self.records[logical_key]} if logical_key in self.records else {}
 
     def transact_write_items(self, **kwargs):
         self.transactions.append(kwargs)

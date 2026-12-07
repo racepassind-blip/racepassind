@@ -74,7 +74,9 @@ def create_registration(
 
     now = int(time.time()) if now_epoch is None else now_epoch
     lookup = _get(client, core_table_name, event_lookup_key(event_id))
-    org_id = _required_text(lookup, "orgId")
+    if lookup is None:
+        raise RegistrationUnavailable("event is not available")
+    org_id = _required_text(lookup, "organizationId" if "organizationId" in lookup else "orgId")
 
     existing_command_key, _ = command_key(org_id, caller_id, idempotency_key)
     existing = _get(client, core_table_name, existing_command_key)
@@ -246,7 +248,11 @@ def canonical_payload_digest(
 
 
 def _get(client: DynamoClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
-    response = client.get_item(TableName=table_name, Key=key, ConsistentRead=True)
+    response = client.get_item(
+        TableName=table_name,
+        Key={name: {"S": value} for name, value in key.items()},
+        ConsistentRead=True,
+    )
     return response.get("Item")
 
 
