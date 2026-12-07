@@ -1876,6 +1876,13 @@ resources:
                               - CoreTable
                               - Arn
                           - /index/EventIndex
+                - Effect: Allow
+                  Action:
+                    - dynamodb:BatchGetItem
+                  Resource:
+                    Fn::GetAtt:
+                      - CoreTable
+                      - Arn
           - PolicyName: event-cognito-groups
             PolicyDocument:
               Version: '2012-10-17'

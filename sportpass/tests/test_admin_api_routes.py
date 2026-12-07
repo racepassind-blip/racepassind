@@ -31,3 +31,12 @@ def test_event_api_role_can_resolve_cognito_groups_when_gateway_omits_them():
 
     assert "PolicyName: event-cognito-groups" in event_role
     assert "- cognito-idp:AdminListGroupsForUser" in event_role
+
+
+def test_event_api_role_can_batch_read_participant_snapshots():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+    event_role = serverless.split("    EventApiRole:", 1)[1].split("    CheckInApiRole:", 1)[0]
+    batch_read = event_role.split("- dynamodb:BatchGetItem", 1)[1].split("- PolicyName:", 1)[0]
+
+    assert "Fn::GetAtt:" in batch_read
+    assert "- CoreTable" in batch_read
