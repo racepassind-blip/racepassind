@@ -2416,11 +2416,16 @@ def _patch_event_compatibility(
         compatibility.update(updates)
     metadata_json = json.dumps(compatibility, ensure_ascii=False, separators=(",", ":"))
     now = int(time.time())
-    values = {
+    meta_values = {
         ":status": {"S": next_status},
         ":registrationOpen": {"BOOL": next_registration_open},
         ":compatibility": {"S": metadata_json},
         ":now": {"N": str(now)},
+        ":currentVersion": {"N": str(current_version)},
+        ":nextVersion": {"N": str(next_version)},
+    }
+    lookup_values = {
+        ":status": {"S": next_status},
         ":currentVersion": {"N": str(current_version)},
         ":nextVersion": {"N": str(next_version)},
     }
@@ -2432,7 +2437,7 @@ def _patch_event_compatibility(
                 "UpdateExpression": "SET #status = :status, registrationOpen = :registrationOpen, compatibilityJson = :compatibility, updatedAtEpoch = :now, #version = :nextVersion",
                 "ConditionExpression": "#version = :currentVersion",
                 "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
-                "ExpressionAttributeValues": values,
+                "ExpressionAttributeValues": meta_values,
             }
         },
         {
@@ -2442,7 +2447,7 @@ def _patch_event_compatibility(
                 "UpdateExpression": "SET #status = :status, #version = :nextVersion",
                 "ConditionExpression": "#version = :currentVersion",
                 "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
-                "ExpressionAttributeValues": values,
+                "ExpressionAttributeValues": lookup_values,
             }
         },
     ]
@@ -2459,7 +2464,13 @@ def _patch_event_compatibility(
                 "UpdateExpression": "SET #status = :status, registrationOpen = :registrationOpen, compatibilityJson = :compatibility, version = :nextVersion",
                 "ConditionExpression": "#status = :published",
                 "ExpressionAttributeNames": {"#status": "status"},
-                "ExpressionAttributeValues": {**values, ":published": {"S": "published"}},
+                "ExpressionAttributeValues": {
+                    ":status": {"S": next_status},
+                    ":registrationOpen": {"BOOL": next_registration_open},
+                    ":compatibility": {"S": metadata_json},
+                    ":nextVersion": {"N": str(next_version)},
+                    ":published": {"S": "published"},
+                },
             }
         })
     client.transact_write_items(TransactItems=actions)

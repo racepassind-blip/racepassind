@@ -215,3 +215,41 @@ def test_safe_error_metadata_includes_runtime_reason():
         "errorType": "RuntimeError",
         "reason": "missing required environment setting: EVENT_MEDIA_BUCKET",
     }
+
+
+def test_compatibility_patch_scopes_expression_values_to_each_transaction_action(monkeypatch):
+    class TransactionClient:
+        def __init__(self, projection=None):
+            self.projection = projection
+            self.transaction = None
+
+        def get_item(self, **_kwargs):
+            return {"Item": self.projection} if self.projection is not None else {}
+
+        def transact_write_items(self, **kwargs):
+            self.transaction = kwargs["TransactItems"]
+
+    monkeypatch.setenv("CORE_TABLE_NAME", "core-test")
+    meta = {
+        "version": {"N": "1"},
+        "status": {"S": "draft"},
+        "registrationOpen": {"BOOL": False},
+        "compatibilityJson": {"S": "{}"},
+    }
+    client = TransactionClient()
+
+    event_api._patch_event_compatibility(client, organization_id="org-1", event_id="event-1", meta=meta, updates={"bannerUrl": "https://example.test/banner"})
+
+    assert set(client.transaction[0]["Update"]["ExpressionAttributeValues"]) == {
+        ":status", ":registrationOpen", ":compatibility", ":now", ":currentVersion", ":nextVersion",
+    }
+    assert set(client.transaction[1]["Update"]["ExpressionAttributeValues"]) == {
+        ":status", ":currentVersion", ":nextVersion",
+    }
+
+    published_client = TransactionClient({"status": {"S": "published"}})
+    event_api._patch_event_compatibility(published_client, organization_id="org-1", event_id="event-1", meta=meta, updates={"bannerUrl": "https://example.test/banner"})
+
+    assert set(published_client.transaction[2]["Update"]["ExpressionAttributeValues"]) == {
+        ":status", ":registrationOpen", ":compatibility", ":nextVersion", ":published",
+    }
