@@ -51,11 +51,22 @@ from backend.persistence.organizer_registration_service import (
 )
 
 
+def _authenticated(event: dict[str, Any]):
+    """Resolve API Gateway claims and recover groups omitted by the JWT authorizer."""
+
+    auth = require_authenticated(event)
+    if auth.roles:
+        return auth
+    import boto3
+
+    return require_authenticated(event, cognito_client=boto3.client("cognito-idp"))
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     request_id = _request_id(event, context)
     try:
         route = _route(event)
-        auth = require_authenticated(event)
+        auth = _authenticated(event)
         import boto3
 
         dynamodb = boto3.client("dynamodb")
@@ -193,7 +204,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "GET /organizer/payments/export",
             "GET /organizer/refunds",
         }:
-            auth = require_authenticated(event)
+            auth = _authenticated(event)
             rows = _finance_rows(
                 dynamodb,
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
@@ -1702,7 +1713,9 @@ def _required_environment(name: str) -> str:
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:
     if isinstance(error, PermissionError):
-        return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        if str(error) in {"authentication required", "authenticated subject is invalid"}:
+            return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
+        return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
     if isinstance(error, RegistrationUnavailable):
         return _response(409, {"code": "roster_unavailable", "message": str(error)}, request_id)
     return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
