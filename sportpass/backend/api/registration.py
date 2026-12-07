@@ -317,15 +317,24 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except (ValueError, DomainError, PermissionError) as error:
         return _domain_error(error, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
-        if type(error).__name__ == "TransactionCanceledException":
+        error_code = _provider_error_code(error)
+        if type(error).__name__ == "TransactionCanceledException" or error_code == "TransactionCanceledException":
             return _response(
                 409,
                 {"code": "registration_changed", "message": "Availability changed; retry with the same idempotency key"},
                 request_id,
             )
         # Do not return provider details or PII. CloudWatch logging can be
-        # connected to structured collection later; this line is sanitized.
-        print(json.dumps({"event": "registration_unexpected_error", "requestId": request_id, "errorType": type(error).__name__}))
+        # connected to structured collection later. The provider code is safe
+        # diagnostic metadata; the provider message may contain request data
+        # and is intentionally excluded.
+        print(json.dumps({
+            "event": "registration_unexpected_error",
+            "requestId": request_id,
+            "errorType": type(error).__name__,
+            "errorCode": error_code,
+            "operation": getattr(error, "operation_name", None),
+        }))
         return _response(500, {"code": "internal_error", "message": "Unable to create registration"}, request_id)
 
 
@@ -429,6 +438,19 @@ def _registration_group_payload(
     if primary_email is None or primary_phone is None:
         raise ValueError("the primary participant requires contact details")
     return ticket_id, tuple(snapshots), addons_subtotal_paise
+
+
+def _provider_error_code(error: BaseException) -> str | None:
+    """Return an SDK error code without exposing provider error details."""
+
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return None
+    details = response.get("Error")
+    if not isinstance(details, dict):
+        return None
+    code = details.get("Code")
+    return code if isinstance(code, str) and code else None
 
 
 def _registration_addon_total(compatibility: dict[str, Any], selections: dict[str, Any]) -> int:

@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 
 import pytest
+from botocore.exceptions import ClientError
 
-from backend.api.registration import _registration_payload, _route, handler
+from backend.api.registration import _provider_error_code, _registration_payload, _route, handler
 
 
 def test_handler_rejects_requests_without_jwt_subject() -> None:
@@ -47,3 +48,13 @@ def test_guest_routes_are_distinct_public_contracts() -> None:
     assert _route({"routeKey": "POST /guest/events/{eventId}/registrations"}) == "POST /guest/events/{eventId}/registrations"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/status"}) == "POST /guest/registrations/{registrationId}/status"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/ticket"}) == "POST /guest/registrations/{registrationId}/ticket"
+
+
+def test_provider_error_code_is_safe_and_preserves_dynamo_condition_classification() -> None:
+    error = ClientError(
+        {"Error": {"Code": "TransactionCanceledException", "Message": "private provider details"}},
+        "TransactWriteItems",
+    )
+
+    assert _provider_error_code(error) == "TransactionCanceledException"
+    assert _provider_error_code(RuntimeError("private details")) is None
