@@ -212,7 +212,7 @@ def build_registration_transaction(
     event_meta_condition = {
         "ConditionCheck": {
             "TableName": "__CORE_TABLE_NAME__",
-            "Key": event_meta_key(values.org_id, values.event_id),
+            "Key": _item_key(event_meta_key(values.org_id, values.event_id)),
             "ConditionExpression": event_condition_expression,
             "ExpressionAttributeNames": event_condition_names,
             "ExpressionAttributeValues": event_condition_values,
@@ -222,10 +222,10 @@ def build_registration_transaction(
     ticket_meta_condition = {
         "ConditionCheck": {
             "TableName": "__CORE_TABLE_NAME__",
-            "Key": {
+            "Key": _item_key({
                 "PK": f"ORG#{values.org_id}#EVENT#{values.event_id}",
                 "SK": f"TICKET#{values.ticket_id}",
-            },
+            }),
             "ConditionExpression": "#status = :active AND #version = :ticketMetaVersion",
             "ExpressionAttributeNames": {
                 "#status": "status",
@@ -253,7 +253,7 @@ def build_registration_transaction(
     event_inventory_update = {
         "Update": {
             "TableName": "__CORE_TABLE_NAME__",
-            "Key": event_key,
+            "Key": _item_key(event_key),
             "UpdateExpression": event_inventory_update_expression,
             "ConditionExpression": "#version = :eventInventoryVersion AND #available >= :participants",
             "ExpressionAttributeNames": event_inventory_names,
@@ -278,7 +278,7 @@ def build_registration_transaction(
     ticket_inventory_update = {
         "Update": {
             "TableName": "__CORE_TABLE_NAME__",
-            "Key": ticket_key,
+            "Key": _item_key(ticket_key),
             "UpdateExpression": ticket_inventory_expression,
             "ConditionExpression": "#version = :ticketInventoryVersion AND #available >= :one",
             "ExpressionAttributeNames": ticket_inventory_names,

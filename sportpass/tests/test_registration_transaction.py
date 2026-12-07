@@ -84,6 +84,20 @@ def test_registration_transaction_is_bounded_and_atomic() -> None:
     assert transaction.transact_items[9]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_LOOKUP"}
 
 
+def test_registration_transaction_uses_typed_dynamodb_keys() -> None:
+    transaction = build_registration_transaction(_transaction_input())
+
+    for action in transaction.transact_items:
+        payload = next(iter(action.values()))
+        key = payload.get("Key")
+        if key is None:
+            continue
+        assert all(
+            isinstance(key_part, dict) and set(key_part) == {"S"} and isinstance(key_part["S"], str)
+            for key_part in (key.get("PK"), key.get("SK"))
+        )
+
+
 def test_registration_transaction_uses_server_owned_tenant_keys() -> None:
     transaction = build_registration_transaction(_transaction_input())
     items = transaction.transact_items
@@ -92,7 +106,8 @@ def test_registration_transaction_uses_server_owned_tenant_keys() -> None:
         payload = next(iter(action.values()))
         if "Key" in payload:
             key = payload["Key"]
-            assert key["PK"].startswith("ORG#org-1") or key["PK"].startswith("UNIQUE#REGISTRATION#")
+            partition_key = key["PK"]["S"]
+            assert partition_key.startswith("ORG#org-1") or partition_key.startswith("UNIQUE#REGISTRATION#")
         if "Item" in payload:
             assert (
                 payload["Item"]["PK"]["S"].startswith("ORG#org-1")
