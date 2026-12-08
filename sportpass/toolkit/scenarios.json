@@ -1,0 +1,36 @@
+{
+  "profiles": [
+    {
+      "name": "quiet-month",
+      "usage": {"api_requests": 1000, "sqs_requests": 200, "cloudfront_requests": 0},
+      "lambda": {"invocations": 1000, "gb_seconds": 256},
+      "dynamodb": {"read_units": 1200, "write_units": 500, "transaction_write_units": 120, "gsi_write_units": 180},
+      "s3": {"storage_gb_month": 0.1, "requests": 100},
+      "assumptions": {"target_usd": 5, "excluded": ["domain", "payment_fees", "WhatsApp/SMS", "large_media"]}
+    },
+    {
+      "name": "small-event-month",
+      "usage": {"api_requests": 15000, "sqs_requests": 4000, "cloudfront_requests": 5000},
+      "lambda": {"invocations": 15000, "gb_seconds": 4500},
+      "dynamodb": {"read_units": 24000, "write_units": 10000, "transaction_write_units": 2500, "gsi_write_units": 5000},
+      "s3": {"storage_gb_month": 0.5, "requests": 2500},
+      "assumptions": {"target_usd": 10, "registrations": 500}
+    },
+    {
+      "name": "event-day-500",
+      "usage": {"api_requests": 40000, "sqs_requests": 12000, "cloudfront_requests": 30000},
+      "lambda": {"invocations": 40000, "gb_seconds": 12000},
+      "dynamodb": {"read_units": 65000, "write_units": 24000, "transaction_write_units": 6000, "gsi_write_units": 12000},
+      "s3": {"storage_gb_month": 1, "requests": 8000},
+      "assumptions": {"checkins": 500, "ticket_readers": 500}
+    },
+    {
+      "name": "burst-1500-clients",
+      "usage": {"api_requests": 90000, "sqs_requests": 30000, "cloudfront_requests": 120000},
+      "lambda": {"invocations": 90000, "gb_seconds": 30000},
+      "dynamodb": {"read_units": 150000, "write_units": 60000, "transaction_write_units": 15000, "gsi_write_units": 30000},
+      "s3": {"storage_gb_month": 2, "requests": 20000},
+      "assumptions": {"clients": 1500, "last_seat_contention": true}
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "system": "core",
+      "owner": "Core service",
+      "data_classes": ["participant identity", "organizer identity", "registration", "ticket metadata"],
+      "retention": "Product policy required; minimize after account deletion",
+      "deletion_behavior": "Scrub direct identifiers, revoke access, and emit an idempotent erasure command for dependent services"
+    },
+    {
+      "system": "payments",
+      "owner": "Payments service",
+      "data_classes": ["payment attempts", "provider references", "refund evidence"],
+      "retention": "Financial and provider retention policy required",
+      "deletion_behavior": "De-identify where allowed, retain only evidence required by policy, and never delete provider truth blindly"
+    },
+    {
+      "system": "notifications",
+      "owner": "Notifications service",
+      "data_classes": ["recipient contact", "template variables", "delivery attempts"],
+      "retention": "Product policy required; suppress pending work after erasure request",
+      "deletion_behavior": "Cancel or suppress pending jobs, scrub delivery copies, and retain only minimal operational evidence"
+    },
+    {
+      "system": "object_storage",
+      "owner": "Core service",
+      "data_classes": ["tickets", "verification documents", "merchandise media"],
+      "retention": "Ticket PDFs: event end plus 90 days; other object classes follow their documented policy",
+      "deletion_behavior": "Delete or quarantine objects through an idempotent lifecycle worker and expire old versions"
+    },
+    {
+      "system": "logs",
+      "owner": "Platform operations",
+      "data_classes": ["request metadata", "audit events", "provider error metadata"],
+      "retention": "Operational retention policy required",
+      "deletion_behavior": "Redact at write time, avoid sensitive payloads, and expire logs on a bounded schedule"
+    }
+  ]
+}

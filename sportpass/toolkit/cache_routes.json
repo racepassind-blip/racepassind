@@ -1,0 +1,17 @@
+{
+  "public": [
+    "GET /events",
+    "GET /events/{eventId}"
+  ],
+  "private": [
+    "GET /registrations/me",
+    "GET /registrations/{registrationId}",
+    "GET /registrations/{registrationId}/ticket",
+    "GET /organizer/events/{eventId}/dashboard"
+  ],
+  "mutation": [
+    "POST /events/{eventId}/registrations",
+    "POST /organizations/{organizationId}/events/{eventId}/check-ins",
+    "POST /registrations/{registrationId}/refund-request"
+  ]
+}

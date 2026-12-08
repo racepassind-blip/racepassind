@@ -1,0 +1,13 @@
+{
+  "lambda_invocation_per_million": 1,
+  "lambda_gb_second": 0.000001,
+  "api_request_per_million": 1,
+  "dynamodb_read_unit_per_million": 1,
+  "dynamodb_write_unit_per_million": 1,
+  "sqs_request_per_million": 1,
+  "s3_storage_gb_month": 1,
+  "s3_request_per_thousand": 1,
+  "cloudwatch_ingest_gb": 1,
+  "cloudfront_request_per_million": 1,
+  "delivery_provider": 1
+}

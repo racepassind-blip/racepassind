@@ -1,0 +1,22 @@
+{
+  "python": [
+    "pytest -q tests payment_service/tests notification_service/tests toolkit/tests",
+    "python -m compileall -q backend payment_service notification_service toolkit",
+    "ruff check backend payment_service notification_service toolkit",
+    "mypy backend payment_service notification_service toolkit"
+  ],
+  "frontend": [
+    "npm run lint -- --max-warnings=0",
+    "npm run typecheck",
+    "npm test -- --run",
+    "npm run build"
+  ],
+  "security": [
+    "pip-audit -r requirements.txt",
+    "npm audit --audit-level=high"
+  ],
+  "deployment": [
+    "npx --no-install serverless print --stage dev",
+    "npx --no-install serverless package --stage dev"
+  ]
+}

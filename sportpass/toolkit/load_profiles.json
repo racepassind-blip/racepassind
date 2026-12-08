@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "purpose": "Non-production scalability plans for the SportPass V2 rebuild",
+  "runner": "aws-distributed-load-testing-k6-native",
+  "script": "load_tests/k6/sportpass.js",
+  "profiles": [
+    {
+      "name": "registration-burst-1500",
+      "clients": 1500,
+      "duration_seconds": 120,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "sandbox",
+      "routes": ["GET /events", "GET /events/{eventId}", "POST /events/{eventId}/registrations"],
+      "success_rules": ["no unauthorized access", "no duplicate registrations", "controlled 429s are visible", "queue drain is measured"]
+    },
+    {
+      "name": "last-seat-contention",
+      "clients": 500,
+      "duration_seconds": 60,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "sandbox",
+      "routes": ["POST /events/{eventId}/registrations"],
+      "success_rules": ["inventory never goes below zero", "confirmed registrations never exceed capacity", "transaction conflicts are bounded"]
+    },
+    {
+      "name": "payment-polling-1500",
+      "clients": 1500,
+      "duration_seconds": 300,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "sandbox",
+      "routes": ["POST /events/{eventId}/registrations", "GET /product-orders/{orderId}/cashfree/status"],
+      "success_rules": ["polling is bounded and visible-only", "provider callbacks are idempotent", "no duplicate financial effects"]
+    },
+    {
+      "name": "checkin-burst-500",
+      "clients": 500,
+      "duration_seconds": 1800,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "stub",
+      "routes": ["POST /organizations/{organizationId}/events/{eventId}/check-ins"],
+      "success_rules": ["duplicate scans are safe", "only confirmed tickets admit", "check-in writes remain tenant-scoped"]
+    },
+    {
+      "name": "notification-fanout-1500",
+      "clients": 1500,
+      "duration_seconds": 900,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "stub",
+      "routes": ["POST /admin/communication/test-email", "POST /admin/communication/test-whatsapp"],
+      "success_rules": ["email and WhatsApp jobs are independent", "per-channel quota is enforced", "DLQ and queue-drain time are recorded"]
+    },
+    {
+      "name": "two-organizer-concurrency",
+      "clients": 2,
+      "duration_seconds": 900,
+      "target_p95_ms": 2000,
+      "environment": "dev",
+      "staging_only": true,
+      "synthetic_data": true,
+      "provider_mode": "stub",
+      "routes": ["GET /organizer/registrations", "GET /organizer/events/{eventId}/registrations.csv", "POST /organizer/events/{eventId}/announcements"],
+      "success_rules": ["tenant isolation holds", "exports do not starve registration paths", "campaign fan-out is bounded"]
+    }
+  ]
+}

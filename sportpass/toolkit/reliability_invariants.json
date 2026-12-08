@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "name": "registration has atomic last-seat and command guards",
+      "file": "backend/persistence/registration_transaction.py",
+      "must_contain": [
+        "#available >= :participants",
+        "#available >= :one",
+        "ConditionExpression\": \"attribute_not_exists(PK)\""
+      ]
+    },
+    {
+      "name": "registration service replays idempotent results",
+      "file": "backend/persistence/registration_service.py",
+      "must_contain": [
+        "IdempotencyConflict",
+        "reused_idempotent_result=True",
+        "ConsistentRead=True"
+      ]
+    },
+    {
+      "name": "notification jobs are channel independent",
+      "file": "notification_service/notification_domain/contracts.py",
+      "must_contain": [
+        "self.envelope.product_id}|{self.envelope.tenant_id}|{self.channel}|{self.dedupe_key}"
+      ]
+    },
+    {
+      "name": "notification provider keys remain stable",
+      "file": "notification_service/handlers/delivery.py",
+      "must_contain": [
+        "def _provider_idempotency_key",
+        "idempotency_key=_provider_idempotency_key"
+      ],
+      "must_not_contain": [
+        "claim.attempt_number}:{provider_name",
+        "idempotency_key=f\"{claim.job_id}:{claim.attempt_number}"
+      ]
+    },
+    {
+      "name": "expired notification sends require reconciliation",
+      "file": "notification_service/notification_persistence/store.py",
+      "must_contain": [
+        "def expired_sending_jobs",
+        "def mark_expired_sending_unknown",
+        "#status = :queued AND availableAtEpoch <= :now"
+      ]
+    },
+    {
+      "name": "unknown notification retries require an explicit admin review",
+      "file": "backend/api/admin.py",
+      "must_contain": [
+        "only notifications marked needs_review can be retried",
+        "attribute_not_exists(notificationRetryOutboxId)",
+        "adminRetryIdempotencyKey",
+        "notificationRetryRequestedBy"
+      ]
+    },
+    {
+      "name": "payment webhook receipts are conditional",
+      "file": "payment_service/handlers/webhook.py",
+      "must_contain": [
+        "ConditionExpression=\"attribute_not_exists(PK)\"",
+        "webhook_receipt_key"
+      ]
+    },
+    {
+      "name": "payment intent claims are atomic",
+      "file": "payment_service/payment_persistence/payment_transaction.py",
+      "must_contain": [
+        "command_key(envelope.product_id, envelope.tenant_id, envelope.idempotency_key)",
+        "order_lookup_key(payment.product_id, payment.tenant_id, payment.product_order_id)",
+        "ConditionExpression\": \"attribute_not_exists(PK)\""
+      ]
+    }
+  ]
+}
