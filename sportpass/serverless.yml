@@ -1564,6 +1564,12 @@ resources:
                               - CoreTable
                               - Arn
                           - /index/OwnerIndex
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/EventIndex
           - PolicyName: organizer-notification-intents
             PolicyDocument:
               Version: '2012-10-17'
