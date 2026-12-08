@@ -79,6 +79,7 @@ type RegistrationResponse = {
   } | null;
   paymentCollectionMethod?: "DIRECT_UPI" | "CASHFREE_MANAGED";
   v2RegistrationId?: string;
+  v2RegistrationMode?: RegistrationMode;
   registrations?: RegistrationResponse[];
 };
 
@@ -857,6 +858,7 @@ const Checkout = () => {
           paymentSettings: null,
           paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined,
           v2RegistrationId: v2Result.registrationId,
+          v2RegistrationMode: isParticipant && user ? "account" : "guest",
         };
         const mapped: BatchRegistrationResponse = { ...child, registrations: [child] };
         registrationRequestKeyRef.current = null;

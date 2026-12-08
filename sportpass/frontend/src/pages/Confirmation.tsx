@@ -6,7 +6,7 @@ import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError, API_BASE, downloadGuestTicket, downloadPrivateTicket, resolveCsrfToken, trackApiRequest } from "@/lib/api";
 import { formatPaise } from "@/lib/platform-fee";
-import { isTicketNotReadyError } from "@/lib/registration-ticket";
+import { isConfirmationReadRetryableError, isTicketNotReadyError } from "@/lib/registration-ticket";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
@@ -22,6 +22,7 @@ interface ConfirmationRegistration {
   platformFeeBearer?: "ORGANIZER" | "PARTICIPANT";
   participantTotalPaise?: number;
   participantAccountLinked?: boolean;
+  v2RegistrationMode?: "account" | "guest";
   status: string;
   checkInStatus?: "checked_in" | "not_checked_in";
   checkedInAt?: string | null;
@@ -126,10 +127,24 @@ const Confirmation = () => {
     const controller = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let ticketAttempts = 0;
+    let confirmationAttempts = 0;
     setTicketDelayed(false);
     const loadConfirmation = async () => {
       try {
         if (isV2 && initialState?.v2RegistrationId) {
+          // Guest creation returns the authoritative confirmation state in the
+          // same response as the credential. If a credential was lost while
+          // navigating, do not accidentally make an unauthenticated guest
+          // page call the private account route and replace the success page
+          // with a misleading generic error. The emailed ticket remains the
+          // recovery path while this page is refreshed.
+          const isGuestV2 = initialState.v2RegistrationMode === "guest"
+            || (!initialState.v2RegistrationMode && Boolean(initialState.claimCode));
+          if (!token && isGuestV2) {
+            setError(null);
+            setLoading(false);
+            return;
+          }
           const status = token
             ? await apiRequest<{ status: string; paymentStatus: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
               method: "POST",
@@ -160,7 +175,7 @@ const Confirmation = () => {
             // Ticket issuance is asynchronous. A confirmed registration can
             // briefly return 422 while the worker is still generating its PDF;
             // keep the confirmed state visible and let the retry loop fetch it.
-            if (!isTicketNotReadyError(ticketError)) throw ticketError;
+            if (!isTicketNotReadyError(ticketError) && !isConfirmationReadRetryableError(ticketError)) throw ticketError;
           }
           setConfirmation((current) => current ? {
             ...current,
@@ -195,6 +210,19 @@ const Confirmation = () => {
         }));
         setError(null);
       } catch (loadError) {
+        if (isV2 && initialState && isConfirmationReadRetryableError(loadError) && !controller.signal.aborted) {
+          // The registration response is already a confirmed server response.
+          // Keep it on screen while the status/ticket read catches up instead
+          // of showing "Could not load registration" and encouraging a second
+          // registration attempt.
+          setError(null);
+          if (confirmationAttempts++ < 40) {
+            retryTimer = setTimeout(() => void loadConfirmation(), confirmationAttempts < 6 ? 2000 : 10000);
+          } else {
+            setTicketDelayed(true);
+          }
+          return;
+        }
         if (loadError instanceof ApiError && loadError.status === 404) sessionStorage.removeItem(CONFIRMATION_TOKEN_KEY);
         if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load this registration");
       } finally {
