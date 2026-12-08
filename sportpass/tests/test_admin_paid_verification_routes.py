@@ -131,3 +131,59 @@ def test_paid_verification_review_queues_rejection_and_approval_emails(monkeypat
     assert approval_put["Item"]["notificationTemplateId"] == {"S": "organizer.paid_verification.verified"}
     approval_variables = json.loads(approval_put["Item"]["notificationVariablesJson"]["S"])
     assert approval_variables["details"] == "Enabled payment methods: Direct UPI, Cashfree."
+
+
+class _DirectUpiDynamo:
+    def __init__(self):
+        self.profile = {
+            "PK": {"S": "ORG#org-1"},
+            "SK": {"S": "PROFILE"},
+            "organizationId": {"S": "org-1"},
+            "entityType": {"S": "ORGANIZATION"},
+            "paidVerificationStatus": {"S": "VERIFIED"},
+            "directUpiDestinationStatus": {"S": "APPROVED"},
+            "allowDirectUpi": {"BOOL": False},
+            "compatibilityJson": {"S": json.dumps({"directUpiAudit": []})},
+        }
+
+    def get_item(self, **_kwargs):
+        return {"Item": self.profile}
+
+    def update_item(self, **kwargs):
+        names = kwargs.get("ExpressionAttributeNames", {})
+        values = kwargs["ExpressionAttributeValues"]
+        for assignment in kwargs["UpdateExpression"][4:].split(", "):
+            alias, token = assignment.split(" = ")
+            self.profile[names.get(alias, alias)] = values[token]
+        return {"Attributes": self.profile}
+
+
+def test_direct_upi_toggle_updates_access_and_audits_previous_value(monkeypatch):
+    from backend.api import admin as admin_api
+
+    dynamo = _DirectUpiDynamo()
+    monkeypatch.setattr(admin_api, "require_privileged_admin", lambda _event: None)
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamo))
+    monkeypatch.setenv("CORE_TABLE_NAME", "core-test")
+
+    base_event = {
+        "routeKey": "PUT /admin/organizations/{organizationId}/direct-upi",
+        "pathParameters": {"organizationId": "org-1"},
+        "requestContext": {"requestId": "direct-upi-request", "authorizer": {"jwt": {"claims": {"sub": "admin-1"}}}},
+    }
+
+    enabled = admin_api.handler({**base_event, "body": '{"allow":true}'}, None)
+
+    assert enabled["statusCode"] == 200
+    assert json.loads(enabled["body"]) == {"allowDirectUpi": True, "activeDirectUpiEvents": []}
+    enabled_audit = json.loads(dynamo.profile["compatibilityJson"]["S"])["directUpiAudit"][-1]
+    assert enabled_audit["allowDirectUpi"] is True
+    assert enabled_audit["previousValue"] is False
+
+    disabled = admin_api.handler({**base_event, "body": '{"allow":false}'}, None)
+
+    assert disabled["statusCode"] == 200
+    assert json.loads(disabled["body"]) == {"allowDirectUpi": False, "activeDirectUpiEvents": []}
+    disabled_audit = json.loads(dynamo.profile["compatibilityJson"]["S"])["directUpiAudit"][-1]
+    assert disabled_audit["allowDirectUpi"] is False
+    assert disabled_audit["previousValue"] is True

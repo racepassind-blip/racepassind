@@ -129,7 +129,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 raise ValueError("Direct UPI requires verified organization and approved payment destination")
             audit = _compatibility(profile).get("directUpiAudit", [])
             if not isinstance(audit, list): audit = []
-            previous = _bool(profile, "allowDirectUpi")
+            previous = _bool(profile, "allowDirectUpi", False)
             audit = ([*audit, {"id": uuid.uuid4().hex, "allowDirectUpi": body["allow"], "previousValue": previous, "adminName": _actor(event), "changedAt": _iso(int(time.time()))}])[-50:]
             profile = _update_paid_verification_admin(client, table, organization_id, {"allowDirectUpi": body["allow"]})
             profile = _update_organization_compatibility(client, table, organization_id, {"directUpiAudit": audit})
