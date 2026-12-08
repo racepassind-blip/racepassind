@@ -118,8 +118,11 @@ then atomically writes the ready ticket record and confirmation-notification
 intent. `GET /registrations/{registrationId}/ticket` checks participant
 ownership and confirmed status before returning a five-minute S3 presigned URL.
 The ticket worker's pinned ReportLab/qrcode/Pillow dependencies use Serverless
-v4's built-in Python requirements packaging. The pinned Serverless CLI is
-recorded in `package.json`/`package-lock.json`.
+v4's built-in Python requirements packaging. Core keeps those dependencies in
+the Lambda artifact (`zip: false`) because the v4 nested requirements ZIP path
+has intermittently failed while packaging `.serverless/requirements`; the
+current bundle remains well below Lambda's package limits. The pinned
+Serverless CLI is recorded in `package.json`/`package-lock.json`.
 
 The event-day route `POST /organizations/{organizationId}/events/{eventId}/check-ins`
 is restricted to an authorized organizer or MFA-satisfied admin. It accepts one

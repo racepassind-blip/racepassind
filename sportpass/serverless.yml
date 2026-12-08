@@ -6,7 +6,9 @@ custom:
   budgetAlertEmail: ${env:SPORTPASS_BUDGET_ALERT_EMAIL, ''}
   pythonRequirements:
     dockerizePip: true
-    zip: true
+    # Keep dependencies in the Lambda artifact. The nested requirements ZIP
+    # path intermittently loses .serverless/requirements during v4 packaging.
+    zip: false
     slim: true
     strip: false
 
@@ -131,9 +133,6 @@ provider:
 # Start with a dependency-free health handler. Add business functions/resources
 # only with their IAM, transaction contracts and tests. This is not a full stack.
 package:
-  include:
-    - .requirements.zip
-    - unzip_requirements.py
   patterns:
     - backend/__init__.py
     - backend/api/__init__.py
