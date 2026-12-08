@@ -139,17 +139,18 @@ const Confirmation = () => {
           let ticket: ConfirmationRegistration["ticket"] = null;
           try {
             const access = token
-              ? await apiRequest<{ qrUrl?: string; status?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, {
+              ? await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, {
                 method: "POST",
                 signal: controller.signal,
                 body: JSON.stringify({ confirmationToken: token }),
               })
-              : await apiRequest<{ qrUrl?: string; status?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, { signal: controller.signal });
-            if (access.qrUrl) {
+              : await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, { signal: controller.signal });
+            const qrDataUrl = access.qrDataUrl ?? access.qrUrl;
+            if (qrDataUrl) {
               ticket = {
                 version: 1,
                 format: "png",
-                qrDataUrl: access.qrUrl,
+                qrDataUrl,
                 name: initialState.ticket?.name ?? null,
                 category: initialState.ticket?.category ?? null,
               };

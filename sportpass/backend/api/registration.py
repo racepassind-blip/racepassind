@@ -25,6 +25,7 @@ from backend.persistence.cancellation_service import canonical_cancellation_dige
 from backend.persistence.registration_status_service import get_registration_status
 from backend.persistence.waitlist_service import join_waitlist, resolve_offer
 from backend.persistence.guest_registration_service import claim_guest_registration, get_guest_status, guest_owner_id
+from backend.secrets import ticket_signing_secret
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -144,6 +145,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
                 registration_id=_path_value(event, "registrationId"),
+                ticket_signing_secret=ticket_signing_secret(),
                 confirmation_token=_bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200),
             )
             return _response(200, ticket, request_id)
@@ -161,6 +163,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 boto3.client("s3"),
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
+                ticket_signing_secret=ticket_signing_secret(),
                 registration_id=_path_value(event, "registrationId"),
                 access_token=_bounded_text(body.get("accessToken"), "accessToken", 40, 200),
             )
@@ -191,6 +194,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 boto3.client("dynamodb"),
                 boto3.client("s3"),
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
+                ticket_signing_secret=ticket_signing_secret(),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
                 caller_id=caller_id,
                 registration_id=_path_value(event, "registrationId"),

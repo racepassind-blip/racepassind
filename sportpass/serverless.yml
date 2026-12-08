@@ -159,6 +159,7 @@ package:
     - backend/integration/ticket_intent.py
     - backend/integration/ticket_command_publisher.py
     - backend/integration/ticket_worker.py
+    - backend/integration/ticket_retention_worker.py
     - backend/secrets.py
     - backend/integration/payment_event_consumer.py
     - backend/persistence/ticket_service.py
@@ -1326,6 +1327,17 @@ functions:
           maximumBatchingWindow: 0
           maximumConcurrency: 3
           functionResponseType: ReportBatchItemFailures
+  ticketRetention:
+    handler: backend.integration.ticket_retention_worker.handler
+    role:
+      Fn::GetAtt:
+        - TicketRetentionRole
+        - Arn
+    timeout: 30
+    events:
+      - schedule:
+          rate: rate(1 day)
+          enabled: true
 
 resources:
   Conditions:
@@ -2662,6 +2674,40 @@ resources:
                         - ${self:provider.stage}
                         - '/core/ticket-signing-*'
 
+    TicketRetentionRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: [lambda.amazonaws.com]
+              Action: [sts:AssumeRole]
+        Policies:
+          - PolicyName: ticket-retention-storage
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [s3:ListBucket]
+                  Resource:
+                    Fn::GetAtt: [TicketBucket, Arn]
+                  Condition:
+                    StringLike:
+                      s3:prefix: [tickets/*]
+                - Effect: Allow
+                  Action: [s3:DeleteObject]
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [TicketBucket, Arn], '/*']]
+          - PolicyName: ticket-retention-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: '*'
+
     IdentityTable:
       Type: AWS::DynamoDB::Table
       DeletionPolicy: Retain
@@ -2833,6 +2879,22 @@ resources:
           RestrictPublicBuckets: true
         VersioningConfiguration:
           Status: Enabled
+        LifecycleConfiguration:
+          Rules:
+            - Id: expire-noncurrent-ticket-versions
+              Status: Enabled
+              Prefix: tickets/
+              NoncurrentVersionExpiration:
+                NoncurrentDays: 1
+            - Id: remove-expired-ticket-delete-markers
+              Status: Enabled
+              Prefix: tickets/
+              ExpiredObjectDeleteMarker: true
+            - Id: abort-incomplete-ticket-uploads
+              Status: Enabled
+              Prefix: tickets/
+              AbortIncompleteMultipartUpload:
+                DaysAfterInitiation: 1
 
     EventMediaBucket:
       Type: AWS::S3::Bucket

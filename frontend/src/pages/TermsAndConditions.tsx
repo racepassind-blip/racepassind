@@ -14,7 +14,7 @@ const PrivacyPolicy = () => {
           <ScrollArea className="h-[calc(100vh-200px)] pr-4">
             <div className="prose max-w-none space-y-6">
               <p className="text-sm text-muted-foreground">
-                <strong>Last Updated:</strong> 28 October 2026
+                <strong>Last Updated:</strong> 8 December 2026
               </p>
 
               <p>
@@ -300,6 +300,9 @@ const PrivacyPolicy = () => {
               </ul>
               <p>
                 Different categories of information may be retained for different periods. Where information is no longer required, it may be deleted, anonymized or securely disposed of, subject to legal and operational requirements.
+              </p>
+              <p>
+                Private event ticket PDFs are retained in encrypted storage only to deliver tickets, support organizer resends and provide participant support. Ticket PDFs are scheduled for deletion 90 days after the relevant event ends. Registration, payment, refund, fraud-prevention and audit records may be retained separately where needed for their stated purposes or by law.
               </p>
 
               <h2 className="text-xl font-semibold mt-6">15. Data Security</h2>

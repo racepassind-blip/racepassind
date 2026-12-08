@@ -91,9 +91,13 @@ Confirmed registrations now also create durable ticket-issuance work. The
 confirmation page shows ticket preparation progress, checks quickly at first and
 then every ten seconds for a bounded period, and offers manual retry afterward.
 Ticket queue consumption uses single-message batches with no batching window.
-ticket worker renders a signed QR/PDF into private encrypted S3, and the
-participant ticket route returns a short-lived download URL only after ownership
-and confirmed-state checks; cancellation blocks retrieval. Organizer/admin
+ticket worker renders the signed QR inside a PDF and stores only that PDF in
+private encrypted S3 under an organization/event-scoped key. The participant
+ticket route returns a short-lived PDF download URL plus an in-memory QR data
+URI only after ownership and confirmed-state checks; cancellation blocks
+retrieval. A daily private-bucket cleanup removes ticket PDFs 90 days after
+the event end, while S3 lifecycle rules clean up noncurrent versions and
+incomplete uploads. Organizer/admin
 event-day check-in now accepts a signed QR token or manual registration ID and
 atomically creates one registration/checkpoint admission record while guarding
 the registration version. Duplicate scans are safe and cancelled/unconfirmed,
@@ -453,6 +457,10 @@ an order. Verified late payments for cancelled orders require payment review.
   must not depend on an external model.
 - Event documents, organization logos, banners, verification files, payment QR
   media, product media, and ticket PDFs use the private media/storage boundary.
+  Ticket QR codes are embedded in the PDF and generated on demand for the
+  participant confirmation view; standalone ticket QR image objects are not
+  persisted. Ticket PDFs are retained until 90 days after the event ends and
+  then removed by the scheduled retention worker.
   Generated PDFs must preserve the registration/payment data snapshot used to
   create them.
 

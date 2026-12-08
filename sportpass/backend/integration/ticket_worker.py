@@ -1,4 +1,4 @@
-"""Issue private PDF/QR tickets after a confirmed registration."""
+"""Issue private PDF tickets with embedded QR credentials after confirmation."""
 
 from __future__ import annotations
 
@@ -17,9 +17,13 @@ except ModuleNotFoundError:
 
 from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
-from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token
+from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
 from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
 from backend.secrets import ticket_signing_secret
+
+
+TICKET_RETENTION_DAYS = 90
+SECONDS_PER_DAY = 24 * 60 * 60
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
@@ -97,9 +101,9 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
     ticket_access_token = new_ticket_access_token()
     issued_at_epoch = int(time.time())
     ticket_access_expires_at_epoch = ticket_access_expires_at(issued_at_epoch)
-    object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.pdf"
-    qr_object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.png"
-    qr_png = render_ticket_qr_png(token)
+    event_end_epoch = _number(event_meta, "endsAtEpoch")
+    retention_until_epoch = event_end_epoch + TICKET_RETENTION_DAYS * SECONDS_PER_DAY
+    object_key = f"tickets/{org_id}/{event_id}/expires-{retention_until_epoch}/{registration_id}/ticket-v{version}.pdf"
     pdf = render_ticket_pdf(
         event_name=_text(event_meta, "name"),
         event_start=str(_number(event_meta, "startsAtEpoch")),
@@ -137,14 +141,6 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         ContentDisposition=f'attachment; filename="sportpass-{registration_id}.pdf"',
         ServerSideEncryption="AES256",
     )
-    s3.put_object(
-        Bucket=_required_environment("TICKETS_BUCKET"),
-        Key=qr_object_key,
-        Body=qr_png,
-        ContentType="image/png",
-        ContentDisposition=f'inline; filename="sportpass-{registration_id}-qr.png"',
-        ServerSideEncryption="AES256",
-    )
     ticket_item = {
         **_key(issued_ticket_key(org_id, registration_id)),
         "entityType": {"S": "ISSUED_TICKET"},
@@ -158,11 +154,10 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         "status": {"S": "ready"},
         "version": {"N": str(version)},
         "objectKey": {"S": object_key},
+        "retentionUntilEpoch": {"N": str(retention_until_epoch)},
         "ticketAccessTokenHash": {"S": ticket_access_token_hash(ticket_access_token)},
         "ticketAccessTokenExpiresAtEpoch": {"N": str(ticket_access_expires_at_epoch)},
-        "qrObjectKey": {"S": qr_object_key},
-        "qrTokenDigest": {"S": _sha256(token)},
-        "issuedAtEpoch": {"N": str(int(time.time()))},
+        "issuedAtEpoch": {"N": str(issued_at_epoch)},
         "G1PK": {"S": f"USER#{_text(registration, 'participantId')}"},
         "G1SK": {"S": f"TICKET#{ticket_id}"},
     }
@@ -362,12 +357,6 @@ def _selected_extras(compatibility: dict[str, Any], selections: dict[str, Any]) 
 
 def _string_list(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
-
-
-def _sha256(value: str) -> str:
-    import hashlib
-
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _provider_error_code(error: BaseException) -> str | None:

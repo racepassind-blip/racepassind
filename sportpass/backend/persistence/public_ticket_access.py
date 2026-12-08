@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import secrets
@@ -9,6 +10,7 @@ import time
 from typing import Any, Protocol
 
 from backend.domain.errors import RegistrationUnavailable
+from backend.ticket_pdf import render_ticket_qr_png, signed_ticket_token
 
 from .keys import issued_ticket_key, order_meta_key, registration_lookup_key, registration_meta_key
 
@@ -47,6 +49,7 @@ def get_public_ticket_access(
     ticket_bucket: str,
     registration_id: str,
     access_token: str,
+    ticket_signing_secret: str,
     url_expiration_seconds: int = 300,
     now_epoch: int | None = None,
 ) -> dict[str, Any]:
@@ -82,13 +85,8 @@ def get_public_ticket_access(
         ),
         "downloadUrlExpiresInSeconds": url_expiration_seconds,
     }
-    qr_object_key = _optional_text(ticket, "qrObjectKey")
-    if qr_object_key:
-        result["qrUrl"] = object_client.generate_presigned_url(
-            ClientMethod="get_object",
-            Params={"Bucket": ticket_bucket, "Key": qr_object_key},
-            ExpiresIn=url_expiration_seconds,
-        )
+    result["qrDataUrl"] = _ticket_qr_data_url(ticket, registration_id, ticket_signing_secret)
+    result["qrUrl"] = result["qrDataUrl"]
     return result
 
 
@@ -123,3 +121,14 @@ def _optional_number(item: dict[str, Any], name: str) -> int | None:
     if value is None:
         return None
     return _number(item, name)
+
+
+def _ticket_qr_data_url(ticket: dict[str, Any], registration_id: str, secret: str) -> str:
+    token = signed_ticket_token(
+        ticket_id=_text(ticket, "ticketId"),
+        registration_id=registration_id,
+        version=_number(ticket, "version"),
+        secret=secret,
+    )
+    encoded = base64.b64encode(render_ticket_qr_png(token)).decode("ascii")
+    return f"data:image/png;base64,{encoded}"

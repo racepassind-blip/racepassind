@@ -77,6 +77,16 @@ their state to V2 contracts. In particular:
   metadata on the direct lookup item, outside the registration GSIs.
   Authenticated claim atomically adds the participant history index;
   guest privacy preview/erasure validates the same confirmation credential.
+- V2 ticket issuance now renders a V1-compatible branded admission PDF from the
+  frozen event, organizer, participant, ticket, order and QR snapshot. Only the
+  PDF is persisted in private S3 under an organization/event-scoped key that
+  carries its event-end-plus-90-day retention deadline; the signed QR
+  credential is regenerated into an in-memory data URI for the participant
+  confirmation view. The private short-lived PDF download boundary is
+  unchanged, and the PDF worker includes the event panel, attendee/payment
+  details, selected extras, organizer support and event instructions. A daily
+  retention worker deletes due PDFs and legacy standalone QR PNGs; S3 lifecycle
+  rules clean noncurrent versions and incomplete uploads.
 
 Payment-provider, email/WhatsApp delivery, edge-observability and tournament
 capabilities remain explicitly bounded by the provider/service contracts; the

@@ -53,7 +53,11 @@ class FakeDynamo:
 
 
 class FakeS3:
+    def __init__(self):
+        self.calls = []
+
     def generate_presigned_url(self, **kwargs):
+        self.calls.append(kwargs)
         return "https://signed.example/guest-ticket"
 
 
@@ -87,6 +91,7 @@ def _guest_records() -> tuple[FakeDynamo, str]:
         tuple(issued_ticket_key("org-1", "registration-1").values()): {
             "ticketId": _s("ticket-1"),
             "status": _s("ready"),
+            "version": _n(1),
             "objectKey": _s("tickets/org-1/registration-1/ticket-v1.pdf"),
             "qrObjectKey": _s("tickets/org-1/registration-1/ticket-v1.png"),
             "issuedAtEpoch": _n(1_700_000_000),
@@ -141,18 +146,22 @@ def test_guest_confirmation_rejects_mismatch_and_expiry() -> None:
 
 def test_guest_ticket_access_uses_confirmation_credential() -> None:
     client, token = _guest_records()
+    s3 = FakeS3()
     result = get_guest_ticket_access(
         client,
-        FakeS3(),
+        s3,
         core_table_name="core",
         ticket_bucket="tickets",
         registration_id="registration-1",
         confirmation_token=token,
+        ticket_signing_secret="s" * 32,
         url_expiration_seconds=300,
         now_epoch=1_700_000_001,
     )
     assert result["downloadUrl"] == "https://signed.example/guest-ticket"
-    assert result["qrUrl"] == "https://signed.example/guest-ticket"
+    assert result["qrDataUrl"].startswith("data:image/png;base64,")
+    assert result["qrUrl"] == result["qrDataUrl"]
+    assert len(s3.calls) == 1
     with pytest.raises(RegistrationUnavailable):
         get_guest_ticket_access(
             client,
@@ -161,6 +170,7 @@ def test_guest_ticket_access_uses_confirmation_credential() -> None:
             ticket_bucket="tickets",
             registration_id="registration-1",
             confirmation_token="wrong-token",
+            ticket_signing_secret="s" * 32,
             now_epoch=1_700_000_001,
         )
 
