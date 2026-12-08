@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token, verify_ticket_token
+from reportlab.pdfbase.pdfmetrics import stringWidth
+
+from backend.ticket_pdf import _fit_text, render_ticket_pdf, render_ticket_qr_png, signed_ticket_token, verify_ticket_token
 
 
 def test_ticket_token_is_signed_and_pdf_contains_a_rendered_ticket():
@@ -20,3 +22,10 @@ def test_ticket_token_is_signed_and_pdf_contains_a_rendered_ticket():
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1_000
     assert render_ticket_qr_png(token).startswith(b"\x89PNG")
+
+
+def test_ticket_field_text_is_trimmed_to_its_available_width():
+    value = _fit_text("SportPass India Events and Experiences Private Limited", 160, "Helvetica-Bold", 9.2)
+
+    assert value.endswith("...")
+    assert stringWidth(value, "Helvetica-Bold", 9.2) <= 160

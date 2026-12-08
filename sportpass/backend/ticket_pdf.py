@@ -24,6 +24,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph
 import qrcode
@@ -39,6 +40,7 @@ _TEXT = colors.HexColor("#1F3445")
 _MUTED = colors.HexColor("#657786")
 _BORDER = colors.HexColor("#D9E3EA")
 _PALE_GRAY = colors.HexColor("#F7F9FB")
+_PALE_NAVY = colors.HexColor("#EEF5F8")
 _PALE_ORANGE = colors.HexColor("#FFF1E8")
 _ORANGE_BORDER = colors.HexColor("#FDBA8C")
 _WHITE = colors.white
@@ -132,9 +134,9 @@ def render_ticket_pdf(
     left = _PAGE_MARGIN
     y = _PAGE_HEIGHT - 13 * mm
 
-    y = _draw_header(document, left, y, reference, registration_status)
+    y = _draw_header(document, left, y, registration_status)
     y -= 3 * mm
-    y = _draw_organizer(document, left, y, organizer)
+    y = _draw_organizer(document, left, y, organizer, organizer_website)
     y -= 3 * mm
     y = _draw_event_card(
         document,
@@ -148,10 +150,10 @@ def render_ticket_pdf(
         qr_token=qr_token,
     )
     y -= 3 * mm
-    y = _draw_status_strip(document, left, y, reference, len(names) > 1, registration_status)
+    y = _draw_status_strip(document, left, y, reference, len(names) > 1)
     y -= 3 * mm
 
-    _draw_section_label(document, left, y, "ATTENDEE DETAILS")
+    _draw_section_label(document, left, y, "YOUR ENTRY")
     y -= 5 * mm
     detail_rows: list[tuple[str, str, str, str]] = [
         ("Participant", names[0], "Ticket", ticket_name),
@@ -199,7 +201,7 @@ def render_ticket_pdf(
         left,
         lower_y,
         "TICKET VALIDITY",
-        "Issued for a confirmed registration for the event, date and participants shown above. Admission depends on the current registration status verified by the check-in team. A downloaded PDF does not override a later cancellation or refund. Duplicate scans are checked at each checkpoint.",
+        "This pass is issued for the event, date and attendee shown above. Entry is subject to the live registration status verified by the check-in team. Keep the QR code ready at the venue.",
     )
     if event_description:
         description = _single_line(event_description, 240)
@@ -210,7 +212,7 @@ def render_ticket_pdf(
         # footer when a group ticket already uses most of the page.
         if about_top - 45 > 18 * mm:
             _draw_lower_section(document, left, about_top, "ABOUT THIS EVENT", description)
-    _draw_footer(document, left)
+    _draw_footer(document, left, reference)
     document.showPage()
     document.save()
     return output.getvalue()
@@ -225,31 +227,33 @@ def render_ticket_qr_png(qr_token: str) -> bytes:
     return output.getvalue()
 
 
-def _draw_header(document: canvas.Canvas, left: float, top: float, reference: str, status: str) -> float:
-    height = 17 * mm
+def _draw_header(document: canvas.Canvas, left: float, top: float, status: str) -> float:
+    height = 20 * mm
     bottom = top - height
     document.setFillColor(_NAVY)
-    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=0)
+    document.roundRect(left, bottom, _CONTENT_WIDTH, height, 3, fill=1, stroke=0)
+    document.setFillColor(_ORANGE)
+    document.rect(left, bottom, 4 * mm, height, fill=1, stroke=0)
     document.setFillColor(colors.HexColor("#BFE5EA"))
     document.setFont("Helvetica-Bold", 7)
-    document.drawString(left + 11, top - 14, "SPORTPASS INDIA")
-    document.setFillColor(_WHITE)
-    document.setFont("Helvetica-Bold", 12)
-    document.drawString(left + 11, top - 29, "ADMISSION TICKET")
+    document.drawString(left + 13 * mm, top - 14, "SPORTPASS INDIA")
+    document.setFillColor(colors.HexColor("#FBFCFD"))
+    document.setFont("Helvetica-Bold", 15)
+    document.drawString(left + 13 * mm, top - 31, "EVENT ENTRY PASS")
 
-    badge_width = 42 * mm
+    badge_width = 45 * mm
     document.setFillColor(_ORANGE)
     document.rect(left + _CONTENT_WIDTH - badge_width, bottom, badge_width, height, fill=1, stroke=0)
     document.setFillColor(_NAVY)
     document.setFont("Helvetica-Bold", 8)
-    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 16, _status_label(status))
+    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 18, _status_label(status))
     document.setFont("Helvetica-Bold", 7.5)
-    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 30, "VALID FOR ONE ENTRY")
+    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 33, "ONE ENTRY - LIVE CHECK-IN")
     return bottom
 
 
-def _draw_organizer(document: canvas.Canvas, left: float, top: float, organizer: str) -> float:
-    height = 13 * mm
+def _draw_organizer(document: canvas.Canvas, left: float, top: float, organizer: str, website: str | None) -> float:
+    height = 14 * mm
     bottom = top - height
     document.setFillColor(_PALE_GRAY)
     document.setStrokeColor(_BORDER)
@@ -258,7 +262,7 @@ def _draw_organizer(document: canvas.Canvas, left: float, top: float, organizer:
     mark_size = 9 * mm
     document.setFillColor(_NAVY)
     document.rect(left, bottom, mark_size, height, fill=1, stroke=0)
-    document.setFillColor(_WHITE)
+    document.setFillColor(colors.HexColor("#FBFCFD"))
     document.setFont("Helvetica-Bold", 9)
     document.drawCentredString(left + mark_size / 2, bottom + height / 2 - 3, _organizer_initials(organizer))
     document.setFillColor(_MUTED)
@@ -267,6 +271,10 @@ def _draw_organizer(document: canvas.Canvas, left: float, top: float, organizer:
     document.setFillColor(_NAVY)
     document.setFont("Helvetica-Bold", 9.3)
     document.drawString(left + mark_size + 8, top - 26, _single_line(organizer, 68))
+    if website:
+        document.setFillColor(_MUTED)
+        document.setFont("Helvetica", 7.2)
+        document.drawRightString(left + _CONTENT_WIDTH - 10, top - 19, _single_line(website, 42))
     return bottom
 
 
@@ -282,9 +290,9 @@ def _draw_event_card(
     event_address: str | None,
     qr_token: str,
 ) -> float:
-    height = 42 * mm
+    height = 48 * mm
     bottom = top - height
-    qr_width = 48 * mm
+    qr_width = 52 * mm
     left_width = _CONTENT_WIDTH - qr_width
     document.setFillColor(_NAVY)
     document.rect(left, bottom, left_width, height, fill=1, stroke=0)
@@ -295,14 +303,19 @@ def _draw_event_card(
     document.rect(left, bottom, _CONTENT_WIDTH, height, fill=0, stroke=1)
     document.line(left + left_width, bottom, left + left_width, top)
 
+    document.setFillColor(_ORANGE)
+    document.rect(left, bottom, 3 * mm, height, fill=1, stroke=0)
     document.setFillColor(colors.HexColor("#BFE5EA"))
     document.setFont("Helvetica-Bold", 7)
-    document.drawString(left + 10, top - 14, "EVENT")
-    title_style = ParagraphStyle("event_title", fontName="Helvetica-Bold", fontSize=17, leading=19, textColor=_WHITE)
+    document.drawString(left + 13, top - 14, "EVENT DETAILS")
+    document.setStrokeColor(colors.HexColor("#2B526F"))
+    document.setLineWidth(0.8)
+    document.line(left + 13, top - 20, left + 44, top - 20)
+    title_style = ParagraphStyle("event_title", fontName="Helvetica-Bold", fontSize=16.5, leading=18, textColor=_WHITE)
     title = _paragraph(event_name, title_style)
-    title_width = left_width - 22
+    title_width = left_width - 28
     _, title_height = title.wrap(title_width, 40 * mm)
-    title.drawOn(document, left + 10, top - 20 - title_height)
+    title.drawOn(document, left + 13, top - 26 - title_height)
 
     meta = _event_schedule(event_start, event_end)
     location = _single_line(event_location or "Location to be announced")
@@ -312,10 +325,15 @@ def _draw_event_card(
     meta_style = ParagraphStyle("event_meta", fontName="Helvetica", fontSize=8.8, leading=11.5, textColor=colors.HexColor("#D6E5EF"))
     meta_paragraph = _paragraph(meta_text, meta_style, allow_markup=True)
     meta_paragraph.wrap(title_width, 25 * mm)
-    meta_paragraph.drawOn(document, left + 10, bottom + 10)
+    meta_paragraph.drawOn(document, left + 13, bottom + 10)
 
     qr_png = render_ticket_qr_png(qr_token)
-    qr_size = 27 * mm
+    document.setFillColor(colors.HexColor("#F8FAFC"))
+    document.roundRect(left + left_width + 7, bottom + 7, qr_width - 14, height - 14, 3, fill=1, stroke=0)
+    document.setFillColor(_TEAL)
+    document.setFont("Helvetica-Bold", 6.5)
+    document.drawCentredString(left + left_width + qr_width / 2, top - 12, "DIGITAL CHECK-IN")
+    qr_size = 30 * mm
     document.drawImage(ImageReader(BytesIO(qr_png)), left + left_width + (qr_width - qr_size) / 2, bottom + 10 * mm, width=qr_size, height=qr_size, preserveAspectRatio=True, mask="auto")
     document.setFillColor(_MUTED)
     document.setFont("Helvetica-Bold", 6.5)
@@ -323,26 +341,33 @@ def _draw_event_card(
     return bottom
 
 
-def _draw_status_strip(document: canvas.Canvas, left: float, top: float, reference: str, grouped: bool, status: str) -> float:
-    height = 10 * mm
+def _draw_status_strip(document: canvas.Canvas, left: float, top: float, reference: str, grouped: bool) -> float:
+    height = 12 * mm
     bottom = top - height
-    document.setFillColor(_PALE_ORANGE)
-    document.setStrokeColor(_ORANGE_BORDER)
+    document.setFillColor(_PALE_NAVY)
+    document.setStrokeColor(_BORDER)
     document.setLineWidth(0.7)
     document.roundRect(left, bottom, _CONTENT_WIDTH, height, 2, fill=1, stroke=1)
+    document.setFillColor(_ORANGE)
+    document.roundRect(left, bottom, 4 * mm, height, 2, fill=1, stroke=0)
     document.setFillColor(_NAVY)
     document.setFont("Helvetica-Bold", 8)
-    document.drawString(left + 10, bottom + height / 2 - 3, "GROUP REGISTRATION" if grouped else _status_label(status))
-    document.setFillColor(_TEXT)
+    document.drawString(left + 13 * mm, bottom + height / 2 - 3, "GROUP PASS" if grouped else "REGISTRATION CONFIRMED")
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica-Bold", 6.2)
+    document.drawRightString(left + _CONTENT_WIDTH - 10, bottom + height - 11, "REFERENCE")
+    document.setFillColor(_NAVY)
     document.setFont("Helvetica-Bold", 9)
-    document.drawRightString(left + _CONTENT_WIDTH - 10, bottom + height / 2 - 3, _single_line(reference, 48))
+    document.drawRightString(left + _CONTENT_WIDTH - 10, bottom + 9, _single_line(reference, 48))
     return bottom
 
 
 def _draw_section_label(document: canvas.Canvas, left: float, y: float, label: str) -> None:
+    document.setFillColor(_ORANGE)
+    document.rect(left, y - 1.5, 3, 8, fill=1, stroke=0)
     document.setFillColor(_TEAL)
     document.setFont("Helvetica-Bold", 7.5)
-    document.drawString(left, y, label)
+    document.drawString(left + 7, y, label)
 
 
 def _draw_detail_table(document: canvas.Canvas, left: float, top: float, rows: list[tuple[str, str, str, str]]) -> float:
@@ -350,7 +375,7 @@ def _draw_detail_table(document: canvas.Canvas, left: float, top: float, rows: l
     height = row_height * len(rows)
     bottom = top - height
     half = _CONTENT_WIDTH / 2
-    document.setFillColor(_WHITE)
+    document.setFillColor(colors.HexColor("#FBFCFD"))
     document.setStrokeColor(_BORDER)
     document.setLineWidth(0.7)
     document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
@@ -368,7 +393,7 @@ def _draw_full_width_details(document: canvas.Canvas, left: float, top: float, f
     row_height = 10 * mm
     height = row_height * len(fields)
     bottom = top - height
-    document.setFillColor(_WHITE)
+    document.setFillColor(colors.HexColor("#FBFCFD"))
     document.setStrokeColor(_BORDER)
     document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
     for index, (label, value) in enumerate(fields):
@@ -382,9 +407,11 @@ def _draw_field(document: canvas.Canvas, left: float, top: float, width: float, 
     document.setFillColor(_MUTED)
     document.setFont("Helvetica-Bold", 6.3)
     document.drawString(left, top, label.upper())
+    font_name = "Helvetica-Bold" if accent else "Helvetica"
+    font_size = 9.2 if accent else 8.6
     document.setFillColor(_NAVY if accent else _TEXT)
-    document.setFont("Helvetica-Bold" if accent else "Helvetica", 9.2 if accent else 8.6)
-    document.drawString(left, top - 11, _single_line(value, max(18, int(width / 4.2))))
+    document.setFont(font_name, font_size)
+    document.drawString(left, top - 11, _fit_text(value, width, font_name, font_size))
 
 
 def _draw_extras(document: canvas.Canvas, left: float, top: float, extras: list[tuple[str, str]]) -> float:
@@ -392,7 +419,7 @@ def _draw_extras(document: canvas.Canvas, left: float, top: float, extras: list[
     visible = extras[:3]
     height = row_height * len(visible)
     bottom = top - height
-    document.setFillColor(_PALE_GRAY)
+    document.setFillColor(colors.HexColor("#F8FAFC"))
     document.setStrokeColor(_BORDER)
     document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
     for index, (label, value) in enumerate(visible):
@@ -427,17 +454,18 @@ def _draw_support_card(
     _draw_section_label(document, left + 10, top - 12, "EVENT SUPPORT")
     document.setFillColor(_NAVY)
     document.setFont("Helvetica-Bold", 9.2)
-    document.drawString(left + 10, top - 27, _single_line(organizer, 75))
+    support_width = _CONTENT_WIDTH / 2 - 20
+    document.drawString(left + 10, top - 27, _fit_text(organizer, support_width, "Helvetica-Bold", 9.2))
     website = _single_line(organizer_website or "")
     organization_location = ", ".join(value for value in (organizer_city, organizer_state) if value)
     support_meta = " - ".join(value for value in (website, organization_location) if value)
     if support_meta:
         document.setFillColor(_MUTED)
         document.setFont("Helvetica", 7.5)
-        document.drawString(left + 10, top - 39, _single_line(support_meta, 100))
+        document.drawString(left + 10, top - 39, _fit_text(support_meta, support_width, "Helvetica", 7.5))
     document.setFillColor(_MUTED)
     document.setFont("Helvetica", 7.7)
-    document.drawString(left + 10, top - 53, "Present this pass at check-in. Contact the organizer for event-specific instructions.")
+    document.drawString(left + 10, top - 53, "Keep this pass ready. Contact the organizer for event-specific instructions.")
     _draw_section_label(document, left + _CONTENT_WIDTH / 2, top - 12, "AT CHECK-IN")
     _draw_paragraph(document, "Show the QR code above, or give the team your name and registration reference.", left + _CONTENT_WIDTH / 2, top - 24, _CONTENT_WIDTH / 2 - 20, 7.7, 10, _TEXT)
 
@@ -448,7 +476,7 @@ def _draw_support_card(
             _draw_paragraph(document, f"- {_single_line(rule, 120)}", left + 10, rules_top - 10 - index * 11, _CONTENT_WIDTH - 20, 7.5, 9, _MUTED)
 
 
-def _draw_footer(document: canvas.Canvas, left: float) -> None:
+def _draw_footer(document: canvas.Canvas, left: float, reference: str) -> None:
     footer_y = 10 * mm
     document.setStrokeColor(_BORDER)
     document.setLineWidth(0.5)
@@ -456,6 +484,7 @@ def _draw_footer(document: canvas.Canvas, left: float) -> None:
     document.setFillColor(_MUTED)
     document.setFont("Helvetica", 7.2)
     document.drawString(left + 6, footer_y, "Ticketing powered by SportPass India")
+    document.drawRightString(left + _CONTENT_WIDTH - 6, footer_y, _single_line(reference, 42))
 
 
 def _draw_lower_section(document: canvas.Canvas, left: float, top: float, label: str, text: str) -> float:
@@ -539,6 +568,16 @@ def _organizer_initials(name: str) -> str:
 
 def _single_line(value: object, maximum: int = 180) -> str:
     return " ".join(str(value or "").split())[:maximum]
+
+
+def _fit_text(value: object, width: float, font_name: str, font_size: float) -> str:
+    text = _single_line(value)
+    if stringWidth(text, font_name, font_size) <= width:
+        return text
+    suffix = "..."
+    while text and stringWidth(text + suffix, font_name, font_size) > width:
+        text = text[:-1]
+    return f"{text.rstrip()}{suffix}" if text else suffix
 
 
 def _base64url(value: bytes) -> str:
