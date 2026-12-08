@@ -50,15 +50,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if route == "GET /organizer/organizations/{organizationId}/paid-verification":
                 return _response(200, _paid_verification_view(profile, organization_id), request_id)
             if route == "GET /organizer/organizations/{organizationId}/paid-verification/documents":
-                import boto3
-
-                return _response(200, _document_views(boto3.client("s3"), _verification_documents(profile)), request_id)
+                return _response(200, _document_views(_organization_media_s3_client(), _verification_documents(profile)), request_id)
             if route == "POST /organizer/organizations/{organizationId}/paid-verification/documents":
-                import boto3
-
                 document, content, content_type = _document_upload(event)
                 document["objectKey"] = f"verification/{organization_id}/{document['id']}"
-                s3 = boto3.client("s3")
+                s3 = _organization_media_s3_client()
                 s3.put_object(
                     Bucket=_required_environment("VERIFICATION_BUCKET"),
                     Key=document["objectKey"],
@@ -432,15 +428,23 @@ def _document_upload(event: dict[str, Any]) -> tuple[dict[str, Any], bytes, str]
     file_content_type = "application/octet-stream"
     if content_type and content_type.lower().startswith("multipart/"):
         message = BytesParser(policy=policy.default).parsebytes(b"MIME-Version: 1.0\r\nContent-Type: " + content_type.encode() + b"\r\n\r\n" + data)
-        for part in message.iter_attachments():
-            if part.get_content_disposition() == "form-data":
-                field = part.get_param("name", header="Content-Disposition")
-                if field == "document_type": document_type = part.get_content().strip()
-                if field == "file":
-                    filename = part.get_filename()
-                    file_data = part.get_payload(decode=True) or b""
-                    file_content_type = part.get_content_type() or "application/octet-stream"
-                    size = len(file_data)
+        for part in message.iter_parts():
+            if part.get_content_disposition() != "form-data":
+                continue
+            field = part.get_param("name", header="Content-Disposition")
+            if field == "document_type":
+                value = part.get_payload(decode=True)
+                if not isinstance(value, bytes):
+                    raise ValueError("document_type is invalid")
+                try:
+                    document_type = value.decode("utf-8").strip()
+                except UnicodeDecodeError as error:
+                    raise ValueError("document_type is invalid") from error
+            if field == "file":
+                filename = part.get_filename()
+                file_data = part.get_payload(decode=True) or b""
+                file_content_type = part.get_content_type() or "application/octet-stream"
+                size = len(file_data)
     if not document_type or document_type not in {"PAN_CARD", "GST_CERTIFICATE", "ADDRESS_PROOF", "OTHER"}:
         raise ValueError("document_type is invalid")
     if not filename:

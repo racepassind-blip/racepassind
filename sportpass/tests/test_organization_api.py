@@ -27,6 +27,23 @@ def _multipart_image(*, content_type: str = "image/png", payload: bytes = b"\x89
     }
 
 
+def _multipart_document(*, document_type: str = "PAN_CARD", content_type: str = "image/jpeg", payload: bytes = b"\xff\xd8\xff") -> dict[str, object]:
+    boundary = "verification-document-boundary"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="document_type"\r\n\r\n'
+        f"{document_type}\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="PAN.jpg"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n"
+    ).encode() + payload + f"\r\n--{boundary}--\r\n".encode()
+    return {
+        "headers": {"content-type": f"multipart/form-data; boundary={boundary}"},
+        "body": base64.b64encode(body).decode(),
+        "isBase64Encoded": True,
+    }
+
+
 class _Dynamo:
     def __init__(self, profile: dict[str, dict[str, str]], *, fail_update: bool = False) -> None:
         self.profile = profile
@@ -135,6 +152,15 @@ def test_logo_upload_persists_durable_key_and_returns_signed_url(monkeypatch: py
 def test_logo_upload_rejects_mismatched_content_signature():
     with pytest.raises(ValueError, match="does not match"):
         organization_api._logo_upload(_multipart_image(payload=b"not-a-png"))
+
+
+def test_document_upload_reads_text_fields_and_file_parts():
+    document, content, content_type = organization_api._document_upload(_multipart_document())
+
+    assert document["documentType"] == "PAN_CARD"
+    assert document["filename"] == "PAN.jpg"
+    assert content == b"\xff\xd8\xff"
+    assert content_type == "image/jpeg"
 
 
 @pytest.mark.parametrize(
