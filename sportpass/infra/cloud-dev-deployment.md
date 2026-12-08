@@ -1,49 +1,18 @@
-# Cloud dev deployment
+# Cloud-only dev deployment
 
-The SportPass development loop is cloud-based. Use the faster direct path for
-code-only Lambda fixes and reserve the full workflow for changes that affect
-infrastructure or packaging:
+The SportPass development loop is intentionally cloud-based:
 
-1. Edit code locally and run focused tests, route/quality checks, and package
-   validation.
-2. For code-only Lambda changes, direct-deploy the affected dev function(s) with
-   the separate `SportPassDevDeployerRole`.
-3. Verify the live function and endpoint/logs with `SportPassDevObserverRole`.
-4. Commit and push the verified source to `sportpassindia/main`.
-5. For infrastructure, IAM, API Gateway, dependency-packaging, or multi-stack
-   changes, commit the change and run **Deploy SportPass dev to AWS** from
-   GitHub Actions. The Ubuntu runner installs the pinned Serverless CLI and builds the Python
+1. Edit code locally and push it to GitHub.
+2. Run **Deploy SportPass dev to AWS** from GitHub Actions.
+3. The Ubuntu runner installs the pinned Serverless CLI and builds the Python
    Lambda bundle on Linux. Docker Desktop is not required on the developer
    laptop.
-6. GitHub Actions deploys Notifications, Payments, and Core in that order;
-   read-only `/health` checks run against all three API Gateway endpoints.
+4. GitHub Actions deploys Notifications, Payments, and Core in that order.
+5. Read-only `/health` checks run against all three API Gateway endpoints.
 
 The workflow is manual (`workflow_dispatch`) until the first dev deployment is
 verified. This avoids an AWS write on every push while the account-level
 permissions and SES/Cashfree gates are being established.
-
-## Cashfree outbound egress
-
-The Payments `commandWorker` is the only rebuild function that calls Cashfree.
-`webhookIngress` receives and verifies Cashfree callbacks; it does not need a
-Cashfree allowlisted outbound address. The Core stack, frontend, SQS publishers,
-and notification stack must never receive Cashfree secrets.
-
-For production, provision the worker in private subnets with a default route to
-a public-subnet NAT Gateway. Assign a reserved Elastic IP to each NAT Gateway,
-allow outbound TCP 443 in the worker security group, and add those public IPv4
-addresses to the matching Cashfree Payment Gateway account/environment. Keep
-the NAT, route-table, subnet, security-group and Elastic IP identifiers in the
-deployment environment or infrastructure account; they are configuration, not
-provider secrets. Use one NAT/EIP per availability zone when the payment worker
-must remain available through an AZ failure.
-
-This repository does not claim that the AWS egress path is provisioned or that
-the addresses are currently allowlisted. The deployment gate is: verify the
-deployed worker's public egress from the intended environment, add every active
-address in Cashfree, then exercise checkout creation, payment reconciliation and
-one controlled refund. A Cashfree `ip_not_whitelisted` response is retryable and
-must remain recoverable through the original command/refund ID.
 
 ## Frontend on Cloudflare Pages
 
