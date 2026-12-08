@@ -41,6 +41,8 @@ _REQUIRED_VARIABLES: dict[str, tuple[str, ...]] = {
     "organizer.application.approved": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
     "organizer.application.rejected": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
     "organizer.application.changes_requested": ("applicant_name", "organization_name", "application_id", "reason", "status_url"),
+    "organizer.paid_verification.verified": ("applicant_name", "organization_name", "organization_id", "details", "setup_url"),
+    "organizer.paid_verification.rejected": ("applicant_name", "organization_name", "organization_id", "details", "setup_url"),
     "admin.provider_test": ("provider_name", "admin_name"),
 }
 
@@ -107,6 +109,14 @@ def render_email(template_id: str, template_version: int, locale: str, variables
         subject = f"Corrections requested — {value['organization_name']}"
         text = f"Hi {variables['applicant_name']},\n\nSportPass needs corrections to your organizer application for {variables['organization_name']}.\nRequested corrections: {variables['reason']}\nApplication: {variables['application_id']}\nUpdate your application: {variables['status_url']}\n"
         html = _application_layout(subject, f"Hi {value['applicant_name']},", f"SportPass needs corrections to your organizer application for <strong>{value['organization_name']}</strong>.", value["application_id"], value["status_url"], value["reason"])
+    elif template_id == "organizer.paid_verification.verified":
+        subject = f"Paid-event verification approved — {value['organization_name']}"
+        text = f"Hi {variables['applicant_name']},\n\nYour paid-event verification for {variables['organization_name']} has been approved.\n{variables['details']}\nOrganization: {variables['organization_id']}\nOpen payment access: {variables['setup_url']}\n"
+        html = _verification_layout(subject, f"Hi {value['applicant_name']},", f"Your paid-event verification for <strong>{value['organization_name']}</strong> has been approved.", value["organization_id"], value["setup_url"], value["details"])
+    elif template_id == "organizer.paid_verification.rejected":
+        subject = f"Paid-event verification needs changes — {value['organization_name']}"
+        text = f"Hi {variables['applicant_name']},\n\nYour paid-event verification for {variables['organization_name']} needs changes before paid registrations can be enabled.\nReason: {variables['details']}\nOrganization: {variables['organization_id']}\nReview and resubmit: {variables['setup_url']}\n"
+        html = _verification_layout(subject, f"Hi {value['applicant_name']},", f"Your paid-event verification for <strong>{value['organization_name']}</strong> needs changes before paid registrations can be enabled.", value["organization_id"], value["setup_url"], value["details"])
     elif template_id == "admin.provider_test":
         subject = f"SportPass {value['provider_name']} test email"
         text = f"Hello {variables['admin_name']},\n\nThis is a test email sent through the SportPass {variables['provider_name']} provider.\n"
@@ -152,6 +162,11 @@ def _validate_template(template_id: str, template_version: int, locale: str, var
         parsed = urlparse(status_url)
         if parsed.scheme != "https" or not _is_sportpass_host(parsed.hostname) or parsed.path != "/signup":
             raise NotificationCommandError("status_url is not an approved HTTPS URL")
+    setup_url = variables.get("setup_url")
+    if setup_url is not None:
+        parsed = urlparse(setup_url)
+        if parsed.scheme != "https" or not _is_sportpass_host(parsed.hostname) or parsed.path != "/organizer":
+            raise NotificationCommandError("setup_url is not an approved HTTPS URL")
 
 
 def _is_sportpass_host(host: str | None) -> bool:
@@ -201,3 +216,12 @@ def _layout(
 def _application_layout(subject: str, greeting: str, message: str, application_id: str, status_url: str, reason: str) -> str:
     details = f"<p>Reason: {escape(reason)}</p>" if reason else ""
     return f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>{greeting}</p><p>{message}</p>{details}<p>Application: <code>{escape(application_id)}</code></p><p><a href=\"{escape(status_url)}\">Check your application</a></p><p>SportPass India</p></body></html>"
+
+
+def _verification_layout(subject: str, greeting: str, message: str, organization_id: str, setup_url: str, details: str) -> str:
+    safe_url = escape(setup_url, quote=True)
+    return (
+        f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>{greeting}</p><p>{message}</p>"
+        f"<p>Details: {escape(details)}</p><p>Organization: <code>{escape(organization_id)}</code></p>"
+        f"<p><a href=\"{safe_url}\">Open payment access</a></p><p>SportPass India</p></body></html>"
+    )

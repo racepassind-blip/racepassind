@@ -174,7 +174,62 @@ def build_application_notification_intent(
     return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
 
 
+def build_paid_verification_notification_intent(
+    *,
+    organization_id: str,
+    recipient_ref: str,
+    email: str,
+    template_id: str,
+    variables: dict[str, str],
+    dedupe_key: str,
+    now_epoch: int,
+) -> dict[str, Any]:
+    """Return a Core outbox Put request for paid-verification decisions."""
+
+    outbox_id = f"paid-verification-{dedupe_key}"
+    item: dict[str, Any] = {
+        "PK": {"S": f"ORG#{organization_id}#OUTBOX#{outbox_id}"},
+        "SK": {"S": "META"},
+        "entityType": {"S": "JOB_INTENT"},
+        "schemaVersion": {"N": "1"},
+        "jobType": {"S": "SEND_NOTIFICATION"},
+        "aggregateType": {"S": "PAID_VERIFICATION"},
+        "aggregateId": {"S": organization_id},
+        "outboxId": {"S": outbox_id},
+        "orgId": {"S": organization_id},
+        "eventId": {"S": organization_id},
+        "registrationId": {"S": organization_id},
+        "orderId": {"S": organization_id},
+        "notificationTemplateId": {"S": template_id},
+        "notificationTemplateVersion": {"N": "1"},
+        "notificationChannel": {"S": "email"},
+        "notificationLocale": {"S": "en-in"},
+        "notificationPurpose": {"S": "transactional"},
+        "notificationRecipientRef": {"S": recipient_ref},
+        "notificationEmail": {"S": email},
+        "notificationVariablesJson": {"S": json.dumps(variables, sort_keys=True, separators=(",", ":"))},
+        "notificationExpiresAtEpoch": {"N": str(now_epoch + 31_536_000)},
+        "notificationDedupeKey": {"S": dedupe_key},
+        "status": {"S": "pending"},
+        "attempts": {"N": "0"},
+        "availableAtEpoch": {"N": str(now_epoch)},
+        "createdAtEpoch": {"N": str(now_epoch)},
+    }
+    return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
+
+
 def ticket_url(registration_id: str, access_token: str | None = None) -> str:
+    url = f"{_public_site_origin()}/ticket/{registration_id}"
+    if access_token:
+        return f"{url}#access_token={quote(access_token, safe='')}"
+    return url
+
+
+def organizer_setup_url() -> str:
+    return f"{_public_site_origin()}/organizer?tab=organization#paid-verification"
+
+
+def _public_site_origin() -> str:
     site_origin = os.getenv("SPORTPASS_PUBLIC_SITE_URL")
     if not site_origin:
         stage = os.getenv("SPORTPASS_STAGE", "prod").strip().lower()
@@ -183,10 +238,7 @@ def ticket_url(registration_id: str, access_token: str | None = None) -> str:
             if stage in {"prod", "production"}
             else f"https://{stage}.sportpassindia.com"
         )
-    url = f"{site_origin.rstrip('/')}/ticket/{registration_id}"
-    if access_token:
-        return f"{url}#access_token={quote(access_token, safe='')}"
-    return url
+    return site_origin.rstrip("/")
 
 
 def format_paise(amount_paise: int) -> str:

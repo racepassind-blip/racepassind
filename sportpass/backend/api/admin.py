@@ -21,7 +21,7 @@ import uuid
 from typing import Any
 
 from backend.api.auth import require_privileged_admin
-from backend.integration.notification_intent import build_application_notification_intent
+from backend.integration.notification_intent import build_application_notification_intent, build_paid_verification_notification_intent, organizer_setup_url
 from backend.integration.notification_credentials import credential_status, update_credentials
 from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, ticket_inventory_key, ticket_meta_key
 from backend.persistence.organization_service import add_organizer_membership
@@ -180,15 +180,55 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 raise ValueError("rejection_reason is required when rejecting")
             enable_direct = body.get("enable_direct_upi") is True if status == "VERIFIED" else False
             enable_cashfree = body.get("enable_cashfree") is True if status == "VERIFIED" else False
-            profile = _update_paid_verification_admin(client, table, organization_id, {
+            profile = _get(client, table, organization_profile_key(organization_id))
+            if not profile:
+                raise ValueError("organization is not available")
+            email = _optional_text(profile, "email")
+            if not email:
+                raise ValueError("organizer email is unavailable for paid verification notifications")
+            now = int(time.time())
+            enabled_methods = [label for enabled, label in ((enable_direct, "Direct UPI"), (enable_cashfree, "Cashfree")) if enabled]
+            notification_details = rejection_reason or (
+                f"Enabled payment methods: {', '.join(enabled_methods)}."
+                if enabled_methods
+                else "Your paid-event verification is approved."
+            )
+            previous_status = _optional_text(profile, "paidVerificationStatus") or "NOT_SUBMITTED"
+            decision_id = hashlib.sha256(
+                f"{organization_id}|paid-verification|{previous_status}|{status}|{rejection_reason or ''}|{enable_direct}|{enable_cashfree}|{_actor(event)}".encode()
+            ).hexdigest()[:24]
+            compatibility = _compatibility(profile)
+            recipient_ref = compatibility.get("applicationUserId") or organization_id
+            if not isinstance(recipient_ref, str) or not recipient_ref:
+                recipient_ref = organization_id
+            notification_action = _paid_verification_notification_action(
+                organization_id=organization_id,
+                profile=profile,
+                recipient_ref=recipient_ref,
+                status=status,
+                details=notification_details,
+                dedupe_key=decision_id,
+                table=table,
+                now=now,
+            )
+            updates = {
                 "paidVerificationStatus": status,
                 "allowDirectUpi": enable_direct,
                 "allowCashfree": enable_cashfree,
-                "directUpiDestinationStatus": "APPROVED" if enable_direct else _optional_text(_get(client, table, organization_profile_key(organization_id)), "directUpiDestinationStatus") or "",
+                "directUpiDestinationStatus": "APPROVED" if enable_direct else _optional_text(profile, "directUpiDestinationStatus") or "",
                 "rejectionReason": rejection_reason or "",
                 "suspensionReason": "",
-                "reviewedAtEpoch": int(time.time()),
-            })
+                "reviewedAtEpoch": now,
+                "updatedAtEpoch": now,
+            }
+            client.transact_write_items(
+                TransactItems=[
+                    _paid_verification_review_update_action(organization_id, profile, table, updates),
+                    notification_action,
+                ],
+                ClientRequestToken=f"pv-{decision_id}",
+            )
+            profile = _get(client, table, organization_profile_key(organization_id)) or profile
             return _response(200, _admin_organization_view(profile), request_id)
         if route.endswith("/paid-verification/suspend") and route.startswith("POST /admin/organizations/"):
             organization_id = _path_value(event, "organizationId")
@@ -2616,6 +2656,73 @@ def _application_notification_action(
     )
     intent["Put"]["TableName"] = table
     return intent
+
+
+def _paid_verification_notification_action(
+    *,
+    organization_id: str,
+    profile: dict[str, Any],
+    recipient_ref: str,
+    status: str,
+    details: str,
+    dedupe_key: str,
+    table: str,
+    now: int,
+) -> dict[str, Any]:
+    template_id = {
+        "VERIFIED": "organizer.paid_verification.verified",
+        "REJECTED": "organizer.paid_verification.rejected",
+    }[status]
+    intent = build_paid_verification_notification_intent(
+        organization_id=organization_id,
+        recipient_ref=recipient_ref,
+        email=_optional_text(profile, "email") or "",
+        template_id=template_id,
+        variables={
+            "applicant_name": _optional_text(profile, "responsiblePerson") or _optional_text(profile, "name") or "Organizer",
+            "organization_name": _optional_text(profile, "name") or "Organization",
+            "organization_id": organization_id,
+            "details": details,
+            "setup_url": organizer_setup_url(),
+        },
+        dedupe_key=dedupe_key,
+        now_epoch=now,
+    )
+    intent["Put"]["TableName"] = table
+    return intent
+
+
+def _paid_verification_review_update_action(
+    organization_id: str,
+    profile: dict[str, Any],
+    table: str,
+    updates: dict[str, Any],
+) -> dict[str, Any]:
+    names: dict[str, str] = {"#paidStatus": "paidVerificationStatus"}
+    values: dict[str, dict[str, Any]] = {}
+    assignments = []
+    for index, (name, value) in enumerate(updates.items()):
+        alias = f"#p{index}"
+        token = f":p{index}"
+        names[alias] = name
+        values[token] = _ddb_value(value)
+        assignments.append(f"{alias} = {token}")
+    current_status = _optional_text(profile, "paidVerificationStatus")
+    if current_status:
+        condition = "attribute_exists(PK) AND #paidStatus = :expectedPaidStatus"
+        values[":expectedPaidStatus"] = {"S": current_status}
+    else:
+        condition = "attribute_exists(PK) AND attribute_not_exists(#paidStatus)"
+    return {
+        "Update": {
+            "TableName": table,
+            "Key": _typed_key(organization_profile_key(organization_id)),
+            "UpdateExpression": "SET " + ", ".join(assignments),
+            "ConditionExpression": condition,
+            "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": values,
+        }
+    }
 
 
 def _update_paid_verification_admin(client: Any, table: str, organization_id: str, updates: dict[str, Any]) -> dict[str, Any]:

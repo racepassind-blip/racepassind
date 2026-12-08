@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -71,3 +72,62 @@ def test_paid_verification_view_includes_organization_context():
     assert view["organizationType"] == "SCHOOL"
     assert view["city"] == "Mysuru"
     assert view["state"] == "Karnataka"
+
+
+class _PaidReviewDynamo:
+    def __init__(self):
+        self.profile = {
+            "PK": {"S": "ORG#org-1"},
+            "SK": {"S": "PROFILE"},
+            "organizationId": {"S": "org-1"},
+            "entityType": {"S": "ORGANIZATION"},
+            "name": {"S": "Asha Runners"},
+            "responsiblePerson": {"S": "Asha"},
+            "email": {"S": "asha@example.com"},
+            "status": {"S": "active"},
+            "paidVerificationStatus": {"S": "UNDER_REVIEW"},
+            "allowDirectUpi": {"BOOL": False},
+            "allowCashfree": {"BOOL": False},
+            "compatibilityJson": {"S": json.dumps({"applicationUserId": "user-1"})},
+        }
+        self.transactions = []
+
+    def get_item(self, **_kwargs):
+        return {"Item": self.profile}
+
+    def transact_write_items(self, **kwargs):
+        self.transactions.append(kwargs)
+        update = kwargs["TransactItems"][0]["Update"]
+        for assignment in update["UpdateExpression"][4:].split(", "):
+            alias, token = assignment.split(" = ")
+            self.profile[update["ExpressionAttributeNames"][alias]] = update["ExpressionAttributeValues"][token]
+
+
+def test_paid_verification_review_queues_rejection_and_approval_emails(monkeypatch):
+    from backend.api import admin as admin_api
+
+    dynamo = _PaidReviewDynamo()
+    monkeypatch.setattr(admin_api, "require_privileged_admin", lambda _event: None)
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamo if name == "dynamodb" else object()))
+    monkeypatch.setenv("CORE_TABLE_NAME", "core-test")
+    monkeypatch.setenv("SPORTPASS_STAGE", "dev")
+
+    base_event = {
+        "routeKey": "POST /admin/organizations/{organizationId}/paid-verification/review",
+        "pathParameters": {"organizationId": "org-1"},
+        "requestContext": {"requestId": "review-request", "authorizer": {"jwt": {"claims": {"sub": "admin-1"}}}},
+    }
+    rejected = admin_api.handler({**base_event, "body": json.dumps({"status": "REJECTED", "rejection_reason": "Billing name not matching"})}, None)
+    assert rejected["statusCode"] == 200
+    rejection_put = dynamo.transactions[0]["TransactItems"][1]["Put"]
+    assert rejection_put["Item"]["notificationTemplateId"] == {"S": "organizer.paid_verification.rejected"}
+    rejection_variables = json.loads(rejection_put["Item"]["notificationVariablesJson"]["S"])
+    assert rejection_variables["details"] == "Billing name not matching"
+    assert rejection_variables["setup_url"] == "https://dev.sportpassindia.com/organizer?tab=organization#paid-verification"
+
+    verified = admin_api.handler({**base_event, "body": json.dumps({"status": "VERIFIED", "enable_direct_upi": True, "enable_cashfree": True})}, None)
+    assert verified["statusCode"] == 200
+    approval_put = dynamo.transactions[1]["TransactItems"][1]["Put"]
+    assert approval_put["Item"]["notificationTemplateId"] == {"S": "organizer.paid_verification.verified"}
+    approval_variables = json.loads(approval_put["Item"]["notificationVariablesJson"]["S"])
+    assert approval_variables["details"] == "Enabled payment methods: Direct UPI, Cashfree."

@@ -99,6 +99,34 @@ def test_templates_escape_html_and_reject_untrusted_ticket_hosts():
     assert "https://dev.sportpassindia.com/ticket/reg-1#access_token=token" in dev_email.html_body
 
 
+def test_paid_verification_templates_render_approval_and_rejection():
+    common = {
+        "applicant_name": "Asha <Runner>",
+        "organization_name": "Asha Runners",
+        "organization_id": "org-1",
+        "details": "Billing name not matching",
+        "setup_url": "https://dev.sportpassindia.com/organizer?tab=organization#paid-verification",
+    }
+    rejected = render_email("organizer.paid_verification.rejected", 1, "en-in", common)
+    assert "needs changes" in rejected.subject
+    assert "Billing name not matching" in rejected.text_body
+    assert "Asha &lt;Runner&gt;" in rejected.html_body
+    assert "Open payment access" in rejected.html_body
+
+    approved = render_email(
+        "organizer.paid_verification.verified",
+        1,
+        "en-in",
+        {**common, "details": "Enabled payment methods: Direct UPI, Cashfree."},
+    )
+    assert "approved" in approved.subject
+    assert "Enabled payment methods" in approved.text_body
+
+    bad_url = {**common, "setup_url": "https://evil.example/organizer"}
+    with pytest.raises(NotificationCommandError, match="setup_url is not an approved HTTPS URL"):
+        render_email("organizer.paid_verification.rejected", 1, "en-in", bad_url)
+
+
 def test_email_ticket_attachment_reference_is_allowlisted():
     raw = _raw_command()
     raw["attachment"] = {
