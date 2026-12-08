@@ -1535,6 +1535,17 @@ resources:
                     Fn::GetAtt:
                       - IdentityTable
                       - Arn
+          - PolicyName: organizer-roster-cognito-groups
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:AdminListGroupsForUser
+                  Resource:
+                    Fn::GetAtt:
+                      - SportPassUserPool
+                      - Arn
           - PolicyName: organizer-roster-core-read
             PolicyDocument:
               Version: '2012-10-17'

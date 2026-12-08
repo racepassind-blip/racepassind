@@ -60,3 +60,13 @@ def test_roster_roles_can_query_identity_memberships():
     assert "- dynamodb:Query" in event_identity
     assert "- dynamodb:GetItem" in organizer_identity
     assert "- dynamodb:Query" in organizer_identity
+
+
+def test_organizer_roster_role_can_resolve_cognito_groups_when_gateway_omits_them():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+    organizer_role = serverless.split("    OrganizerRegistrationApiRole:", 1)[1].split(
+        "    ProfileApiRole:", 1
+    )[0]
+
+    assert "PolicyName: organizer-roster-cognito-groups" in organizer_role
+    assert "- cognito-idp:AdminListGroupsForUser" in organizer_role
