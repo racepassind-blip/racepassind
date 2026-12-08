@@ -83,7 +83,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     core_table_name=_required_environment("CORE_TABLE_NAME"),
                     organization_id=organization["organizationId"],
                 ))
-            return _response(200, [_compat_event_view(item) for item in events], request_id)
+            s3 = boto3.client("s3")
+            return _response(200, [_compat_event_view(item, s3_client=s3) for item in events], request_id)
 
         if route in {"GET /organizer/events/{eventId}", "PUT /organizer/events/{eventId}"}:
             auth = _authenticated(event)
@@ -111,7 +112,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 view = next((item for item in events if item.get("eventId") == event_id), None)
                 if view is None:
                     raise EventUnavailable("event is not available")
-                return _response(200, _compat_event_view(view), request_id)
+                return _response(200, _compat_event_view(view, s3_client=boto3.client("s3")), request_id)
 
             result = _update_compat_event(
                 dynamodb,
@@ -294,7 +295,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 organization_id=organization_id,
                 event_id=event_id,
             )
-            dashboard["event"] = _compat_event_view(dashboard["event"])
+            dashboard["event"] = _compat_event_view(dashboard["event"], s3_client=boto3.client("s3"))
             return _response(200, dashboard, request_id)
 
         if route in {
@@ -488,10 +489,11 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 limit=_query_limit(event),
                 start_key=_decode_cursor(_query_value(event, "cursor")),
             )
+            s3 = boto3.client("s3")
             return _response(
                 200,
                 {
-                    "events": [_public_view(view) for view in page.events],
+                    "events": [_public_view(view, s3_client=s3) for view in page.events],
                     "nextCursor": _encode_cursor(page.next_key),
                 },
                 request_id,
@@ -993,9 +995,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         )
 
         if route == "GET /organizations/{organizationId}/events":
+            s3 = boto3.client("s3")
             return _response(
                 200,
-                {"events": list_organization_events(dynamodb, core_table_name=core_table_name, organization_id=organization_id)},
+                {
+                    "events": [
+                        _event_summary_with_resolved_banner(item, s3_client=s3)
+                        for item in list_organization_events(
+                            dynamodb,
+                            core_table_name=core_table_name,
+                            organization_id=organization_id,
+                        )
+                    ]
+                },
                 request_id,
             )
 
@@ -1313,7 +1325,57 @@ def _compat_event_payload(body: dict[str, Any]) -> EventDraft:
     )
 
 
-def _compat_event_view(item: dict[str, Any]) -> dict[str, Any]:
+def _event_banner_url(compatibility: dict[str, Any], *, s3_client: Any | None = None) -> str | None:
+    """Resolve an event banner from its durable S3 key on every API read.
+
+    Banner URLs are bearer credentials and intentionally expire.  The key is
+    the durable record; the URL saved during upload is only a legacy fallback
+    for records created before key-based resolution was added.
+    """
+
+    current_url = compatibility.get("bannerUrl")
+    banner_key = compatibility.get("bannerKey")
+    if not isinstance(banner_key, str) or not banner_key:
+        return current_url if isinstance(current_url, str) and current_url else None
+
+    bucket = os.environ.get("EVENT_MEDIA_BUCKET")
+    if not bucket:
+        return current_url if isinstance(current_url, str) and current_url else None
+
+    if s3_client is None:
+        import boto3
+
+        s3_client = boto3.client("s3")
+    return s3_client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": bucket, "Key": banner_key},
+        ExpiresIn=_environment_int("EVENT_MEDIA_SIGNED_URL_TTL_SECONDS", 900),
+    )
+
+
+def _presentation_compatibility(compatibility: dict[str, Any] | None, *, s3_client: Any | None = None) -> dict[str, Any]:
+    """Return compatibility metadata without exposing private storage keys."""
+
+    result = dict(compatibility) if isinstance(compatibility, dict) else {}
+    result.pop("bannerKey", None)
+    banner_url = _event_banner_url(compatibility or {}, s3_client=s3_client)
+    if banner_url:
+        result["bannerUrl"] = banner_url
+    else:
+        result.pop("bannerUrl", None)
+    return result
+
+
+def _event_summary_with_resolved_banner(item: dict[str, Any], *, s3_client: Any | None = None) -> dict[str, Any]:
+    """Prepare a V2 event summary for organizer clients."""
+
+    result = dict(item)
+    if "compatibility" in result:
+        result["compatibility"] = _presentation_compatibility(result.get("compatibility"), s3_client=s3_client)
+    return result
+
+
+def _compat_event_view(item: dict[str, Any], *, s3_client: Any | None = None) -> dict[str, Any]:
     starts = int(item.get("startsAtEpoch", 0))
     ends = int(item.get("endsAtEpoch", starts))
     ticket = item.get("ticket") if isinstance(item.get("ticket"), dict) else {}
@@ -1340,7 +1402,7 @@ def _compat_event_view(item: dict[str, Any]) -> dict[str, Any]:
         "eventDate": _iso_date(starts),
         "eventEndDate": _iso_date(ends),
         "location": {"name": location.get("name") or "SportPass India", "address": location.get("address"), "city": location.get("city"), "state": location.get("state"), "country": location.get("country") or "India", "latitude": location.get("latitude"), "longitude": location.get("longitude")},
-        "bannerUrl": compatibility.get("bannerUrl"),
+        "bannerUrl": _event_banner_url(compatibility, s3_client=s3_client),
         "whatsappGroupUrl": compatibility.get("whatsappGroupUrl"),
         "status": item.get("status"),
         "registrationOpen": _iso_timestamp(int(registration_start)) if isinstance(registration_start, int) and registration_open else None,
@@ -1405,7 +1467,16 @@ def _update_compat_event(
         raise EventConflict("capacity cannot be lower than current reservations")
     available = draft.capacity - held - confirmed
     now = int(time.time())
-    metadata_json = json.dumps(draft.compatibility or {}, ensure_ascii=False, separators=(",", ":"))
+    compatibility = dict(draft.compatibility or {})
+    existing_compatibility = _compatibility_from_item(meta)
+    # The V1-compatible editor sends the current signed URL back on a normal
+    # event edit. Preserve the durable key so later reads can mint a fresh URL
+    # and never turn a saved image back into an expired link.
+    existing_banner_key = existing_compatibility.get("bannerKey")
+    if isinstance(existing_banner_key, str) and existing_banner_key:
+        compatibility["bannerKey"] = existing_banner_key
+        compatibility["bannerUrl"] = existing_compatibility.get("bannerUrl")
+    metadata_json = json.dumps(compatibility, ensure_ascii=False, separators=(",", ":"))
     event_update = {
         "Update": {
             "TableName": core_table_name,
@@ -1545,7 +1616,7 @@ def _event_result(result: Any) -> dict[str, Any]:
     }
 
 
-def _public_view(view: Any) -> dict[str, Any]:
+def _public_view(view: Any, *, s3_client: Any | None = None) -> dict[str, Any]:
     return {
         "eventId": view.event_id,
         "organizationId": view.organization_id,
@@ -1571,7 +1642,7 @@ def _public_view(view: Any) -> dict[str, Any]:
         "status": view.status,
         "version": view.version,
         "confirmedParticipants": view.confirmed_participants,
-        "compatibility": view.compatibility,
+        "compatibility": _presentation_compatibility(view.compatibility, s3_client=s3_client),
     }
 
 

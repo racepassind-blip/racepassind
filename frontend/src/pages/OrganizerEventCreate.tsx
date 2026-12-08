@@ -1280,7 +1280,10 @@ const OrganizerEventCreate = () => {
 
       const [, paymentResult] = await Promise.all([
         bannerFile
-          ? uploadFile(`/organizer/events/${savedEventId}/banner`, bannerFile)
+          ? uploadFile<{ bannerUrl: string }>(`/organizer/events/${savedEventId}/banner`, bannerFile).then(({ bannerUrl }) => {
+              setBannerUrl(bannerUrl);
+              setBannerFile(null);
+            })
           : Promise.resolve(),
         hasPaidTickets && paymentCollectionMethod === "DIRECT_UPI" && upiId.trim() && payeeName.trim()
           ? apiRequest<{ paymentDestinationStatus: typeof paymentDestinationStatus }>(`/organizer/events/${savedEventId}/payment-settings`, {
