@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     pass
 
 from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
-from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
+from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
 from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token
 from backend.secrets import ticket_signing_secret
 
@@ -73,6 +73,15 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
     if _text(registration, "status") != "confirmed" or _text(order, "status") != "confirmed":
         raise RuntimeError("ticket source records are not confirmed")
 
+    participant_rows = _participant_rows(dynamodb, table_name, org_id, registration_id, registration)
+    organization = _get(dynamodb, table_name, organization_profile_key(org_id))
+    compatibility = _json_object(event_meta, "compatibilityJson")
+    location = compatibility.get("location") if isinstance(compatibility.get("location"), dict) else {}
+    ticket_id_source = _text(registration, "ticketId")
+    category_name = _category_name(compatibility, ticket_id_source)
+    selections = _json_object(participant, "selectionsJson")
+    extras = _selected_extras(compatibility, selections)
+
     ticket_id = f"ticket-{registration_id}"
     existing = _get(dynamodb, table_name, issued_ticket_key(org_id, registration_id))
     if existing is not None and _text(existing, "status") == "ready":
@@ -90,11 +99,31 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
     pdf = render_ticket_pdf(
         event_name=_text(event_meta, "name"),
         event_start=str(_number(event_meta, "startsAtEpoch")),
+        event_end=str(_number(event_meta, "endsAtEpoch")) if _number_optional(event_meta, "endsAtEpoch") else None,
         ticket_name=_text(ticket_meta, "name"),
         participant_name=_text(participant, "fullName"),
         order_id=order_id,
         ticket_id=ticket_id,
         qr_token=token,
+        event_location=_optional_json_text(location, "name"),
+        event_address=_location_address(location),
+        event_description=_optional_json_text(compatibility, "description"),
+        organizer_name=_optional_text(organization, "name") if organization else None,
+        organizer_website=_optional_text(organization, "website") if organization else None,
+        organizer_city=_optional_text(organization, "city") if organization else None,
+        organizer_state=_optional_text(organization, "state") if organization else None,
+        registration_reference=_optional_text(registration, "registrationId") or registration_id,
+        category_name=category_name,
+        participant_email=_optional_text(participant, "email"),
+        participant_phone=_optional_text(participant, "phone"),
+        participant_names=[_text(row, "fullName") for row in participant_rows],
+        participant_total_paise=_number(order, "participantPayablePaise"),
+        currency=_text(order, "currency"),
+        payment_status=_text(order, "paymentStatus"),
+        registration_status=_text(registration, "status"),
+        quantity=_number_optional(registration, "participantCount") or 1,
+        extras=extras,
+        event_rules=_string_list(compatibility.get("rules")),
     )
     s3.put_object(
         Bucket=_required_environment("TICKETS_BUCKET"),
@@ -245,6 +274,84 @@ def _number(item: dict[str, Any], name: str) -> int:
         return int(value["N"])
     except (KeyError, TypeError, ValueError) as error:
         raise RuntimeError(f"ticket source has invalid {name}") from error
+
+
+def _number_optional(item: dict[str, Any] | None, name: str) -> int | None:
+    value = item.get(name) if isinstance(item, dict) else None
+    if not isinstance(value, dict) or not isinstance(value.get("N"), str):
+        return None
+    try:
+        return int(value["N"])
+    except ValueError:
+        return None
+
+
+def _participant_rows(client: Any, table_name: str, org_id: str, registration_id: str, registration: dict[str, Any]) -> list[dict[str, Any]]:
+    participant_count = min(max(_number_optional(registration, "participantCount") or 1, 1), 10)
+    rows: list[dict[str, Any]] = []
+    registration_key = registration_meta_key(org_id, registration_id)
+    for index in range(participant_count):
+        suffix = "PRIMARY" if index == 0 else str(index + 1)
+        participant = _get(client, table_name, registration_key | {"SK": f"PERSON#{suffix}"})
+        if participant is not None:
+            rows.append(participant)
+    return rows
+
+
+def _json_object(item: dict[str, Any] | None, name: str) -> dict[str, Any]:
+    raw = _optional_text(item, name)
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _optional_json_text(value: Any, name: str) -> str | None:
+    result = value.get(name) if isinstance(value, dict) else None
+    return result if isinstance(result, str) and result.strip() else None
+
+
+def _location_address(location: dict[str, Any]) -> str | None:
+    parts = [location.get(name) for name in ("address", "city", "state", "country")]
+    clean = [str(part).strip() for part in parts if isinstance(part, str) and part.strip()]
+    return ", ".join(clean) or None
+
+
+def _category_name(compatibility: dict[str, Any], ticket_id: str) -> str | None:
+    categories = compatibility.get("categories")
+    if not isinstance(categories, list):
+        return None
+    for category in categories:
+        if not isinstance(category, dict):
+            continue
+        tickets = category.get("tickets") if isinstance(category.get("tickets"), list) else []
+        if any(isinstance(ticket, dict) and ticket.get("id") == ticket_id for ticket in tickets):
+            return category.get("name") if isinstance(category.get("name"), str) else None
+    return None
+
+
+def _selected_extras(compatibility: dict[str, Any], selections: dict[str, Any]) -> list[tuple[str, str]]:
+    config = compatibility.get("addonConfig") if isinstance(compatibility.get("addonConfig"), dict) else {}
+    addons = config.get("addons") if isinstance(config.get("addons"), list) else []
+    result: list[tuple[str, str]] = []
+    for addon in addons:
+        if not isinstance(addon, dict) or not isinstance(addon.get("id"), str):
+            continue
+        selection = selections.get(addon["id"])
+        if not isinstance(selection, dict):
+            continue
+        if "qty" in selection and isinstance(selection.get("qty"), int) and selection["qty"] > 0:
+            result.append((str(addon.get("name") or addon["id"]), f"Quantity: {selection['qty']}"))
+        elif isinstance(selection.get("selected"), str) and selection["selected"]:
+            result.append((str(addon.get("name") or addon["id"]), selection["selected"]))
+    return result
+
+
+def _string_list(value: Any) -> list[str]:
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
 
 
 def _sha256(value: str) -> str:

@@ -1,18 +1,48 @@
-"""Signed ticket payloads and PDF rendering for the ticket worker."""
+"""Signed ticket credentials and the printable SportPass admission pass.
+
+The ticket PDF is deliberately rendered in the worker rather than in the
+browser. The QR value remains the opaque, signed credential used by check-in;
+the rest of this module only controls the presentation of the frozen booking
+snapshot that is passed to the worker.
+"""
 
 from __future__ import annotations
 
 import base64
+from datetime import datetime
+from html import escape
 from io import BytesIO
 import hashlib
 import hmac
 import json
-from typing import Any
+from typing import Any, Iterable
+from zoneinfo import ZoneInfo
 
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+from reportlab.platypus import Paragraph
 import qrcode
+
+
+_PAGE_WIDTH, _PAGE_HEIGHT = A4
+_PAGE_MARGIN = 16 * mm
+_CONTENT_WIDTH = _PAGE_WIDTH - (2 * _PAGE_MARGIN)
+_NAVY = colors.HexColor("#102A43")
+_TEAL = colors.HexColor("#0F7185")
+_ORANGE = colors.HexColor("#F97316")
+_TEXT = colors.HexColor("#1F3445")
+_MUTED = colors.HexColor("#657786")
+_BORDER = colors.HexColor("#D9E3EA")
+_PALE_GRAY = colors.HexColor("#F7F9FB")
+_PALE_ORANGE = colors.HexColor("#FFF1E8")
+_ORANGE_BORDER = colors.HexColor("#FDBA8C")
+_WHITE = colors.white
+_IST = ZoneInfo("Asia/Kolkata")
 
 
 def signed_ticket_token(*, ticket_id: str, registration_id: str, version: int, secret: str) -> str:
@@ -47,32 +77,140 @@ def render_ticket_pdf(
     order_id: str,
     ticket_id: str,
     qr_token: str,
+    event_end: str | None = None,
+    event_location: str | None = None,
+    event_address: str | None = None,
+    event_description: str | None = None,
+    organizer_name: str | None = None,
+    organizer_website: str | None = None,
+    organizer_city: str | None = None,
+    organizer_state: str | None = None,
+    registration_reference: str | None = None,
+    category_name: str | None = None,
+    participant_email: str | None = None,
+    participant_phone: str | None = None,
+    participant_names: Iterable[str] | None = None,
+    participant_total_paise: int | None = None,
+    currency: str = "INR",
+    payment_status: str | None = None,
+    registration_status: str = "confirmed",
+    quantity: int = 1,
+    extras: Iterable[tuple[str, str]] | None = None,
+    event_rules: Iterable[str] | None = None,
 ) -> bytes:
-    qr_png = render_ticket_qr_png(qr_token)
+    """Render the V1-compatible single-page ticket layout.
+
+    The original V2 renderer was a plain text page. This layout keeps the same
+    signed QR and identifiers while matching the V1 presentation shell:
+    branded header, organizer mark, event/QR card, confirmation strip, attendee
+    details, selected extras, and event-day instructions.
+    """
+
+    if not qr_token:
+        raise ValueError("ticket QR credential is required")
+
+    reference = registration_reference or order_id
+    organizer = _single_line(organizer_name or "Event organizer")
+    names = [name for name in (participant_names or [participant_name]) if str(name).strip()]
+    if not names:
+        names = [participant_name or "Participant"]
+    rules = [str(rule).strip() for rule in (event_rules or []) if str(rule).strip()]
+    selected_extras = [
+        (str(label).strip(), str(value).strip())
+        for label, value in (extras or [])
+        if str(label).strip() and str(value).strip()
+    ]
 
     output = BytesIO()
     document = canvas.Canvas(output, pagesize=A4)
-    width, height = A4
-    document.setTitle(f"SportPass ticket {ticket_id}")
+    document.setTitle(f"{_single_line(event_name)} - participant ticket")
     document.setAuthor("SportPass India")
-    document.setFont("Helvetica-Bold", 22)
-    document.drawString(56, height - 76, "SportPass India")
-    document.setFont("Helvetica-Bold", 18)
-    document.drawString(56, height - 120, _single_line(event_name))
-    document.setFont("Helvetica", 12)
-    document.drawString(56, height - 148, f"{_single_line(ticket_name)} · {_single_line(event_start)}")
-    document.setFont("Helvetica-Bold", 14)
-    document.drawString(56, height - 210, "Participant")
-    document.setFont("Helvetica", 13)
-    document.drawString(56, height - 234, _single_line(participant_name))
-    document.setFont("Helvetica-Bold", 14)
-    document.drawString(56, height - 286, "Order")
-    document.setFont("Helvetica", 11)
-    document.drawString(56, height - 308, _single_line(order_id))
-    document.drawImage(ImageReader(BytesIO(qr_png)), width - 220, height - 390, width=150, height=150, preserveAspectRatio=True, mask="auto")
-    document.setFont("Helvetica", 9)
-    document.drawString(56, 72, "Present this ticket at check-in. Cancelled registrations are not valid for admission.")
-    document.drawString(56, 54, f"Ticket ID: {_single_line(ticket_id)}")
+    document.setSubject("Confirmed event registration")
+
+    # The content is intentionally compact so the normal ticket is one
+    # printable page, matching the V1 download/email experience.
+    left = _PAGE_MARGIN
+    y = _PAGE_HEIGHT - 13 * mm
+
+    y = _draw_header(document, left, y, reference, registration_status)
+    y -= 3 * mm
+    y = _draw_organizer(document, left, y, organizer)
+    y -= 3 * mm
+    y = _draw_event_card(
+        document,
+        left,
+        y,
+        event_name=event_name,
+        event_start=event_start,
+        event_end=event_end,
+        event_location=event_location,
+        event_address=event_address,
+        qr_token=qr_token,
+    )
+    y -= 3 * mm
+    y = _draw_status_strip(document, left, y, reference, len(names) > 1, registration_status)
+    y -= 3 * mm
+
+    _draw_section_label(document, left, y, "ATTENDEE DETAILS")
+    y -= 5 * mm
+    detail_rows: list[tuple[str, str, str, str]] = [
+        ("Participant", names[0], "Ticket", ticket_name),
+        ("Category", category_name or "General admission", "Participants", str(max(quantity, len(names)))),
+        ("Registration total", _money(participant_total_paise, currency), "Payment status", _payment_status(payment_status)),
+    ]
+    y = _draw_detail_table(document, left, y, detail_rows)
+
+    contact = " - ".join(value for value in (participant_email, participant_phone) if value)
+    if contact or len(names) > 1:
+        y -= 2 * mm
+        extra_detail_rows: list[tuple[str, str]] = []
+        if contact:
+            extra_detail_rows.append(("Registration contact", contact))
+        if len(names) > 1:
+            extra_detail_rows.append(("Registered participants", " - ".join(names)))
+        y = _draw_full_width_details(document, left, y, extra_detail_rows)
+
+    if selected_extras:
+        y -= 3 * mm
+        _draw_section_label(document, left, y, "YOUR EXTRAS")
+        y -= 4.5 * mm
+        y = _draw_extras(document, left, y, selected_extras)
+
+    y -= 3 * mm
+    support_height = _support_card_height(rules)
+    if y - support_height < 18 * mm:
+        # Keep the footer clear even for unusually long organizer instructions.
+        rules = rules[:2]
+        support_height = _support_card_height(rules)
+    _draw_support_card(
+        document,
+        left,
+        y,
+        height=support_height,
+        organizer=organizer,
+        organizer_website=organizer_website,
+        organizer_city=organizer_city,
+        organizer_state=organizer_state,
+        rules=rules,
+    )
+    lower_y = y - support_height - 5 * mm
+    lower_y = _draw_lower_section(
+        document,
+        left,
+        lower_y,
+        "TICKET VALIDITY",
+        "Issued for a confirmed registration for the event, date and participants shown above. Admission depends on the current registration status verified by the check-in team. A downloaded PDF does not override a later cancellation or refund. Duplicate scans are checked at each checkpoint.",
+    )
+    if event_description:
+        description = _single_line(event_description, 240)
+        if len(_single_line(event_description, 1000)) > 240:
+            description += "..."
+        about_top = lower_y - 4 * mm
+        # The short event summary is helpful, but never let it crowd the
+        # footer when a group ticket already uses most of the page.
+        if about_top - 45 > 18 * mm:
+            _draw_lower_section(document, left, about_top, "ABOUT THIS EVENT", description)
+    _draw_footer(document, left)
     document.showPage()
     document.save()
     return output.getvalue()
@@ -81,10 +219,326 @@ def render_ticket_pdf(
 def render_ticket_qr_png(qr_token: str) -> bytes:
     """Render the opaque signed ticket credential as a private PNG asset."""
 
-    qr = qrcode.make(qr_token)
+    code = qrcode.make(qr_token)
     output = BytesIO()
-    qr.save(output, format="PNG")
+    code.save(output, format="PNG")
     return output.getvalue()
+
+
+def _draw_header(document: canvas.Canvas, left: float, top: float, reference: str, status: str) -> float:
+    height = 17 * mm
+    bottom = top - height
+    document.setFillColor(_NAVY)
+    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=0)
+    document.setFillColor(colors.HexColor("#BFE5EA"))
+    document.setFont("Helvetica-Bold", 7)
+    document.drawString(left + 11, top - 14, "SPORTPASS INDIA")
+    document.setFillColor(_WHITE)
+    document.setFont("Helvetica-Bold", 12)
+    document.drawString(left + 11, top - 29, "ADMISSION TICKET")
+
+    badge_width = 42 * mm
+    document.setFillColor(_ORANGE)
+    document.rect(left + _CONTENT_WIDTH - badge_width, bottom, badge_width, height, fill=1, stroke=0)
+    document.setFillColor(_NAVY)
+    document.setFont("Helvetica-Bold", 8)
+    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 16, _status_label(status))
+    document.setFont("Helvetica-Bold", 7.5)
+    document.drawCentredString(left + _CONTENT_WIDTH - badge_width / 2, top - 30, "VALID FOR ONE ENTRY")
+    return bottom
+
+
+def _draw_organizer(document: canvas.Canvas, left: float, top: float, organizer: str) -> float:
+    height = 13 * mm
+    bottom = top - height
+    document.setFillColor(_PALE_GRAY)
+    document.setStrokeColor(_BORDER)
+    document.setLineWidth(0.7)
+    document.roundRect(left, bottom, _CONTENT_WIDTH, height, 2, fill=1, stroke=1)
+    mark_size = 9 * mm
+    document.setFillColor(_NAVY)
+    document.rect(left, bottom, mark_size, height, fill=1, stroke=0)
+    document.setFillColor(_WHITE)
+    document.setFont("Helvetica-Bold", 9)
+    document.drawCentredString(left + mark_size / 2, bottom + height / 2 - 3, _organizer_initials(organizer))
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica-Bold", 6.8)
+    document.drawString(left + mark_size + 8, top - 12, "PRESENTED BY")
+    document.setFillColor(_NAVY)
+    document.setFont("Helvetica-Bold", 9.3)
+    document.drawString(left + mark_size + 8, top - 26, _single_line(organizer, 68))
+    return bottom
+
+
+def _draw_event_card(
+    document: canvas.Canvas,
+    left: float,
+    top: float,
+    *,
+    event_name: str,
+    event_start: str,
+    event_end: str | None,
+    event_location: str | None,
+    event_address: str | None,
+    qr_token: str,
+) -> float:
+    height = 42 * mm
+    bottom = top - height
+    qr_width = 48 * mm
+    left_width = _CONTENT_WIDTH - qr_width
+    document.setFillColor(_NAVY)
+    document.rect(left, bottom, left_width, height, fill=1, stroke=0)
+    document.setFillColor(_WHITE)
+    document.rect(left + left_width, bottom, qr_width, height, fill=1, stroke=0)
+    document.setStrokeColor(_BORDER)
+    document.setLineWidth(0.7)
+    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=0, stroke=1)
+    document.line(left + left_width, bottom, left + left_width, top)
+
+    document.setFillColor(colors.HexColor("#BFE5EA"))
+    document.setFont("Helvetica-Bold", 7)
+    document.drawString(left + 10, top - 14, "EVENT")
+    title_style = ParagraphStyle("event_title", fontName="Helvetica-Bold", fontSize=17, leading=19, textColor=_WHITE)
+    title = _paragraph(event_name, title_style)
+    title_width = left_width - 22
+    _, title_height = title.wrap(title_width, 40 * mm)
+    title.drawOn(document, left + 10, top - 20 - title_height)
+
+    meta = _event_schedule(event_start, event_end)
+    location = _single_line(event_location or "Location to be announced")
+    meta_text = f"{meta}<br/>{location}"
+    if event_address and _single_line(event_address) != location:
+        meta_text += f"<br/>{_single_line(event_address)}"
+    meta_style = ParagraphStyle("event_meta", fontName="Helvetica", fontSize=8.8, leading=11.5, textColor=colors.HexColor("#D6E5EF"))
+    meta_paragraph = _paragraph(meta_text, meta_style, allow_markup=True)
+    meta_paragraph.wrap(title_width, 25 * mm)
+    meta_paragraph.drawOn(document, left + 10, bottom + 10)
+
+    qr_png = render_ticket_qr_png(qr_token)
+    qr_size = 27 * mm
+    document.drawImage(ImageReader(BytesIO(qr_png)), left + left_width + (qr_width - qr_size) / 2, bottom + 10 * mm, width=qr_size, height=qr_size, preserveAspectRatio=True, mask="auto")
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica-Bold", 6.5)
+    document.drawCentredString(left + left_width + qr_width / 2, bottom + 5, "SCAN TO CHECK IN")
+    return bottom
+
+
+def _draw_status_strip(document: canvas.Canvas, left: float, top: float, reference: str, grouped: bool, status: str) -> float:
+    height = 10 * mm
+    bottom = top - height
+    document.setFillColor(_PALE_ORANGE)
+    document.setStrokeColor(_ORANGE_BORDER)
+    document.setLineWidth(0.7)
+    document.roundRect(left, bottom, _CONTENT_WIDTH, height, 2, fill=1, stroke=1)
+    document.setFillColor(_NAVY)
+    document.setFont("Helvetica-Bold", 8)
+    document.drawString(left + 10, bottom + height / 2 - 3, "GROUP REGISTRATION" if grouped else _status_label(status))
+    document.setFillColor(_TEXT)
+    document.setFont("Helvetica-Bold", 9)
+    document.drawRightString(left + _CONTENT_WIDTH - 10, bottom + height / 2 - 3, _single_line(reference, 48))
+    return bottom
+
+
+def _draw_section_label(document: canvas.Canvas, left: float, y: float, label: str) -> None:
+    document.setFillColor(_TEAL)
+    document.setFont("Helvetica-Bold", 7.5)
+    document.drawString(left, y, label)
+
+
+def _draw_detail_table(document: canvas.Canvas, left: float, top: float, rows: list[tuple[str, str, str, str]]) -> float:
+    row_height = 12 * mm
+    height = row_height * len(rows)
+    bottom = top - height
+    half = _CONTENT_WIDTH / 2
+    document.setFillColor(_WHITE)
+    document.setStrokeColor(_BORDER)
+    document.setLineWidth(0.7)
+    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
+    document.line(left + half, bottom, left + half, top)
+    for index in range(1, len(rows)):
+        document.line(left, top - index * row_height, left + _CONTENT_WIDTH, top - index * row_height)
+    for index, row in enumerate(rows):
+        row_top = top - index * row_height
+        _draw_field(document, left + 9, row_top - 6, half - 18, row[0], row[1], accent=row[0] == "Participant")
+        _draw_field(document, left + half + 9, row_top - 6, half - 18, row[2], row[3], accent=row[2] in {"Ticket", "Registration total"})
+    return bottom
+
+
+def _draw_full_width_details(document: canvas.Canvas, left: float, top: float, fields: list[tuple[str, str]]) -> float:
+    row_height = 10 * mm
+    height = row_height * len(fields)
+    bottom = top - height
+    document.setFillColor(_WHITE)
+    document.setStrokeColor(_BORDER)
+    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
+    for index, (label, value) in enumerate(fields):
+        if index:
+            document.line(left, top - index * row_height, left + _CONTENT_WIDTH, top - index * row_height)
+        _draw_field(document, left + 9, top - index * row_height - 6, _CONTENT_WIDTH - 18, label, value)
+    return bottom
+
+
+def _draw_field(document: canvas.Canvas, left: float, top: float, width: float, label: str, value: str, *, accent: bool = False) -> None:
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica-Bold", 6.3)
+    document.drawString(left, top, label.upper())
+    document.setFillColor(_NAVY if accent else _TEXT)
+    document.setFont("Helvetica-Bold" if accent else "Helvetica", 9.2 if accent else 8.6)
+    document.drawString(left, top - 11, _single_line(value, max(18, int(width / 4.2))))
+
+
+def _draw_extras(document: canvas.Canvas, left: float, top: float, extras: list[tuple[str, str]]) -> float:
+    row_height = 8 * mm
+    visible = extras[:3]
+    height = row_height * len(visible)
+    bottom = top - height
+    document.setFillColor(_PALE_GRAY)
+    document.setStrokeColor(_BORDER)
+    document.rect(left, bottom, _CONTENT_WIDTH, height, fill=1, stroke=1)
+    for index, (label, value) in enumerate(visible):
+        if index:
+            document.line(left, top - index * row_height, left + _CONTENT_WIDTH, top - index * row_height)
+        document.setFillColor(_TEXT)
+        document.setFont("Helvetica", 8.4)
+        document.drawString(left + 9, top - index * row_height - 13, _single_line(label, 48))
+        document.setFillColor(_NAVY)
+        document.setFont("Helvetica-Bold", 8.4)
+        document.drawRightString(left + _CONTENT_WIDTH - 9, top - index * row_height - 13, _single_line(value, 34))
+    return bottom
+
+
+def _draw_support_card(
+    document: canvas.Canvas,
+    left: float,
+    top: float,
+    *,
+    height: float,
+    organizer: str,
+    organizer_website: str | None,
+    organizer_city: str | None,
+    organizer_state: str | None,
+    rules: list[str],
+) -> None:
+    bottom = top - height
+    document.setFillColor(_PALE_GRAY)
+    document.setStrokeColor(_BORDER)
+    document.setLineWidth(0.7)
+    document.roundRect(left, bottom, _CONTENT_WIDTH, height, 2, fill=1, stroke=1)
+    _draw_section_label(document, left + 10, top - 12, "EVENT SUPPORT")
+    document.setFillColor(_NAVY)
+    document.setFont("Helvetica-Bold", 9.2)
+    document.drawString(left + 10, top - 27, _single_line(organizer, 75))
+    website = _single_line(organizer_website or "")
+    organization_location = ", ".join(value for value in (organizer_city, organizer_state) if value)
+    support_meta = " - ".join(value for value in (website, organization_location) if value)
+    if support_meta:
+        document.setFillColor(_MUTED)
+        document.setFont("Helvetica", 7.5)
+        document.drawString(left + 10, top - 39, _single_line(support_meta, 100))
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica", 7.7)
+    document.drawString(left + 10, top - 53, "Present this pass at check-in. Contact the organizer for event-specific instructions.")
+    _draw_section_label(document, left + _CONTENT_WIDTH / 2, top - 12, "AT CHECK-IN")
+    _draw_paragraph(document, "Show the QR code above, or give the team your name and registration reference.", left + _CONTENT_WIDTH / 2, top - 24, _CONTENT_WIDTH / 2 - 20, 7.7, 10, _TEXT)
+
+    if rules:
+        rules_top = top - 67
+        _draw_section_label(document, left + 10, rules_top, "EVENT INSTRUCTIONS")
+        for index, rule in enumerate(rules[:4]):
+            _draw_paragraph(document, f"- {_single_line(rule, 120)}", left + 10, rules_top - 10 - index * 11, _CONTENT_WIDTH - 20, 7.5, 9, _MUTED)
+
+
+def _draw_footer(document: canvas.Canvas, left: float) -> None:
+    footer_y = 10 * mm
+    document.setStrokeColor(_BORDER)
+    document.setLineWidth(0.5)
+    document.line(left + 6, footer_y + 8, left + _CONTENT_WIDTH - 6, footer_y + 8)
+    document.setFillColor(_MUTED)
+    document.setFont("Helvetica", 7.2)
+    document.drawString(left + 6, footer_y, "Ticketing powered by SportPass India")
+
+
+def _draw_lower_section(document: canvas.Canvas, left: float, top: float, label: str, text: str) -> float:
+    _draw_section_label(document, left, top, label)
+    height = _draw_paragraph(document, text, left, top - 10, _CONTENT_WIDTH, 8.2, 11, _TEXT)
+    return top - 10 - height
+
+
+def _draw_paragraph(document: canvas.Canvas, text: str, left: float, top: float, width: float, font_size: float, leading: float, text_color: colors.Color) -> float:
+    style = ParagraphStyle(
+        f"inline_{font_size}_{leading}",
+        fontName="Helvetica",
+        fontSize=font_size,
+        leading=leading,
+        textColor=text_color,
+    )
+    paragraph = _paragraph(text, style)
+    _, height = paragraph.wrap(width, 1000)
+    paragraph.drawOn(document, left, top - height)
+    return height
+
+
+def _paragraph(value: object, style: ParagraphStyle, *, allow_markup: bool = False) -> Paragraph:
+    text = str(value or "")
+    if not allow_markup:
+        text = escape(text).replace("\n", "<br/>")
+    return Paragraph(text, style)
+
+
+def _support_card_height(rules: list[str]) -> float:
+    return 34 * mm + (min(len(rules), 4) * 3.4 * mm if rules else 0)
+
+
+def _event_schedule(start: str, end: str | None) -> str:
+    start_dt = _epoch_datetime(start)
+    end_dt = _epoch_datetime(end) if end else None
+    if start_dt is None:
+        return _single_line(start or "Date to be announced")
+    if end_dt and start_dt.date() == end_dt.date():
+        return f"{start_dt.strftime('%d %b %Y')} - {start_dt.strftime('%I:%M %p')} - {end_dt.strftime('%I:%M %p')}"
+    if end_dt:
+        return f"{start_dt.strftime('%d %b %Y, %I:%M %p')} - {end_dt.strftime('%d %b %Y, %I:%M %p')}"
+    return start_dt.strftime("%d %b %Y, %I:%M %p")
+
+
+def _epoch_datetime(value: str | None) -> datetime | None:
+    if value in (None, ""):
+        return None
+    try:
+        raw = str(value)
+        if raw.isdigit():
+            return datetime.fromtimestamp(int(raw), tz=_IST)
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(_IST)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _money(amount_paise: int | None, currency: str) -> str:
+    if not isinstance(amount_paise, int) or isinstance(amount_paise, bool):
+        amount_paise = 0
+    code = _single_line(currency or "INR", 6).upper()
+    return f"{code} {amount_paise / 100:,.2f}"
+
+
+def _payment_status(status: str | None) -> str:
+    return {
+        "free": "No payment required",
+        "captured": "Paid and confirmed",
+        "confirmed": "Paid and confirmed",
+    }.get(status or "", _single_line((status or "Not available").replace("_", " ").title()))
+
+
+def _status_label(status: str | None) -> str:
+    return "CHECKED IN" if status == "checked_in" else "CONFIRMED"
+
+
+def _organizer_initials(name: str) -> str:
+    words = [word for word in name.split() if word]
+    return "".join(word[0] for word in words[:2]).upper() or "OR"
+
+
+def _single_line(value: object, maximum: int = 180) -> str:
+    return " ".join(str(value or "").split())[:maximum]
 
 
 def _base64url(value: bytes) -> str:
@@ -93,7 +547,3 @@ def _base64url(value: bytes) -> str:
 
 def _base64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
-
-
-def _single_line(value: str) -> str:
-    return " ".join(value.split())[:180]
