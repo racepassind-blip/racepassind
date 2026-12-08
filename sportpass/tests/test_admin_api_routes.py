@@ -84,3 +84,18 @@ def test_organizer_roster_role_can_query_event_index():
     assert "- dynamodb:Query" in core_read
     assert "/index/OwnerIndex" in core_read
     assert "/index/EventIndex" in core_read
+
+
+def test_organizer_notification_role_can_write_notification_intents():
+    serverless = (Path(__file__).parents[1] / "serverless.yml").read_text()
+    organizer_role = serverless.split("    OrganizerRegistrationApiRole:", 1)[1].split(
+        "    ProfileApiRole:", 1
+    )[0]
+    notification_policy = organizer_role.split("          - PolicyName: organizer-notification-intents", 1)[1].split(
+        "          - PolicyName:", 1
+    )[0]
+
+    assert "- dynamodb:GetItem" in notification_policy
+    assert "- dynamodb:PutItem" in notification_policy
+    assert "- dynamodb:TransactWriteItems" in notification_policy
+    assert "- CoreTable" in notification_policy

@@ -2,7 +2,48 @@ import json
 import sys
 from types import SimpleNamespace
 
-from backend.api.organizer import _authenticated, _domain_error, _safe_error_metadata
+import pytest
+
+from backend.api import organizer
+from backend.api.organizer import (
+    _authenticated,
+    _domain_error,
+    _notification_action,
+    _safe_error_metadata,
+)
+from backend.domain.errors import RegistrationUnavailable
+
+
+class _NotificationClient:
+    def __init__(self, *, status: str = "confirmed") -> None:
+        self.items = {
+            ("UNIQUE#REGISTRATION#registration-1", "OWNER"): {
+                "eventId": {"S": "event-1"},
+                "orgId": {"S": "org-1"},
+                "orderId": {"S": "order-1"},
+                "participantId": {"S": "participant-1"},
+            },
+            ("ORG#org-1#REG#registration-1", "META"): {
+                "status": {"S": status},
+                "participantId": {"S": "participant-1"},
+            },
+            ("ORG#org-1#ORDER#order-1", "META"): {
+                "eventName": {"S": "Asha 5K"},
+            },
+            ("ORG#org-1#REG#registration-1", "PERSON#PRIMARY"): {
+                "email": {"S": "asha@example.com"},
+                "fullName": {"S": "Asha Rao"},
+            },
+        }
+        self.transactions: list[dict[str, object]] = []
+
+    def get_item(self, *, Key: dict[str, dict[str, str]], **_kwargs: object) -> dict[str, object]:
+        key = (Key["PK"]["S"], Key["SK"]["S"])
+        item = self.items.get(key)
+        return {"Item": item} if item is not None else {}
+
+    def transact_write_items(self, **kwargs: object) -> None:
+        self.transactions.append(kwargs)
 
 
 def test_organizer_authentication_resolves_omitted_cognito_groups(monkeypatch):
@@ -55,3 +96,51 @@ def test_error_metadata_includes_provider_reason_and_operation():
         "reason": "not authorized to perform: dynamodb:Query",
         "operation": "Query",
     }
+
+
+def test_resend_email_writes_a_core_notification_intent(monkeypatch):
+    client = _NotificationClient()
+    monkeypatch.setattr(
+        organizer,
+        "require_organization_membership",
+        lambda *_args, **_kwargs: None,
+    )
+
+    result = _notification_action(
+        client,
+        {"pathParameters": {"eventId": "event-1", "registrationId": "registration-1"}},
+        route="POST /organizer/events/{eventId}/registrations/{registrationId}/resend-email",
+        auth=SimpleNamespace(subject="organizer-1"),
+        core_table_name="sportpass-dev-core",
+        identity_table_name="sportpass-dev-identity",
+    )
+
+    assert result == {
+        "result": "queued",
+        "message": "Confirmation email queued for delivery.",
+    }
+    action = client.transactions[0]["TransactItems"][0]["Put"]
+    assert action["TableName"] == "sportpass-dev-core"
+    assert action["Item"]["notificationChannel"] == {"S": "email"}
+    assert action["Item"]["notificationEmail"] == {"S": "asha@example.com"}
+
+
+def test_resend_email_rejects_unconfirmed_registration(monkeypatch):
+    client = _NotificationClient(status="pending_payment")
+    monkeypatch.setattr(
+        organizer,
+        "require_organization_membership",
+        lambda *_args, **_kwargs: None,
+    )
+
+    with pytest.raises(RegistrationUnavailable, match="only confirmed registrations"):
+        _notification_action(
+            client,
+            {"pathParameters": {"eventId": "event-1", "registrationId": "registration-1"}},
+            route="POST /organizer/events/{eventId}/registrations/{registrationId}/resend-email",
+            auth=SimpleNamespace(subject="organizer-1"),
+            core_table_name="sportpass-dev-core",
+            identity_table_name="sportpass-dev-identity",
+        )
+
+    assert client.transactions == []
