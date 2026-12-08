@@ -1502,6 +1502,14 @@ resources:
                     - s3:GetObject
                   Resource:
                     Fn::Join: ['', [Fn::GetAtt: [TicketBucket, Arn], '/*']]
+          - PolicyName: registration-ticket-signing
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [secretsmanager:GetSecretValue]
+                  Resource:
+                    Fn::Sub: 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:sportpass/${self:provider.stage}/core/ticket-signing-*'
           - PolicyName: registration-logs
             PolicyDocument:
               Version: '2012-10-17'

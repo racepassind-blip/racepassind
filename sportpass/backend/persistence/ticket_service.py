@@ -105,13 +105,8 @@ def get_guest_ticket_access(
         "downloadUrl": download_url,
         "downloadUrlExpiresInSeconds": url_expiration_seconds,
     }
-    qr_object_key = _optional_text(ticket, "qrObjectKey")
-    if qr_object_key:
-        result["qrUrl"] = object_client.generate_presigned_url(
-            ClientMethod="get_object",
-            Params={"Bucket": ticket_bucket, "Key": qr_object_key},
-            ExpiresIn=url_expiration_seconds,
-        )
+    result["qrDataUrl"] = _ticket_qr_data_url(ticket, registration_id, ticket_signing_secret)
+    result["qrUrl"] = result["qrDataUrl"]
     return result
 
 

@@ -107,9 +107,8 @@ def test_ticket_worker_stores_only_the_pdf_artifact(monkeypatch):
     assert ticket_item["retentionUntilEpoch"] == _n(retention_until)
     assert "qrObjectKey" not in ticket_item
     assert "qrTokenDigest" not in ticket_item
-    registration_status_update = next(
-        item["Update"]
-        for item in dynamodb.transactions[0]["TransactItems"]
-        if "Update" in item and item["Update"]["Key"]["PK"]["S"] == f"ORG#{org_id}#REG#{registration_id}"
+    notification = next(
+        item["Put"]["Item"] for item in dynamodb.transactions[0]["TransactItems"]
+        if "Put" in item and "notificationAttachmentKey" in item["Put"]["Item"]
     )
-    assert registration_status_update["ExpressionAttributeValues"][":status"] == {"S": "QUEUED"}
+    assert notification["notificationAttachmentKey"] == _s(s3.puts[0]["Key"])

@@ -124,7 +124,7 @@ def test_resend_email_writes_a_core_notification_intent(monkeypatch):
         "result": "queued",
         "message": "Confirmation email queued for delivery.",
     }
-    action = client.transactions[0]["TransactItems"][0]["Put"]
+    action = next(item["Put"] for item in client.transactions[0]["TransactItems"] if "Put" in item and "notificationChannel" in item["Put"]["Item"])
     assert action["TableName"] == "sportpass-dev-core"
     assert action["Item"]["notificationChannel"] == {"S": "email"}
     assert action["Item"]["notificationEmail"] == {"S": "asha@example.com"}
