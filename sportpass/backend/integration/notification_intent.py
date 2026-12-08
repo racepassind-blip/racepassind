@@ -21,11 +21,20 @@ def build_notification_intent(
     dedupe_key: str,
     now_epoch: int,
     channel: str = "email",
+    attachment_bucket: str | None = None,
+    attachment_key: str | None = None,
+    attachment_filename: str | None = None,
+    attachment_content_type: str | None = None,
 ) -> dict[str, Any]:
     """Return a Core outbox Put request for a versioned email command."""
 
     if channel not in {"email", "whatsapp"}:
         raise ValueError("notification channel is unsupported")
+    attachment_values = (attachment_bucket, attachment_key, attachment_filename, attachment_content_type)
+    if any(value is not None for value in attachment_values) and not all(value is not None for value in attachment_values):
+        raise ValueError("notification attachment fields must be provided together")
+    if channel != "email" and any(value is not None for value in attachment_values):
+        raise ValueError("notification attachments require the email channel")
 
     item: dict[str, Any] = {
         "PK": {"S": f"ORG#{org_id}#OUTBOX#{outbox_id}"},
@@ -57,6 +66,15 @@ def build_notification_intent(
     }
     if phone is not None:
         item["notificationPhone"] = {"S": _india_e164(phone)}
+    if all(value is not None for value in attachment_values):
+        item.update(
+            {
+                "notificationAttachmentBucket": {"S": attachment_bucket},
+                "notificationAttachmentKey": {"S": attachment_key},
+                "notificationAttachmentFilename": {"S": attachment_filename},
+                "notificationAttachmentContentType": {"S": attachment_content_type},
+            }
+        )
     return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
 
 

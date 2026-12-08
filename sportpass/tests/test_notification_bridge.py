@@ -72,6 +72,29 @@ def test_core_notification_outbox_publishes_valid_versioned_command(monkeypatch)
     assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
 
 
+def test_core_notification_outbox_publishes_ticket_attachment_reference(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("NOTIFICATION_COMMAND_QUEUE_URL", "notification-commands")
+    core = _Core()
+    sqs = _Sqs()
+    image = _image()
+    image.update(
+        {
+            "notificationAttachmentBucket": {"S": "sportpass-dev-tickets"},
+            "notificationAttachmentKey": {"S": "tickets/org-1/reg-1/ticket-v1.pdf"},
+            "notificationAttachmentFilename": {"S": "sportpass-reg-1.pdf"},
+            "notificationAttachmentContentType": {"S": "application/pdf"},
+        }
+    )
+
+    _process_record(core, sqs, {"eventName": "INSERT", "dynamodb": {"NewImage": image}})
+
+    message = parse_command(json.loads(sqs.messages[0]["MessageBody"]))
+    assert isinstance(message, SendNotificationCommand)
+    assert message.attachment is not None
+    assert message.attachment.filename == "sportpass-reg-1.pdf"
+
+
 def test_core_notification_outbox_suppresses_paused_email(monkeypatch):
     monkeypatch.setenv("CORE_TABLE_NAME", "core")
     monkeypatch.setenv("NOTIFICATION_COMMAND_QUEUE_URL", "notification-commands")

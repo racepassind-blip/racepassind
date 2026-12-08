@@ -53,6 +53,10 @@ class JobClaim:
     recipient_hash: str
     email_provider_primary: str | None
     email_provider_secondary: str | None
+    attachment_bucket: str | None
+    attachment_key: str | None
+    attachment_filename: str | None
+    attachment_content_type: str | None
     whatsapp_template_name: str | None
     whatsapp_template_language: str | None
 
@@ -96,6 +100,10 @@ class NotificationStore:
             "ttlEpoch": _n(max(command.expires_at_epoch, now_epoch) + 2_592_000),
             **_optional_s("emailProviderPrimary", command.email_provider_primary),
             **_optional_s("emailProviderSecondary", command.email_provider_secondary),
+            **_optional_s("attachmentBucket", command.attachment.bucket if command.attachment else None),
+            **_optional_s("attachmentKey", command.attachment.key if command.attachment else None),
+            **_optional_s("attachmentFilename", command.attachment.filename if command.attachment else None),
+            **_optional_s("attachmentContentType", command.attachment.content_type if command.attachment else None),
             **_optional_s("whatsappTemplateName", command.whatsapp_template_name),
             **_optional_s("whatsappTemplateLanguage", command.whatsapp_template_language),
         }
@@ -519,6 +527,10 @@ def _claim_from_item(item: dict[str, Any], job_id: str, attempt_number: int) -> 
         recipient_hash=_text(item, "recipientHash"),
         email_provider_primary=_text_optional(item, "emailProviderPrimary"),
         email_provider_secondary=_text_optional(item, "emailProviderSecondary"),
+        attachment_bucket=_text_optional(item, "attachmentBucket"),
+        attachment_key=_text_optional(item, "attachmentKey"),
+        attachment_filename=_text_optional(item, "attachmentFilename"),
+        attachment_content_type=_text_optional(item, "attachmentContentType"),
         whatsapp_template_name=_text_optional(item, "whatsappTemplateName"),
         whatsapp_template_language=_text_optional(item, "whatsappTemplateLanguage"),
     )

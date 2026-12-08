@@ -20,6 +20,7 @@ provider:
       Ref: NotificationDeliveryQueue
     NOTIFICATION_RESULT_QUEUE_URL:
       Ref: NotificationResultQueue
+    TICKETS_BUCKET: ${env:NOTIFICATION_TICKETS_BUCKET, 'sportpass-${self:provider.stage}-tickets'}
     NOTIFICATION_FROM_EMAIL: ${env:NOTIFICATION_FROM_EMAIL, ''}
     NOTIFICATION_REPLY_TO_EMAIL: ${env:NOTIFICATION_REPLY_TO_EMAIL, ''}
     NOTIFICATION_EMAIL_PROVIDER: ${env:NOTIFICATION_EMAIL_PROVIDER, 'ses'}
@@ -295,6 +296,10 @@ resources:
                 - Effect: Allow
                   Action: [ses:SendEmail]
                   Resource: '*'
+                - Effect: Allow
+                  Action: [s3:GetObject]
+                  Resource:
+                    - Fn::Join: ['', ['arn:aws:s3:::sportpass-${self:provider.stage}-tickets/tickets/*']]
           - PolicyName: notification-delivery-logs
             PolicyDocument:
               Version: '2012-10-17'

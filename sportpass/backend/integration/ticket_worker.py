@@ -192,6 +192,10 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         variables=variables,
         dedupe_key=f"{notification_template}-{registration_id}",
         now_epoch=int(time.time()),
+        attachment_bucket=_required_environment("TICKETS_BUCKET"),
+        attachment_key=object_key,
+        attachment_filename=f"sportpass-{registration_id}.pdf",
+        attachment_content_type="application/pdf",
     )
     _put_ticket_and_notification(
         dynamodb,

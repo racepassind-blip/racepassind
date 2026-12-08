@@ -15,6 +15,7 @@ Channel = Literal["email", "whatsapp"]
 Purpose = Literal["transactional"]
 EMAIL_PROVIDERS = {"ses", "resend"}
 _SEND_OPTIONAL_FIELDS = {
+    "attachment",
     "email_provider_primary",
     "email_provider_secondary",
     "whatsapp_template_name",
@@ -70,6 +71,40 @@ class NotificationEnvelope:
 
 
 @dataclass(frozen=True, slots=True)
+class NotificationAttachment:
+    bucket: str
+    key: str
+    filename: str
+    content_type: str
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "NotificationAttachment":
+        if not isinstance(raw, dict) or set(raw) != {"bucket", "key", "filename", "content_type"}:
+            raise NotificationCommandError("notification attachment is invalid")
+        bucket = _bounded_text(raw.get("bucket"), "attachment.bucket", 3, 63).lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
+            raise NotificationCommandError("notification attachment bucket is invalid")
+        key = _bounded_text(raw.get("key"), "attachment.key", 8, 1024)
+        if not key.startswith("tickets/") or ".." in key or "\\" in key:
+            raise NotificationCommandError("notification attachment key is invalid")
+        filename = _bounded_text(raw.get("filename"), "attachment.filename", 5, 120)
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{4,119}", filename) or not filename.lower().endswith(".pdf"):
+            raise NotificationCommandError("notification attachment filename is invalid")
+        content_type = _bounded_text(raw.get("content_type"), "attachment.content_type", 3, 80).lower()
+        if content_type != "application/pdf":
+            raise NotificationCommandError("notification attachment content type is invalid")
+        return cls(bucket=bucket, key=key, filename=filename, content_type=content_type)
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "bucket": self.bucket,
+            "key": self.key,
+            "filename": self.filename,
+            "content_type": self.content_type,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class SendNotificationCommand:
     envelope: NotificationEnvelope
     template_id: str
@@ -83,6 +118,7 @@ class SendNotificationCommand:
     variables: dict[str, str]
     expires_at_epoch: int
     dedupe_key: str
+    attachment: NotificationAttachment | None = None
     email_provider_primary: str | None = None
     email_provider_secondary: str | None = None
     whatsapp_template_name: str | None = None
@@ -119,6 +155,9 @@ class SendNotificationCommand:
             raise NotificationCommandError("email channel requires an email address")
         if channel == "whatsapp" and phone is None:
             raise NotificationCommandError("WhatsApp channel requires an E.164 phone number")
+        attachment = NotificationAttachment.from_dict(raw["attachment"]) if raw.get("attachment") is not None else None
+        if channel != "email" and attachment is not None:
+            raise NotificationCommandError("notification attachments require the email channel")
         primary = _optional_provider(raw.get("email_provider_primary"), "email_provider_primary")
         secondary = _optional_provider(raw.get("email_provider_secondary"), "email_provider_secondary")
         if primary is not None and secondary == primary:
@@ -145,6 +184,7 @@ class SendNotificationCommand:
             variables=variables,
             expires_at_epoch=_positive_int(raw.get("expires_at_epoch"), "expires_at_epoch"),
             dedupe_key=_bounded_text(raw.get("dedupe_key"), "dedupe_key", 8, 256),
+            attachment=attachment,
             email_provider_primary=primary,
             email_provider_secondary=secondary,
             whatsapp_template_name=whatsapp_template_name,
@@ -178,6 +218,8 @@ class SendNotificationCommand:
             "expires_at_epoch": self.expires_at_epoch,
             "dedupe_key": self.dedupe_key,
         }
+        if self.attachment is not None:
+            canonical["attachment"] = self.attachment.as_dict()
         optional = {
             "email_provider_primary": self.email_provider_primary,
             "email_provider_secondary": self.email_provider_secondary,

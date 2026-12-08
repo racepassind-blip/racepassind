@@ -15,6 +15,14 @@ class RenderedEmail:
     subject: str
     text_body: str
     html_body: str
+    attachments: tuple["EmailAttachment", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EmailAttachment:
+    filename: str
+    content_type: str
+    content: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,17 +51,39 @@ def render_email(template_id: str, template_version: int, locale: str, variables
     if template_id == "registration.confirmed":
         subject = f"Registration confirmed — {value['event_name']}"
         text = (
-            f"Hi {variables['participant_name']},\n\nYour registration for {variables['event_name']} is confirmed. "
-            f"Order: {variables['order_id']}.\nTicket: {variables['ticket_url']}\n"
+            f"Hi {variables['participant_name']},\n\n"
+            f"Your registration for {variables['event_name']} is confirmed.\n\n"
+            f"Your SportPass PDF ticket is attached to this email. Keep it handy for event day.\n"
+            f"Order: {variables['order_id']}\n"
+            f"Open your ticket online: {variables['ticket_url']}\n\n"
+            "See you at the event,\nSportPass India\n"
         )
-        html = _layout(subject, f"Hi {value['participant_name']},", f"Your registration for <strong>{value['event_name']}</strong> is confirmed.", value["order_id"], value["ticket_url"])
+        html = _layout(
+            subject,
+            f"Hi {value['participant_name']},",
+            f"Your registration for <strong>{value['event_name']}</strong> is confirmed.",
+            value["order_id"],
+            value["ticket_url"],
+            attachment_note=True,
+        )
     elif template_id == "payment.receipt":
         subject = f"Payment receipt — {value['event_name']}"
         text = (
-            f"Hi {variables['participant_name']},\n\nPayment received for {variables['event_name']}. "
-            f"Amount: {variables['amount_display']}. Order: {variables['order_id']}.\nTicket: {variables['ticket_url']}\n"
+            f"Hi {variables['participant_name']},\n\n"
+            f"Your payment of {variables['amount_display']} for {variables['event_name']} was received.\n\n"
+            f"Your SportPass PDF ticket is attached to this email. Keep it handy for event day.\n"
+            f"Order: {variables['order_id']}\n"
+            f"Open your ticket online: {variables['ticket_url']}\n\n"
+            "See you at the event,\nSportPass India\n"
         )
-        html = _layout(subject, f"Hi {value['participant_name']},", f"Payment of <strong>{value['amount_display']}</strong> was received for <strong>{value['event_name']}</strong>.", value["order_id"], value["ticket_url"])
+        html = _layout(
+            subject,
+            f"Hi {value['participant_name']},",
+            f"Payment of <strong>{value['amount_display']}</strong> was received for <strong>{value['event_name']}</strong>.",
+            value["order_id"],
+            value["ticket_url"],
+            attachment_note=True,
+        )
     elif template_id == "registration.cancelled":
         subject = f"Registration cancelled — {value['event_name']}"
         text = (
@@ -124,9 +154,42 @@ def _validate_template(template_id: str, template_version: int, locale: str, var
             raise NotificationCommandError("status_url is not an approved HTTPS URL")
 
 
-def _layout(subject: str, greeting: str, message: str, order_id: str, ticket_url: str | None) -> str:
-    ticket = f'<p><a href="{ticket_url}">View your ticket</a></p>' if ticket_url else ""
-    return f"<!doctype html><html><body><h2>{escape(subject)}</h2><p>{greeting}</p><p>{message}</p><p>Order: <code>{escape(order_id)}</code></p>{ticket}<p>SportPass India</p></body></html>"
+def _layout(
+    subject: str,
+    greeting: str,
+    message: str,
+    order_id: str,
+    ticket_url: str | None,
+    *,
+    attachment_note: bool = False,
+) -> str:
+    safe_subject = escape(subject)
+    safe_ticket_url = escape(ticket_url, quote=True) if ticket_url else ""
+    ticket = (
+        f'<a href="{safe_ticket_url}" style="display:inline-block;padding:13px 20px;background:#f97316;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Open your ticket</a>'
+        if safe_ticket_url
+        else ""
+    )
+    attachment = (
+        '<p style="margin:18px 0 0;padding:12px 14px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;color:#9a3412;font-size:14px;line-height:1.5;">Your PDF ticket is attached to this email. Please download it before event day.</p>'
+        if attachment_note
+        else ""
+    )
+    return (
+        '<!doctype html><html><body style="margin:0;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;color:#172033;">'
+        '<div style="padding:28px 12px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">'
+        '<tr><td style="padding:22px 28px;background:#172033;color:#ffffff;"><div style="font-size:13px;letter-spacing:2px;font-weight:700;color:#fdba74;">SPORTPASS INDIA</div><div style="margin-top:8px;font-size:22px;font-weight:700;">Your event pass, ready to go</div></td></tr>'
+        '<tr><td style="padding:30px 28px;">'
+        f'<h1 style="margin:0 0 18px;font-size:25px;line-height:1.25;color:#172033;">{safe_subject}</h1>'
+        f'<p style="margin:0 0 12px;font-size:16px;line-height:1.6;">{greeting}</p>'
+        f'<p style="margin:0;font-size:16px;line-height:1.6;">{message}</p>'
+        '<div style="margin:22px 0;padding:16px 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">'
+        f'<div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#64748b;">Order reference</div><div style="margin-top:6px;font-family:monospace;font-size:14px;color:#172033;word-break:break-all;">{escape(order_id)}</div></div>'
+        f'{ticket}{attachment}'
+        '<p style="margin:28px 0 0;color:#64748b;font-size:13px;line-height:1.6;">If the button does not open, use the ticket link from this email. Your ticket is checked against the latest registration status at the venue.</p>'
+        '</td></tr><tr><td style="padding:18px 28px;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px;">SportPass India · Making every finish line easier.</td></tr>'
+        '</table></div></body></html>'
+    )
 
 
 def _application_layout(subject: str, greeting: str, message: str, application_id: str, status_url: str, reason: str) -> str:

@@ -4,6 +4,12 @@ This is the third independent Serverless Framework deployment. It owns
 transactional email/WhatsApp delivery state and provider credentials; it does
 not own registration, payment, refund or ticket truth.
 
+Ticket confirmation and payment emails may carry a private PDF ticket. Core
+passes a bounded reference to the already-issued object in the encrypted ticket
+bucket; the delivery worker reads only the configured `TICKETS_BUCKET` under
+the `tickets/` prefix and attaches the PDF to the provider message. No public
+bucket or arbitrary URL fetch is used.
+
 ## Implemented boundary
 
 - `SendNotification` accepts a versioned, allowlisted template command.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import base64
+from email.message import EmailMessage
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -34,11 +36,11 @@ class SesEmailProvider:
             client = boto3.client("sesv2")
         try:
             environment = config_environment()
-            response = client.send_email(
-                FromEmailAddress=_from_address(environment),
-                Destination={"ToAddresses": [destination]},
-                ReplyToAddresses=_reply_to_addresses(environment),
-                Content={
+            content: dict[str, Any]
+            if message.attachments:
+                content = {"Raw": {"Data": _raw_message(destination, message, environment, idempotency_key)}}
+            else:
+                content = {
                     "Simple": {
                         "Subject": {"Data": message.subject, "Charset": "UTF-8"},
                         "Body": {
@@ -47,7 +49,12 @@ class SesEmailProvider:
                         },
                         "Headers": [{"Name": "X-SportPass-Notification", "Value": idempotency_key}],
                     }
-                },
+                }
+            response = client.send_email(
+                FromEmailAddress=_from_address(environment),
+                Destination={"ToAddresses": [destination]},
+                ReplyToAddresses=_reply_to_addresses(environment),
+                Content=content,
             )
         except Exception as error:  # pragma: no cover - AWS/provider boundary
             code = getattr(error, "response", {}).get("Error", {}).get("Code") if hasattr(error, "response") else None
@@ -77,6 +84,14 @@ class ResendEmailProvider:
             "text": message.text_body,
             "html": message.html_body,
         }
+        if message.attachments:
+            payload["attachments"] = [
+                {
+                    "filename": attachment.filename,
+                    "content": base64.b64encode(attachment.content).decode("ascii"),
+                }
+                for attachment in message.attachments
+            ]
         reply_to = _reply_to_addresses(environment)
         if reply_to:
             payload["reply_to"] = reply_to
@@ -169,3 +184,24 @@ def _resend_message_id(body: object) -> str | None:
         return None
     value = body.get("id")
     return value if isinstance(value, str) and value else None
+
+
+def _raw_message(destination: str, message: RenderedEmail, environment: dict[str, str], idempotency_key: str) -> bytes:
+    raw = EmailMessage()
+    raw["From"] = _from_address(environment)
+    raw["To"] = destination
+    raw["Subject"] = message.subject
+    for reply_to in _reply_to_addresses(environment):
+        raw["Reply-To"] = reply_to
+    raw["X-SportPass-Notification"] = idempotency_key
+    raw.set_content(message.text_body)
+    raw.add_alternative(message.html_body, subtype="html")
+    for attachment in message.attachments:
+        maintype, subtype = attachment.content_type.split("/", 1)
+        raw.add_attachment(
+            attachment.content,
+            maintype=maintype,
+            subtype=subtype,
+            filename=attachment.filename,
+        )
+    return raw.as_bytes()

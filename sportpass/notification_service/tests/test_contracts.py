@@ -86,11 +86,38 @@ def test_templates_escape_html_and_reject_untrusted_ticket_hosts():
     email = render_email(command.template_id, command.template_version, command.locale, command.variables)
     assert "&lt;Runner&gt;" in email.html_body
     assert "<Runner>" not in email.html_body
+    assert "Your PDF ticket is attached" in email.html_body
 
     bad_variables = dict(command.variables)
     bad_variables["ticket_url"] = "https://evil.example/ticket"
     with pytest.raises(NotificationCommandError, match="approved HTTPS URL"):
         render_email(command.template_id, command.template_version, command.locale, bad_variables)
+
+
+def test_email_ticket_attachment_reference_is_allowlisted():
+    raw = _raw_command()
+    raw["attachment"] = {
+        "bucket": "sportpass-dev-tickets",
+        "key": "tickets/org-1/reg-1/ticket-v1.pdf",
+        "filename": "sportpass-reg-1.pdf",
+        "content_type": "application/pdf",
+    }
+    envelope = NotificationEnvelope(
+        schema_version=1,
+        command_id="command-attachment",
+        product_id="sportpass",
+        tenant_id="org-1",
+        correlation_id="order-1",
+        causation_id="outbox-1",
+        occurred_at_epoch=1_700_000_000,
+        idempotency_key="notification-attachment",
+        payload_digest="0" * 64,
+    )
+
+    command = SendNotificationCommand.from_dict(raw, envelope)
+
+    assert command.attachment is not None
+    assert command.attachment.key == "tickets/org-1/reg-1/ticket-v1.pdf"
 
 
 def test_whatsapp_template_uses_allowlisted_ordered_parameters():

@@ -34,6 +34,10 @@ class _NotificationClient:
                 "email": {"S": "asha@example.com"},
                 "fullName": {"S": "Asha Rao"},
             },
+            ("ORG#org-1#REG#registration-1", "TICKET#META"): {
+                "status": {"S": "ready"},
+                "objectKey": {"S": "tickets/org-1/registration-1/ticket-v1.pdf"},
+            },
         }
         self.transactions: list[dict[str, object]] = []
 
@@ -100,6 +104,7 @@ def test_error_metadata_includes_provider_reason_and_operation():
 
 def test_resend_email_writes_a_core_notification_intent(monkeypatch):
     client = _NotificationClient()
+    monkeypatch.setenv("TICKETS_BUCKET", "sportpass-dev-tickets")
     monkeypatch.setattr(
         organizer,
         "require_organization_membership",
@@ -123,6 +128,9 @@ def test_resend_email_writes_a_core_notification_intent(monkeypatch):
     assert action["TableName"] == "sportpass-dev-core"
     assert action["Item"]["notificationChannel"] == {"S": "email"}
     assert action["Item"]["notificationEmail"] == {"S": "asha@example.com"}
+    assert action["Item"]["notificationAttachmentBucket"] == {"S": "sportpass-dev-tickets"}
+    assert action["Item"]["notificationAttachmentKey"] == {"S": "tickets/org-1/registration-1/ticket-v1.pdf"}
+    assert action["Item"]["notificationAttachmentFilename"] == {"S": "sportpass-registration-1.pdf"}
 
 
 def test_resend_email_rejects_unconfirmed_registration(monkeypatch):

@@ -80,8 +80,10 @@ unknown are distinct channel-dependent states, not a delivery guarantee.
    and refund outcomes create their own notification intents. Late capture after expiry enters financial
    review/refund recovery; it cannot silently resurrect released inventory.
 5. SportPass generates the private ticket and sends a notification command after
-   the ticket is ready. Notifications queues email/WhatsApp delivery and records
-   provider results independently. The current implementation covers the command,
+   the ticket is ready. The command carries only a bounded reference to the
+   private ticket object, so Notifications can attach the PDF without owning
+   ticket truth or making the bucket public. Notifications queues email/WhatsApp
+   delivery and records provider results independently. The current implementation covers the command,
    job, attempt, suppression, cancellation, durable hourly quotas, retry/DLQ,
    result outbox and Core result reconciliation; SES/Resend provider delivery
    webhooks and bounce/complaint reconciliation remain release work.

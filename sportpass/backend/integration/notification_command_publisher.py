@@ -60,6 +60,9 @@ def _process_record(client: Any, sqs: Any, record: dict[str, Any]) -> None:
     }
     if command["channel"] == "email":
         command.update({key: value for key, value in preferences.items() if key.startswith("email_provider_") and value})
+        attachment = _attachment(image)
+        if attachment is not None:
+            command["attachment"] = attachment
     payload_digest = _payload_digest(command)
     outbox_id = _text(image, "outboxId")
     envelope = {
@@ -116,7 +119,23 @@ def _payload_digest(command: dict[str, Any]) -> str:
     for name in ("email_provider_primary", "email_provider_secondary", "whatsapp_template_name", "whatsapp_template_language"):
         if command.get(name) is not None:
             canonical[name] = command[name]
+    if command.get("attachment") is not None:
+        canonical["attachment"] = command["attachment"]
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _attachment(image: dict[str, Any]) -> dict[str, str] | None:
+    fields = {
+        "bucket": _text_optional(image, "notificationAttachmentBucket"),
+        "key": _text_optional(image, "notificationAttachmentKey"),
+        "filename": _text_optional(image, "notificationAttachmentFilename"),
+        "content_type": _text_optional(image, "notificationAttachmentContentType"),
+    }
+    if all(value is None for value in fields.values()):
+        return None
+    if any(value is None for value in fields.values()):
+        raise RuntimeError("notification attachment fields are incomplete")
+    return {key: value for key, value in fields.items() if value is not None}
 
 
 def _communication_preferences(client: Any, table_name: str) -> dict[str, Any]:

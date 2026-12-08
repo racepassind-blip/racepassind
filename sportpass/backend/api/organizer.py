@@ -28,6 +28,7 @@ from backend.persistence.keys import (
     refund_meta_key,
     registration_lookup_key,
     registration_meta_key,
+    issued_ticket_key,
     ticket_inventory_key,
     ticket_meta_key,
 )
@@ -945,10 +946,17 @@ def _notification_action(
     name = _optional_text(participant, "fullName") or "Participant"
     event_name = _optional_text(order, "eventName") or event_id
     now = int(time.time())
+    attachment_bucket: str | None = None
+    attachment_key: str | None = None
+    attachment_filename: str | None = None
+    attachment_content_type: str | None = None
 
     if route.endswith("resend-email"):
         if status not in {"confirmed", "checked_in"}:
             raise RegistrationUnavailable("only confirmed registrations can receive a confirmation email")
+        ticket = _get(client, core_table_name, issued_ticket_key(organization_id, registration_id))
+        if not ticket or _optional_text(ticket, "status") != "ready" or not _optional_text(ticket, "objectKey"):
+            raise RegistrationUnavailable("the PDF ticket is not ready yet")
         template_id = "registration.confirmed"
         variables = {
             "event_name": event_name,
@@ -956,6 +964,10 @@ def _notification_action(
             "order_id": order_id,
             "ticket_url": ticket_url(registration_id),
         }
+        attachment_bucket = _required_environment("TICKETS_BUCKET")
+        attachment_key = _optional_text(ticket, "objectKey")
+        attachment_filename = f"sportpass-{registration_id}.pdf"
+        attachment_content_type = "application/pdf"
         channel = "email"
         response = {"result": "queued", "message": "Confirmation email queued for delivery."}
     elif route.endswith("send-payment-link"):
@@ -1005,6 +1017,10 @@ def _notification_action(
         dedupe_key=f"organizer-{channel}-{route.split('/')[-1]}-{registration_id}-{uuid.uuid4().hex}",
         now_epoch=now,
         channel=channel,
+        attachment_bucket=attachment_bucket,
+        attachment_key=attachment_key,
+        attachment_filename=attachment_filename,
+        attachment_content_type=attachment_content_type,
     )
     _replace_table_name(intent, core_table_name)
     client.transact_write_items(TransactItems=[intent])
