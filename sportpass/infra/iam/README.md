@@ -64,6 +64,22 @@ This is a CloudFormation deployment permission, not a Lambda runtime
 permission. Do not add it to the observer role, ticket worker, ticket retention
 role, or bucket policy, and do not broaden the role to `s3:*`.
 
+The Core stack also manages lifecycle configuration on the private organization
+media bucket. Add this separate bucket-scoped statement to the same deployment
+role:
+
+```json
+{
+  "Sid": "ManageSportPassOrganizationMediaBucketLifecycle",
+  "Effect": "Allow",
+  "Action": "s3:PutLifecycleConfiguration",
+  "Resource": "arn:aws:s3:::sportpass-dev-organization-media"
+}
+```
+
+This is also a CloudFormation deployment permission only; it is not required by
+the organization or merchandise Lambda runtime roles.
+
 ## Separate direct dev deployer role
 
 For explicitly authorized code-only Lambda iteration, use a separate
