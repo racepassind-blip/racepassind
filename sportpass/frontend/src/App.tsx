@@ -57,6 +57,7 @@ import OrganizerCredits from "./pages/OrganizerCredits";
 import OrganizerEventRaceResults from "./pages/OrganizerEventRaceResults";
 import Signup from "./pages/Signup";
 import Confirmation from "./pages/Confirmation";
+import TicketAccess from "./pages/TicketAccess";
 import NotFound from "./pages/NotFound";
 import PrivacyPolicy from "./pages/TermsAndConditions";
 import TermsOfService from "./pages/TermsOfService";
@@ -240,6 +241,7 @@ const App = () => (
             <Route path="/checkout/:eventId" element={<Checkout />} />
             <Route path="/checkout/:eventId/:tierId" element={<Checkout />} />
             <Route path="/confirmation" element={<Confirmation />} />
+            <Route path="/ticket/:registrationId" element={<TicketAccess />} />
             <Route path="/products/:listingId" element={<ProductStorefront />} />
 
             {/* Participant routes */}

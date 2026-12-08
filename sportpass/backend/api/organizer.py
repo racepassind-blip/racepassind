@@ -38,6 +38,7 @@ from backend.persistence.registration_service import (
     ParticipantSnapshot,
     create_registration,
 )
+from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
 from backend.persistence.waitlist_service import (
     cancel_waitlist_entry,
     get_waitlist_entry_record,
@@ -949,6 +950,7 @@ def _notification_action(
     attachment_bucket: str | None = None
     attachment_key: str | None = None
     attachment_filename: str | None = None
+    ticket_access_update: dict[str, Any] | None = None
     attachment_content_type: str | None = None
 
     if route.endswith("resend-email"):
@@ -957,12 +959,28 @@ def _notification_action(
         ticket = _get(client, core_table_name, issued_ticket_key(organization_id, registration_id))
         if not ticket or _optional_text(ticket, "status") != "ready" or not _optional_text(ticket, "objectKey"):
             raise RegistrationUnavailable("the PDF ticket is not ready yet")
+        ticket_access_token = new_ticket_access_token()
+        ticket_access_update = {
+            "Update": {
+                "TableName": core_table_name,
+                "Key": _typed_key(issued_ticket_key(organization_id, registration_id)),
+                "UpdateExpression": "SET ticketAccessTokenHash = :hash, ticketAccessTokenExpiresAtEpoch = :expires",
+                "ConditionExpression": "#status = :ready AND objectKey = :objectKey",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {
+                    ":hash": {"S": ticket_access_token_hash(ticket_access_token)},
+                    ":expires": {"N": str(ticket_access_expires_at(now))},
+                    ":ready": {"S": "ready"},
+                    ":objectKey": {"S": _optional_text(ticket, "objectKey") or ""},
+                },
+            }
+        }
         template_id = "registration.confirmed"
         variables = {
             "event_name": event_name,
             "participant_name": name,
             "order_id": order_id,
-            "ticket_url": ticket_url(registration_id),
+            "ticket_url": ticket_url(registration_id, ticket_access_token),
         }
         attachment_bucket = _required_environment("TICKETS_BUCKET")
         attachment_key = _optional_text(ticket, "objectKey")
@@ -998,8 +1016,27 @@ def _notification_action(
             raise RegistrationUnavailable("participant phone is not available")
         if status not in {"confirmed", "checked_in"}:
             raise RegistrationUnavailable("only confirmed registrations can receive a ticket")
+        ticket = _get(client, core_table_name, issued_ticket_key(organization_id, registration_id))
+        if not ticket or _optional_text(ticket, "status") != "ready" or not _optional_text(ticket, "objectKey"):
+            raise RegistrationUnavailable("the PDF ticket is not ready yet")
+        ticket_access_token = new_ticket_access_token()
+        ticket_access_update = {
+            "Update": {
+                "TableName": core_table_name,
+                "Key": _typed_key(issued_ticket_key(organization_id, registration_id)),
+                "UpdateExpression": "SET ticketAccessTokenHash = :hash, ticketAccessTokenExpiresAtEpoch = :expires",
+                "ConditionExpression": "#status = :ready AND objectKey = :objectKey",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {
+                    ":hash": {"S": ticket_access_token_hash(ticket_access_token)},
+                    ":expires": {"N": str(ticket_access_expires_at(now))},
+                    ":ready": {"S": "ready"},
+                    ":objectKey": {"S": _optional_text(ticket, "objectKey") or ""},
+                },
+            }
+        }
         template_id = "registration.confirmed"
-        variables = {"event_name": event_name, "participant_name": name, "order_id": order_id, "ticket_url": ticket_url(registration_id)}
+        variables = {"event_name": event_name, "participant_name": name, "order_id": order_id, "ticket_url": ticket_url(registration_id, ticket_access_token)}
         channel = "whatsapp"
         response = {"status": "queued", "messageId": None} if route.endswith("/ticket") else {"status": "queued", "messageId": None, "recipient": phone, "template": "sportpass_registration_confirmed"}
 
@@ -1023,7 +1060,10 @@ def _notification_action(
         attachment_content_type=attachment_content_type,
     )
     _replace_table_name(intent, core_table_name)
-    client.transact_write_items(TransactItems=[intent])
+    transaction = [intent]
+    if ticket_access_update is not None:
+        transaction.insert(0, ticket_access_update)
+    client.transact_write_items(TransactItems=transaction)
     return response
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 from typing import Any
 
 
@@ -121,8 +122,11 @@ def build_application_notification_intent(
     return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}
 
 
-def ticket_url(registration_id: str) -> str:
-    return f"https://sportpassindia.com/registrations/{registration_id}"
+def ticket_url(registration_id: str, access_token: str | None = None) -> str:
+    url = f"https://sportpassindia.com/ticket/{registration_id}"
+    if access_token:
+        return f"{url}#access_token={quote(access_token, safe='')}"
+    return url
 
 
 def format_paise(amount_paise: int) -> str:

@@ -18,6 +18,7 @@ except ModuleNotFoundError:
 from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
 from backend.ticket_pdf import render_ticket_pdf, render_ticket_qr_png, signed_ticket_token
+from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
 from backend.secrets import ticket_signing_secret
 
 
@@ -93,6 +94,9 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         version=version,
         secret=ticket_signing_secret(),
     )
+    ticket_access_token = new_ticket_access_token()
+    issued_at_epoch = int(time.time())
+    ticket_access_expires_at_epoch = ticket_access_expires_at(issued_at_epoch)
     object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.pdf"
     qr_object_key = f"tickets/{org_id}/{registration_id}/ticket-v{version}.png"
     qr_png = render_ticket_qr_png(token)
@@ -154,6 +158,8 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         "status": {"S": "ready"},
         "version": {"N": str(version)},
         "objectKey": {"S": object_key},
+        "ticketAccessTokenHash": {"S": ticket_access_token_hash(ticket_access_token)},
+        "ticketAccessTokenExpiresAtEpoch": {"N": str(ticket_access_expires_at_epoch)},
         "qrObjectKey": {"S": qr_object_key},
         "qrTokenDigest": {"S": _sha256(token)},
         "issuedAtEpoch": {"N": str(int(time.time()))},
@@ -175,7 +181,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         "event_name": _text(event_meta, "name"),
         "participant_name": _text(participant, "fullName"),
         "order_id": order_id,
-        "ticket_url": ticket_url(registration_id),
+        "ticket_url": ticket_url(registration_id, ticket_access_token),
     }
     if notification_template == "payment.receipt":
         variables["amount_display"] = format_paise(_number(order, "participantPayablePaise"))

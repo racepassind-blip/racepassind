@@ -1,4 +1,5 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -10,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useClaimParticipantRegistration, useParticipantRegistrations } from "@/hooks/useParticipantRegistrations";
 
 const ParticipantRegistrations = () => {
+  const [searchParams] = useSearchParams();
   const { data: registrations = [], isLoading, isError, error } = useParticipantRegistrations();
   const claimMutation = useClaimParticipantRegistration();
   const [registrationReference, setRegistrationReference] = useState("");
@@ -21,6 +23,17 @@ const ParticipantRegistrations = () => {
   const pageCount = Math.max(1, Math.ceil(registrations.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visibleRegistrations = registrations.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const focusedRegistrationId = searchParams.get("registration");
+
+  useEffect(() => {
+    if (!focusedRegistrationId || isLoading || isError) return;
+    const target = registrations.find((registration) => registration.id === focusedRegistrationId || registration.registrationReference === focusedRegistrationId);
+    if (!target) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`registration-${target.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusedRegistrationId, isError, isLoading, registrations]);
 
   const handleClaim = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -102,7 +115,7 @@ const ParticipantRegistrations = () => {
           )}
           {!isLoading && !isError && registrations.length > 0 && (
             <div className="grid gap-5 xl:grid-cols-2">
-              {visibleRegistrations.map((registration) => <ParticipantRegistrationCard key={registration.id} registration={registration} />)}
+              {visibleRegistrations.map((registration) => <div key={registration.id} id={`registration-${registration.id}`} className={focusedRegistrationId === registration.id || focusedRegistrationId === registration.registrationReference ? "scroll-mt-24 rounded-xl ring-2 ring-primary ring-offset-4" : "scroll-mt-24 rounded-xl"}><ParticipantRegistrationCard registration={registration} /></div>)}
             </div>
           )}
           {!isLoading && !isError && registrations.length > pageSize && <div className="flex items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-muted-foreground">Page {safePage} of {pageCount} · {registrations.length} registrations</p><div className="flex gap-2"><Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button><Button variant="outline" size="sm" disabled={safePage >= pageCount} onClick={() => setPage((current) => Math.min(pageCount, current + 1))}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button></div></div>}

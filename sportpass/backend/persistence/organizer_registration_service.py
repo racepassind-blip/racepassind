@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from backend.domain.errors import RegistrationUnavailable
-from backend.integration.notification_intent import build_notification_intent, ticket_url
+from backend.integration.ticket_intent import build_ticket_intent
 from backend.persistence.cancellation_service import (
     CancellationResult,
     cancel_registration,
@@ -69,7 +69,6 @@ def decide_registration(
     ticket_inventory = _get(client, core_table_name, ticket_inventory_key(org_id, event_id, ticket_id))
     if not event or not event_inventory or not ticket_inventory:
         raise RegistrationUnavailable("registration inventory is not available")
-    participant = _get(client, core_table_name, registration_meta_key(org_id, registration_id) | {"SK": "PERSON#PRIMARY"}) or {}
     participant_count = _number(registration, "participantCount", 1)
     inventory_field = "held"
     if decision == "approve":
@@ -106,21 +105,15 @@ def decide_registration(
         {"Update": {"TableName": core_table_name, "Key": _typed_key(order_meta_key(org_id, order_id)), "UpdateExpression": "SET #status = :nextOrder, paymentStatus = :nextPayment, decisionReason = :reason, reviewedBy = :actor, reviewedAtEpoch = :now, #version = #version + :one", "ConditionExpression": "#version = :orderVersion AND #status = :awaiting", "ExpressionAttributeNames": {"#status": "status", "#version": "version"}, "ExpressionAttributeValues": {**common, ":orderVersion": {"N": str(_number(order, "version"))}}}},
     ]
     if decision == "approve":
-        intent = build_notification_intent(
+        ticket_intent = build_ticket_intent(
             org_id=org_id,
             event_id=event_id,
             registration_id=registration_id,
             order_id=order_id,
-            outbox_id=uuid.uuid4().hex,
-            recipient_ref=_optional_text(registration, "participantId") or registration_id,
-            email=_optional_text(participant, "email") or "",
-            phone=_optional_text(participant, "phone"),
-            template_id="registration.confirmed",
-            variables={"event_name": _text(order, "eventName"), "participant_name": _optional_text(participant, "fullName") or "Participant", "order_id": order_id, "ticket_url": ticket_url(registration_id)},
-            dedupe_key=f"organizer-approval-{registration_id}",
+            outbox_id=f"ticket-approval-{registration_id}",
             now_epoch=now,
         )
-        actions.append(_replace_table_name((intent,), core_table_name)[0])
+        actions.append(_replace_table_name((ticket_intent,), core_table_name)[0])
     client.transact_write_items(TransactItems=actions)
     result = _registration_response(registration, order, next_registration_status, next_payment_status)
     result["decisionReason"] = reason_text

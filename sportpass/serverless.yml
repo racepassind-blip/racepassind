@@ -866,6 +866,9 @@ functions:
           path: /guest/registrations/{registrationId}/ticket
       - httpApi:
           method: POST
+          path: /public/tickets/{registrationId}/access
+      - httpApi:
+          method: POST
           path: /registrations/claim
           authorizer:
             name: sportpassJwt

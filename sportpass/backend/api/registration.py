@@ -148,6 +148,23 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(200, ticket, request_id)
 
+        if route == "POST /public/tickets/{registrationId}/access":
+            import boto3
+
+            body = _json_body(event)
+            if set(body) != {"accessToken"}:
+                raise ValueError("body must contain only accessToken")
+            from backend.persistence.public_ticket_access import get_public_ticket_access
+
+            ticket = get_public_ticket_access(
+                boto3.client("dynamodb"),
+                boto3.client("s3"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                ticket_bucket=_required_environment("TICKETS_BUCKET"),
+                registration_id=_path_value(event, "registrationId"),
+                access_token=_bounded_text(body.get("accessToken"), "accessToken", 40, 200),
+            )
+            return _response(200, ticket, request_id)
         caller_id = require_authenticated(event).subject
         import boto3
 
@@ -548,6 +565,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /guest/registrations/{registrationId}/status"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/ticket"):
         return "POST /guest/registrations/{registrationId}/ticket"
+    if method == "POST" and isinstance(path, str) and path.startswith("/public/tickets/") and path.endswith("/access"):
+        return "POST /public/tickets/{registrationId}/access"
     if method == "GET" and path == "/participant/announcements":
         return "GET /participant/announcements"
     if method == "GET" and path == "/registrations/me":
