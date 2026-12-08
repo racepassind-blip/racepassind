@@ -6,6 +6,57 @@ import json
 from urllib.parse import quote
 from typing import Any
 
+CONFIRMATION_EMAIL_TEMPLATES = frozenset({"registration.confirmed", "payment.receipt"})
+EMAIL_STATUS_QUEUED = "QUEUED"
+EMAIL_STATUS_SENT = "SENT"
+EMAIL_STATUS_FAILED = "FAILED"
+EMAIL_STATUS_NEEDS_REVIEW = "NEEDS_REVIEW"
+EMAIL_STATUS_SUPPRESSED = "SUPPRESSED"
+CONFIRMATION_EMAIL_STATUSES = frozenset({
+    EMAIL_STATUS_QUEUED,
+    EMAIL_STATUS_SENT,
+    EMAIL_STATUS_FAILED,
+    EMAIL_STATUS_NEEDS_REVIEW,
+    EMAIL_STATUS_SUPPRESSED,
+})
+
+
+def is_confirmation_email(*, channel: str, template_id: str) -> bool:
+    return channel == "email" and template_id in CONFIRMATION_EMAIL_TEMPLATES
+
+
+def build_registration_email_status_update(
+    *,
+    org_id: str,
+    registration_id: str,
+    intent_id: str,
+    status: str,
+    now_epoch: int,
+    expected_intent_id: str | None = None,
+) -> dict[str, Any]:
+    """Return a guarded update for the registration's public email status."""
+
+    if status not in CONFIRMATION_EMAIL_STATUSES:
+        raise ValueError("registration email status is unsupported")
+    condition = "attribute_exists(PK)"
+    values: dict[str, dict[str, str]] = {
+        ":status": {"S": status},
+        ":intentId": {"S": intent_id},
+        ":now": {"N": str(now_epoch)},
+    }
+    if expected_intent_id is not None:
+        condition += " AND (attribute_not_exists(emailStatusIntentId) OR emailStatusIntentId = :expectedIntentId)"
+        values[":expectedIntentId"] = {"S": expected_intent_id}
+    return {
+        "Update": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Key": {"PK": {"S": f"ORG#{org_id}#REG#{registration_id}"}, "SK": {"S": "META"}},
+            "UpdateExpression": "SET emailStatus = :status, emailStatusIntentId = :intentId, emailStatusUpdatedAtEpoch = :now",
+            "ConditionExpression": condition,
+            "ExpressionAttributeValues": values,
+        }
+    }
+
 
 def build_notification_intent(
     *,

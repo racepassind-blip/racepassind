@@ -15,10 +15,17 @@ try:
 except ModuleNotFoundError:
     pass
 
-from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
+from backend.integration.notification_intent import (
+    EMAIL_STATUS_QUEUED,
+    build_notification_intent,
+    build_registration_email_status_update,
+    format_paise,
+    is_confirmation_email,
+    ticket_url,
+)
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
-from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
 from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
+from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
 from backend.secrets import ticket_signing_secret
 
 
@@ -221,22 +228,40 @@ def _put_ticket_and_notification(
     ticket_lookup_item: dict[str, Any],
     notification_put: dict[str, Any],
 ) -> None:
+    notification_item = notification_put["Put"]["Item"]
+    notification_channel = _optional_text(notification_item, "notificationChannel")
+    notification_template = _optional_text(notification_item, "notificationTemplateId")
+    registration_email_status_update = None
+    if notification_channel and notification_template and is_confirmation_email(channel=notification_channel, template_id=notification_template):
+        registration_email_status_update = build_registration_email_status_update(
+            org_id=org_id,
+            registration_id=registration_id,
+            intent_id=_text(notification_item, "outboxId"),
+            status=EMAIL_STATUS_QUEUED,
+            now_epoch=_number(notification_item, "createdAtEpoch"),
+        )
+        registration_email_status_update["Update"]["TableName"] = table_name
+    actions: list[dict[str, Any]] = [
+        {"Put": {"TableName": table_name, "Item": ticket_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+        {"Put": {"TableName": table_name, "Item": ticket_lookup_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+        notification_put | {"Put": {**notification_put["Put"], "TableName": table_name}},
+    ]
+    if registration_email_status_update is not None:
+        actions.append(registration_email_status_update)
+    actions.append(
+        {
+            "Update": {
+                "TableName": table_name,
+                "Key": _key({"PK": f"ORG#{org_id}#OUTBOX#{outbox_id}", "SK": "META"}),
+                "UpdateExpression": "SET #status = :completed, completedAtEpoch = :now",
+                "ConditionExpression": "#status = :dispatched",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {":completed": {"S": "completed"}, ":dispatched": {"S": "dispatched"}, ":now": {"N": str(int(time.time()))}},
+            }
+        }
+    )
     client.transact_write_items(
-        TransactItems=[
-            {"Put": {"TableName": table_name, "Item": ticket_item, "ConditionExpression": "attribute_not_exists(PK)"}},
-            {"Put": {"TableName": table_name, "Item": ticket_lookup_item, "ConditionExpression": "attribute_not_exists(PK)"}},
-            notification_put | {"Put": {**notification_put["Put"], "TableName": table_name}},
-            {
-                "Update": {
-                    "TableName": table_name,
-                    "Key": _key({"PK": f"ORG#{org_id}#OUTBOX#{outbox_id}", "SK": "META"}),
-                    "UpdateExpression": "SET #status = :completed, completedAtEpoch = :now",
-                    "ConditionExpression": "#status = :dispatched",
-                    "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {":completed": {"S": "completed"}, ":dispatched": {"S": "dispatched"}, ":now": {"N": str(int(time.time()))}},
-                }
-            },
-        ]
+        TransactItems=actions,
     )
 
 

@@ -122,15 +122,28 @@ def test_resend_email_writes_a_core_notification_intent(monkeypatch):
 
     assert result == {
         "result": "queued",
+        "emailStatus": "QUEUED",
         "message": "Confirmation email queued for delivery.",
     }
-    action = next(item["Put"] for item in client.transactions[0]["TransactItems"] if "Put" in item and "notificationChannel" in item["Put"]["Item"])
+    update = client.transactions[0]["TransactItems"][0]["Update"]
+    assert update["ExpressionAttributeValues"][":hash"]["S"]
+    registration_status_update = next(
+        item["Update"]
+        for item in client.transactions[0]["TransactItems"]
+        if "Update" in item
+        and item["Update"]["Key"]["PK"]["S"] == "ORG#org-1#REG#registration-1"
+        and item["Update"]["Key"]["SK"]["S"] == "META"
+    )
+    assert registration_status_update["ExpressionAttributeValues"][":status"] == {"S": "QUEUED"}
+    action = next(item["Put"] for item in client.transactions[0]["TransactItems"] if "Put" in item)
     assert action["TableName"] == "sportpass-dev-core"
     assert action["Item"]["notificationChannel"] == {"S": "email"}
     assert action["Item"]["notificationEmail"] == {"S": "asha@example.com"}
     assert action["Item"]["notificationAttachmentBucket"] == {"S": "sportpass-dev-tickets"}
     assert action["Item"]["notificationAttachmentKey"] == {"S": "tickets/org-1/registration-1/ticket-v1.pdf"}
     assert action["Item"]["notificationAttachmentFilename"] == {"S": "sportpass-registration-1.pdf"}
+    variables = json.loads(action["Item"]["notificationVariablesJson"]["S"])
+    assert variables["ticket_url"].startswith("https://sportpassindia.com/ticket/registration-1#access_token=")
 
 
 def test_resend_email_rejects_unconfirmed_registration(monkeypatch):

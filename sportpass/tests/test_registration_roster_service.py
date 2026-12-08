@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from backend.persistence.keys import event_lookup_key, registration_meta_key
-from backend.persistence.registration_roster_service import list_event_registrations
+from backend.persistence.registration_roster_service import _row, list_event_registrations
 
 
 class FakeDynamo:
@@ -92,3 +92,22 @@ def test_roster_rejects_cursor_bound_to_another_event():
             event_id="event-1",
             cursor="eyJldmVudFBhcnRpdGlvbiI6Ik9SRyNvcmdfMSNFVkVOVCNldmVudC0yI1JFR1MiLCJsYXN0S2V5Ijp7fX0",
         )
+
+
+@pytest.mark.parametrize("status", ["QUEUED", "SENT", "FAILED", "NEEDS_REVIEW", "SUPPRESSED"])
+def test_roster_serializes_public_email_status(status):
+    row = _row(
+        {
+            "registrationId": _s("registration-1"),
+            "orderId": _s("order-1"),
+            "ticketId": _s("ticket-1"),
+            "participantId": _s("user-1"),
+            "status": _s("confirmed"),
+            "paymentStatus": _s("captured"),
+            "createdAtEpoch": _n(1_700),
+            "emailStatus": _s(status),
+        },
+        {},
+    )
+
+    assert row["emailStatus"] == status

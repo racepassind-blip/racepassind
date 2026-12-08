@@ -118,6 +118,7 @@ def _row(item: dict[str, Any], participants: dict[str, list[dict[str, Any]]]) ->
         "participantId": _text(item, "participantId"),
         "status": _text(item, "status"),
         "paymentStatus": _text(item, "paymentStatus"),
+        "emailStatus": _optional_text(item, "emailStatus"),
         "participantCount": _number(item, "participantCount") if item.get("participantCount") else 1,
         "checkInStatus": _optional_text(item, "checkInStatus"),
         "createdAtEpoch": _number(item, "createdAtEpoch"),

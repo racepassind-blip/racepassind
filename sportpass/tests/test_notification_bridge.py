@@ -36,6 +36,7 @@ def _image() -> dict[str, dict[str, str]]:
         "orgId": {"S": "org-1"},
         "eventId": {"S": "event-1"},
         "orderId": {"S": "order-1"},
+        "registrationId": {"S": "registration-1"},
         "outboxId": {"S": "notification-1"},
         "notificationTemplateId": {"S": "registration.confirmed"},
         "notificationTemplateVersion": {"N": "1"},
@@ -106,3 +107,4 @@ def test_core_notification_outbox_suppresses_paused_email(monkeypatch):
 
     assert sqs.messages == []
     assert core.updates[0]["ExpressionAttributeValues"][":suppressed"] == {"S": "suppressed"}
+    assert core.updates[1]["ExpressionAttributeValues"][":status"] == {"S": "SUPPRESSED"}

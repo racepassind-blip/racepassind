@@ -18,7 +18,14 @@ from backend.api.auth import require_organization_membership, resolve_authentica
 from backend.domain.errors import DomainError, RegistrationUnavailable
 from backend.domain.pricing import OrderPricingInput, calculate_order_pricing
 from backend.persistence.event_service import list_organization_events
-from backend.integration.notification_intent import build_notification_intent, format_paise, ticket_url
+from backend.integration.notification_intent import (
+    EMAIL_STATUS_QUEUED,
+    build_notification_intent,
+    build_registration_email_status_update,
+    format_paise,
+    is_confirmation_email,
+    ticket_url,
+)
 from backend.integration.ticket_intent import build_ticket_intent
 from backend.persistence.keys import (
     event_inventory_key,
@@ -950,8 +957,8 @@ def _notification_action(
     attachment_bucket: str | None = None
     attachment_key: str | None = None
     attachment_filename: str | None = None
-    ticket_access_update: dict[str, Any] | None = None
     attachment_content_type: str | None = None
+    ticket_access_update: dict[str, Any] | None = None
 
     if route.endswith("resend-email"):
         if status not in {"confirmed", "checked_in"}:
@@ -987,7 +994,7 @@ def _notification_action(
         attachment_filename = f"sportpass-{registration_id}.pdf"
         attachment_content_type = "application/pdf"
         channel = "email"
-        response = {"result": "queued", "message": "Confirmation email queued for delivery."}
+        response = {"result": "queued", "emailStatus": EMAIL_STATUS_QUEUED, "message": "Confirmation email queued for delivery."}
     elif route.endswith("send-payment-link"):
         body = _json_body(event)
         if set(body) - {"send_email"}:
@@ -1040,12 +1047,13 @@ def _notification_action(
         channel = "whatsapp"
         response = {"status": "queued", "messageId": None} if route.endswith("/ticket") else {"status": "queued", "messageId": None, "recipient": phone, "template": "sportpass_registration_confirmed"}
 
+    notification_outbox_id = uuid.uuid4().hex
     intent = build_notification_intent(
         org_id=organization_id,
         event_id=event_id,
         registration_id=registration_id,
         order_id=order_id,
-        outbox_id=uuid.uuid4().hex,
+        outbox_id=notification_outbox_id,
         recipient_ref=_optional_text(registration, "participantId") or registration_id,
         email=email,
         phone=phone,
@@ -1061,6 +1069,16 @@ def _notification_action(
     )
     _replace_table_name(intent, core_table_name)
     transaction = [intent]
+    if route.endswith("resend-email") and is_confirmation_email(channel=channel, template_id=template_id):
+        status_update = build_registration_email_status_update(
+            org_id=organization_id,
+            registration_id=registration_id,
+            intent_id=notification_outbox_id,
+            status=EMAIL_STATUS_QUEUED,
+            now_epoch=now,
+        )
+        _replace_table_name(status_update, core_table_name)
+        transaction.append(status_update)
     if ticket_access_update is not None:
         transaction.insert(0, ticket_access_update)
     client.transact_write_items(TransactItems=transaction)
@@ -1068,9 +1086,10 @@ def _notification_action(
 
 
 def _replace_table_name(action: dict[str, Any], table_name: str) -> None:
-    put = action.get("Put")
-    if isinstance(put, dict):
-        put["TableName"] = table_name
+    for action_name in ("Put", "Update"):
+        operation = action.get(action_name)
+        if isinstance(operation, dict):
+            operation["TableName"] = table_name
 
 
 def _finance_rows(
@@ -1672,7 +1691,7 @@ def _compat_registration_view(row: dict[str, Any], event_id: str, event_name: st
         "isManualEntry": bool(row.get("manualEntry")),
         "status": "awaiting_payment" if registration_status == "pending_payment" else registration_status,
         "paymentStatus": normalized_payment,
-        "emailStatus": None,
+        "emailStatus": row.get("emailStatus") if isinstance(row.get("emailStatus"), str) else None,
         "checkInStatus": row.get("checkInStatus") or "not_checked_in",
         "checkedInAt": None,
         "utrReference": None,

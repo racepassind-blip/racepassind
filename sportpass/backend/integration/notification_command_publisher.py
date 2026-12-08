@@ -8,6 +8,12 @@ import os
 import time
 from typing import Any
 
+from backend.integration.notification_intent import (
+    EMAIL_STATUS_SUPPRESSED,
+    build_registration_email_status_update,
+    is_confirmation_email,
+)
+
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
     import boto3
@@ -180,6 +186,26 @@ def _suppress_intent(client: Any, table_name: str, image: dict[str, Any], reason
     except Exception as error:
         if not _is_conditional_failure(error):
             raise
+    registration_id = _text_optional(image, "registrationId")
+    org_id = _text_optional(image, "orgId")
+    template_id = _text_optional(image, "notificationTemplateId")
+    channel = _text_optional(image, "notificationChannel")
+    outbox_id = _text_optional(image, "outboxId")
+    if registration_id and org_id and template_id and channel and outbox_id and is_confirmation_email(channel=channel, template_id=template_id):
+        status_update = build_registration_email_status_update(
+            org_id=org_id,
+            registration_id=registration_id,
+            intent_id=outbox_id,
+            status=EMAIL_STATUS_SUPPRESSED,
+            now_epoch=now,
+            expected_intent_id=outbox_id,
+        )
+        status_update["Update"]["TableName"] = table_name
+        try:
+            client.update_item(**status_update["Update"])
+        except Exception as error:
+            if not _is_conditional_failure(error):
+                raise
 
 
 def _text(image: dict[str, Any], name: str) -> str:

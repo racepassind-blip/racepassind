@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api";
+import { emailStatusLabel, refreshedRegistrationForDrawer } from "@/lib/registration-email-status";
 import { scrollToTop } from "@/lib/scroll";
 import { useAuth } from "@/contexts/AuthContext";
 import type { OrganizerEvent, OrganizerVisibility } from "@/hooks/useEvents";
@@ -160,10 +161,11 @@ function registrationBadge(status: RegistrationStatus) {
 }
 
 function emailBadge(status: string | null) {
-  if (status === "SENT") return <Badge variant="default">Sent</Badge>;
-  if (status === "PENDING_LIMIT") return <Badge variant="secondary">Pending · limit</Badge>;
-  if (status === "FAILED") return <Badge variant="destructive">Failed</Badge>;
-  return <Badge variant="outline">Not sent</Badge>;
+  if (status === "SENT") return <Badge variant="default">{emailStatusLabel(status)}</Badge>;
+  if (status === "FAILED") return <Badge variant="destructive">{emailStatusLabel(status)}</Badge>;
+  if (status === "QUEUED" || status === "PENDING_LIMIT" || status === "NEEDS_REVIEW") return <Badge variant="secondary">{emailStatusLabel(status)}</Badge>;
+  if (status === "SUPPRESSED") return <Badge variant="outline">{emailStatusLabel(status)}</Badge>;
+  return <Badge variant="outline">{emailStatusLabel(status)}</Badge>;
 }
 
 function refundStatusBadge(status: string) {
@@ -788,6 +790,7 @@ const OrganizerRegistrations = () => {
         setRegistrations(page.items);
         setVisibility(page.visibility);
         setNextCursor(page.nextCursor);
+        setDetailRegistration((current) => refreshedRegistrationForDrawer(current, page.items));
       })
       .catch((loadError) => {
         if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Could not load registrations");
@@ -1050,11 +1053,21 @@ const OrganizerRegistrations = () => {
   const resendEmail = async (registration: OrganizerRegistration) => {
     setResendId(registration.id);
     try {
-      const result = await apiRequest<{ result: string; message: string }>(
+      const result = await apiRequest<{ result: string; emailStatus?: string | null; message: string }>(
         `/organizer/events/${registration.event.id}/registrations/${registration.id}/resend-email`,
         { method: "POST" },
       );
-      if (result.result === "sent") toast.success("Confirmation email sent.");
+      if (result.result === "queued" || result.emailStatus === "QUEUED") {
+        const queued = { ...registration, emailStatus: "QUEUED" };
+        setRegistrations((current) => current.map((item) => item.id === registration.id ? queued : item));
+        setDetailRegistration((current) => current?.id === registration.id ? { ...current, emailStatus: "QUEUED" } : current);
+        toast.info("Confirmation email queued for delivery.");
+      } else if (result.result === "sent") {
+        const sent = { ...registration, emailStatus: "SENT" };
+        setRegistrations((current) => current.map((item) => item.id === registration.id ? sent : item));
+        setDetailRegistration((current) => current?.id === registration.id ? { ...current, emailStatus: "SENT" } : current);
+        toast.success("Confirmation email sent.");
+      }
       else if (result.result === "delayed") toast.info("Email queued — will send when capacity is available.");
       else if (result.result === "disabled") toast.error("Email is disabled in Communication settings.");
       else toast.error(result.message || "Could not send email.");

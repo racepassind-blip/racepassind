@@ -7,12 +7,28 @@ import os
 import time
 from typing import Any
 
+from backend.integration.notification_intent import (
+    EMAIL_STATUS_FAILED,
+    EMAIL_STATUS_NEEDS_REVIEW,
+    EMAIL_STATUS_SENT,
+    EMAIL_STATUS_SUPPRESSED,
+    build_registration_email_status_update,
+    is_confirmation_email,
+)
+
 
 _STATUS_BY_EVENT = {
     "NotificationSent": "sent",
     "NotificationFailed": "failed",
     "NotificationNeedsReview": "needs_review",
     "NotificationSuppressed": "suppressed",
+}
+
+_EMAIL_STATUS_BY_EVENT = {
+    "NotificationSent": EMAIL_STATUS_SENT,
+    "NotificationFailed": EMAIL_STATUS_FAILED,
+    "NotificationNeedsReview": EMAIL_STATUS_NEEDS_REVIEW,
+    "NotificationSuppressed": EMAIL_STATUS_SUPPRESSED,
 }
 
 
@@ -55,9 +71,10 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
     if not isinstance(item, dict):
         return
     status = _STATUS_BY_EVENT[event_type]
+    completed_at = int(time.time())
     values: dict[str, dict[str, Any]] = {
         ":status": {"S": status},
-        ":now": {"N": str(int(time.time()))},
+        ":now": {"N": str(completed_at)},
         ":pending": {"S": "pending"},
         ":dispatched": {"S": "dispatched"},
         ":event": {"S": event_type},
@@ -88,6 +105,25 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
         if not _is_conditional_failure(error):
             raise
 
+    registration_id = _optional_item_text(item, "registrationId")
+    template_id = _optional_item_text(item, "notificationTemplateId")
+    channel = _optional_item_text(item, "notificationChannel")
+    if registration_id and template_id and channel and is_confirmation_email(channel=channel, template_id=template_id):
+        status_update = build_registration_email_status_update(
+            org_id=tenant_id,
+            registration_id=registration_id,
+            intent_id=causation_id,
+            status=_EMAIL_STATUS_BY_EVENT[event_type],
+            now_epoch=completed_at,
+            expected_intent_id=causation_id,
+        )
+        status_update["Update"]["TableName"] = _required_environment("CORE_TABLE_NAME")
+        try:
+            client.update_item(**status_update["Update"])
+        except Exception as error:
+            if not _is_conditional_failure(error):
+                raise
+
 
 def _identifier(value: Any) -> bool:
     return isinstance(value, str) and 1 <= len(value) <= 256 and value == value.strip() and all(char.isalnum() or char in "._:-" for char in value)
@@ -95,6 +131,11 @@ def _identifier(value: Any) -> bool:
 
 def _optional_text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _optional_item_text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
 
 
 def _required_environment(name: str) -> str:
