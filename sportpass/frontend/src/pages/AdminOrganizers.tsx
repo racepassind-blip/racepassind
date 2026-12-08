@@ -405,55 +405,57 @@ const AdminOrganizers = ({ embedded = false, operations = false }: { embedded?: 
 
       {/* ── Verification review dialog ───────────────────────────────────── */}
       <Dialog open={reviewOrg !== null} onOpenChange={(open) => { if (!open) closeReview(); }}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:rounded-xl">
+          <DialogHeader className="shrink-0 border-b px-6 py-5 pr-12">
             <DialogTitle>Paid verification — {reviewOrg?.organizationName}</DialogTitle>
             <DialogDescription>Review the submitted details and approve or reject.</DialogDescription>
           </DialogHeader>
 
-          {detailLoading ? (
-            <p className="py-6 text-sm text-muted-foreground">Loading details…</p>
-          ) : detail ? (
-            <div className="space-y-4">
-              <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-                <Field label="Organization" value={detail.organizationName} />
-                <Field label="Organization type" value={detail.organizationType?.replaceAll("_", " ") ?? null} />
-                <Field label="City / State" value={[detail.city, detail.state].filter(Boolean).join(", ")} />
-                <Field label="PAN" value={detail.panNumber} />
-                <Field label="Name as per PAN" value={detail.nameAsPerPan} />
-                <Field label="GST registered" value={detail.gstRegistered ? "Yes" : "No"} />
-                <Field label="GSTIN" value={detail.gstNumber} />
-                <Field label="Billing / legal name" value={detail.billingName} />
-                <Field label="PIN code" value={detail.billingPincode} />
-                <div className="sm:col-span-2"><Field label="Billing address" value={[detail.billingAddress, detail.billingCity, detail.billingState].filter(Boolean).join(", ")} /></div>
-                <Field label="Submitted" value={formatDate(detail.submittedAt)} />
-                <Field label="Current status" value={VERIF_META[detail.paidVerificationStatus].label} />
-                <Field label="Requested payment methods" value={detail.requestedPaymentMethods.length ? detail.requestedPaymentMethods.map(method => method === "DIRECT_UPI" ? "Direct UPI" : "Cashfree").join(", ") : "None"} />
-                {detail.requestedPaymentMethods.includes("DIRECT_UPI") && <><Field label="UPI ID" value={detail.upiId} /><Field label="Payee name" value={detail.payeeName} /></>}
-              </dl>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5">
+            {detailLoading ? (
+              <p className="py-6 text-sm text-muted-foreground">Loading details…</p>
+            ) : detail ? (
+              <div className="space-y-4">
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <Field label="Organization" value={detail.organizationName} />
+                  <Field label="Organization type" value={detail.organizationType?.replaceAll("_", " ") ?? null} />
+                  <Field label="City / State" value={[detail.city, detail.state].filter(Boolean).join(", ")} />
+                  <Field label="PAN" value={detail.panNumber} />
+                  <Field label="Name as per PAN" value={detail.nameAsPerPan} />
+                  <Field label="GST registered" value={detail.gstRegistered ? "Yes" : "No"} />
+                  <Field label="GSTIN" value={detail.gstNumber} />
+                  <Field label="Billing / legal name" value={detail.billingName} />
+                  <Field label="PIN code" value={detail.billingPincode} />
+                  <div className="sm:col-span-2"><Field label="Billing address" value={[detail.billingAddress, detail.billingCity, detail.billingState].filter(Boolean).join(", ")} /></div>
+                  <Field label="Submitted" value={formatDate(detail.submittedAt)} />
+                  <Field label="Current status" value={VERIF_META[detail.paidVerificationStatus].label} />
+                  <Field label="Requested payment methods" value={detail.requestedPaymentMethods.length ? detail.requestedPaymentMethods.map(method => method === "DIRECT_UPI" ? "Direct UPI" : "Cashfree").join(", ") : "None"} />
+                  {detail.requestedPaymentMethods.includes("DIRECT_UPI") && <><Field label="UPI ID" value={detail.upiId} /><Field label="Payee name" value={detail.payeeName} /></>}
+                </dl>
 
-              <div><p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Supporting documents</p>{verificationDocuments.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">No documents submitted.</p> : <div className="mt-2 flex flex-wrap gap-2">{verificationDocuments.map((document) => <Button key={document.id} asChild size="sm" variant="outline"><a href={document.readUrl} target="_blank" rel="noreferrer">{document.documentType.replaceAll("_", " ")}: {document.filename}</a></Button>)}</div>}</div>
+                <div><p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Supporting documents</p>{verificationDocuments.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">No documents submitted.</p> : <div className="mt-2 flex flex-wrap gap-2">{verificationDocuments.map((document) => <Button key={document.id} asChild size="sm" variant="outline"><a href={document.readUrl} target="_blank" rel="noreferrer">{document.documentType.replaceAll("_", " ")}: {document.filename}</a></Button>)}</div>}</div>
 
-              {detail.paidVerificationStatus === "REJECTED" && detail.rejectionReason && (
-                <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Previous rejection: {detail.rejectionReason}</p>
-              )}
+                {detail.paidVerificationStatus === "REJECTED" && detail.rejectionReason && (
+                  <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Previous rejection: {detail.rejectionReason}</p>
+                )}
 
-              {detail.paidVerificationStatus === "UNDER_REVIEW" && (
-                <div className="space-y-2">
-                  <div className="rounded-xl border bg-muted/20 p-4"><p className="text-sm font-semibold">Payment methods to enable after approval</p><p className="mt-1 text-xs text-muted-foreground">Only methods requested by the organizer and ready for review can be selected.</p><div className="mt-3 space-y-2"><label className={`flex items-start gap-3 rounded-lg border p-3 ${detail.requestedPaymentMethods.includes("DIRECT_UPI") && detail.directUpiDestinationStatus === "UNDER_REVIEW" ? "bg-background" : "bg-muted/40 opacity-60"}`}><input type="checkbox" checked={enableDirectUpi} onChange={event => setEnableDirectUpi(event.target.checked)} disabled={!detail.requestedPaymentMethods.includes("DIRECT_UPI") || detail.directUpiDestinationStatus !== "UNDER_REVIEW"} /><span><span className="block text-sm font-medium">Direct UPI</span><span className="text-xs text-muted-foreground">{detail.requestedPaymentMethods.includes("DIRECT_UPI") ? detail.directUpiDestinationStatus === "UNDER_REVIEW" ? "UPI details ready for review." : `Destination status: ${detail.directUpiDestinationStatus ?? "missing"}.` : "Not requested."}</span></span></label><label className={`flex items-start gap-3 rounded-lg border p-3 ${detail.requestedPaymentMethods.includes("CASHFREE") ? "bg-background" : "bg-muted/40 opacity-60"}`}><input type="checkbox" checked={enableCashfree} onChange={event => setEnableCashfree(event.target.checked)} disabled={!detail.requestedPaymentMethods.includes("CASHFREE")} /><span><span className="block text-sm font-medium">Cashfree Payment Gateway</span><span className="text-xs text-muted-foreground">{detail.requestedPaymentMethods.includes("CASHFREE") ? "PAN and legal details submitted." : "Not requested."}</span></span></label></div></div>
-                  <Label htmlFor="reject-reason">Rejection reason <span className="font-normal text-muted-foreground">(required to reject)</span></Label>
-                  <Textarea id="reject-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={3} maxLength={2000} placeholder="Explain what needs to be corrected" />
-                </div>
-              )}
-              {detail.paidVerificationStatus === "VERIFIED" && (
-                <div className="space-y-2"><Label htmlFor="suspend-reason">Suspension reason</Label><Textarea id="suspend-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={3} maxLength={2000} placeholder="Required before suspending paid registrations" /></div>
-              )}
-            </div>
-          ) : (
-            <p className="py-6 text-sm text-muted-foreground">No details available.</p>
-          )}
+                {detail.paidVerificationStatus === "UNDER_REVIEW" && (
+                  <div className="space-y-2">
+                    <div className="rounded-xl border bg-muted/20 p-4"><p className="text-sm font-semibold">Payment methods to enable after approval</p><p className="mt-1 text-xs text-muted-foreground">Only methods requested by the organizer and ready for review can be selected.</p><div className="mt-3 space-y-2"><label className={`flex items-start gap-3 rounded-lg border p-3 ${detail.requestedPaymentMethods.includes("DIRECT_UPI") && detail.directUpiDestinationStatus === "UNDER_REVIEW" ? "bg-background" : "bg-muted/40 opacity-60"}`}><input type="checkbox" checked={enableDirectUpi} onChange={event => setEnableDirectUpi(event.target.checked)} disabled={!detail.requestedPaymentMethods.includes("DIRECT_UPI") || detail.directUpiDestinationStatus !== "UNDER_REVIEW"} /><span><span className="block text-sm font-medium">Direct UPI</span><span className="text-xs text-muted-foreground">{detail.requestedPaymentMethods.includes("DIRECT_UPI") ? detail.directUpiDestinationStatus === "UNDER_REVIEW" ? "UPI details ready for review." : `Destination status: ${detail.directUpiDestinationStatus ?? "missing"}.` : "Not requested."}</span></span></label><label className={`flex items-start gap-3 rounded-lg border p-3 ${detail.requestedPaymentMethods.includes("CASHFREE") ? "bg-background" : "bg-muted/40 opacity-60"}`}><input type="checkbox" checked={enableCashfree} onChange={event => setEnableCashfree(event.target.checked)} disabled={!detail.requestedPaymentMethods.includes("CASHFREE")} /><span><span className="block text-sm font-medium">Cashfree Payment Gateway</span><span className="text-xs text-muted-foreground">{detail.requestedPaymentMethods.includes("CASHFREE") ? "PAN and legal details submitted." : "Not requested."}</span></span></label></div></div>
+                    <Label htmlFor="reject-reason">Rejection reason <span className="font-normal text-muted-foreground">(required to reject)</span></Label>
+                    <Textarea id="reject-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={3} maxLength={2000} placeholder="Explain what needs to be corrected" />
+                  </div>
+                )}
+                {detail.paidVerificationStatus === "VERIFIED" && (
+                  <div className="space-y-2"><Label htmlFor="suspend-reason">Suspension reason</Label><Textarea id="suspend-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={3} maxLength={2000} placeholder="Required before suspending paid registrations" /></div>
+                )}
+              </div>
+            ) : (
+              <p className="py-6 text-sm text-muted-foreground">No details available.</p>
+            )}
+          </div>
 
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t bg-background px-6 py-4">
             {detail?.paidVerificationStatus === "UNDER_REVIEW" ? (
               <>
                 <Button variant="outline" onClick={() => void review("REJECTED")} disabled={actionBusy} className="text-destructive hover:text-destructive">Reject</Button>
