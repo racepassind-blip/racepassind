@@ -12,6 +12,7 @@ from backend.api.auth import require_organization_membership, resolve_authentica
 from backend.domain.errors import DomainError, RegistrationUnavailable
 from backend.persistence.checkin_service import check_in_registration
 from backend.persistence.keys import event_checkpoint_key, event_lookup_key, event_meta_key, registration_lookup_key, registration_meta_key, ticket_lookup_key
+from backend.reference_ids import display_registration_reference
 from backend.secrets import ticket_signing_secret
 
 
@@ -108,7 +109,7 @@ def _compat_scan(event: dict[str, Any], auth: Any, request_id: str) -> dict[str,
     checkpoint_position = _number(checkpoint, "position", 1)
     already_scanned = result.duplicate
     return _response(200, {
-        "registrationReference": _optional_text(registration_lookup, "registrationId") or result.registration_id,
+        "registrationReference": _optional_text(registration_lookup, "registrationReference") or display_registration_reference(result.registration_id),
         "event": {"id": event_id, "name": _optional_text(event_item, "name") or event_id, "location": "India"},
         "participantName": participant_name,
         "participantNames": [participant_name],

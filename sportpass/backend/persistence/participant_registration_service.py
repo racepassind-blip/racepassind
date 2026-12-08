@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import event_meta_key, order_meta_key, registration_meta_key, ticket_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 class ParticipantRegistrationClient(Protocol):
@@ -74,6 +75,7 @@ def _registration_view(
     ticket = _get(client, table_name, ticket_meta_key(organization_id, event_id, ticket_id))
     order = _get(client, table_name, order_meta_key(organization_id, order_id))
     registration_id = _text(registration, "registrationId")
+    registration_reference = _optional_text(registration, "registrationReference") or display_registration_reference(registration_id)
     participant_count = _number_optional(registration, "participantCount", 1) or 1
     participant_rows = []
     for index in range(min(participant_count, 10)):
@@ -100,8 +102,9 @@ def _registration_view(
             "id": refund_id or f"refund-{order_id}",
             "status": _refund_status(refund_status),
             "requestedRefundAmount": refund_amount,
-            "approvedRefundAmount": refund_amount if refund_status == "confirmed" else None,
+            "approvedRefundAmount": refund_amount if refund_status in {"approved", "pending", "confirmed"} else None,
             "refundUtr": _optional_text(order, "refundUtr"),
+            "organizerComments": _optional_text(order, "refundComments"),
             "refundedAt": _iso_timestamp(_number_optional(order, "refundedAtEpoch", None)),
             "confirmedAt": _iso_timestamp(_number_optional(order, "refundConfirmedAtEpoch", None)),
         }
@@ -116,7 +119,7 @@ def _registration_view(
     )
     return {
         "id": _text(registration, "registrationId"),
-        "registrationReference": _text(registration, "registrationId"),
+        "registrationReference": registration_reference,
         "event": {
             "id": event_id,
             "name": _text(event, "name"),
@@ -255,7 +258,11 @@ def _refund_status(value: str | None) -> str:
         "requested": "REQUESTED",
         "pending": "PROCESSING",
         "confirmed": "REFUNDED",
+        "approved": "APPROVED",
+        "rejected": "REJECTED",
+        "cancelled": "CANCELLED",
         "failed": "FAILED",
+        "needs_review": "NEEDS_REVIEW",
     }.get(value or "requested", "REQUESTED")
 
 

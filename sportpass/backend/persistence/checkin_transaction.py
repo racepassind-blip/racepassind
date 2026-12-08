@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .keys import checkin_key, event_meta_key, registration_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 def build_checkin_transaction(
@@ -21,6 +22,7 @@ def build_checkin_transaction(
     registration_version: int,
     now_epoch: int,
     registration_already_checked_in: bool = False,
+    registration_reference: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build a bounded, conditional check-in transaction.
 
@@ -86,6 +88,7 @@ def build_checkin_transaction(
         "orgId": {"S": org_id},
         "eventId": {"S": event_id},
         "registrationId": {"S": registration_id},
+        "registrationReference": {"S": display_registration_reference(registration_id, registration_reference)},
         "ticketId": {"S": ticket_id},
         "checkpointId": {"S": checkpoint_id},
         "status": {"S": "checked_in"},

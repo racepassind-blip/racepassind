@@ -71,7 +71,7 @@ def _transaction_input() -> RegistrationTransactionInput:
 def test_registration_transaction_is_bounded_and_atomic() -> None:
     transaction = build_registration_transaction(_transaction_input())
 
-    assert len(transaction.transact_items) == 10
+    assert len(transaction.transact_items) == 11
     assert "ConditionCheck" in transaction.transact_items[0]
     assert "ConditionCheck" in transaction.transact_items[1]
     assert transaction.transact_items[2]["Update"]["ConditionExpression"] == (
@@ -80,8 +80,9 @@ def test_registration_transaction_is_bounded_and_atomic() -> None:
     assert transaction.transact_items[4]["Put"]["Item"]["participantPayablePaise"] == {"N": "52000"}
     assert transaction.transact_items[4]["Put"]["Item"]["refundPercentage"] == {"N": "75"}
     assert transaction.transact_items[7]["Put"]["Item"]["flow"] == {"S": "registration.create"}
-    assert transaction.transact_items[8]["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
-    assert transaction.transact_items[9]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_LOOKUP"}
+    assert transaction.transact_items[8]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_LOOKUP"}
+    assert transaction.transact_items[9]["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
+    assert transaction.transact_items[10]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_REFERENCE_LOOKUP"}
 
 
 def test_registration_transaction_uses_typed_dynamodb_keys() -> None:
@@ -98,6 +99,17 @@ def test_registration_transaction_uses_typed_dynamodb_keys() -> None:
         )
 
 
+def test_last_ticket_and_idempotency_guards_are_atomic_conditions() -> None:
+    transaction = build_registration_transaction(_transaction_input())
+    event_inventory = transaction.transact_items[2]["Update"]
+    ticket_inventory = transaction.transact_items[3]["Update"]
+    command = transaction.transact_items[7]["Put"]
+
+    assert "#available >= :participants" in event_inventory["ConditionExpression"]
+    assert "#available >= :one" in ticket_inventory["ConditionExpression"]
+    assert command["ConditionExpression"] == "attribute_not_exists(PK)"
+
+
 def test_registration_transaction_uses_server_owned_tenant_keys() -> None:
     transaction = build_registration_transaction(_transaction_input())
     items = transaction.transact_items
@@ -107,11 +119,12 @@ def test_registration_transaction_uses_server_owned_tenant_keys() -> None:
         if "Key" in payload:
             key = payload["Key"]
             partition_key = key["PK"]["S"]
-            assert partition_key.startswith("ORG#org-1") or partition_key.startswith("UNIQUE#REGISTRATION#")
+            assert partition_key.startswith("ORG#org-1") or partition_key.startswith("UNIQUE#REGISTRATION#") or partition_key.startswith("UNIQUE#REGISTRATION_REFERENCE#")
         if "Item" in payload:
             assert (
                 payload["Item"]["PK"]["S"].startswith("ORG#org-1")
                 or payload["Item"]["PK"]["S"].startswith("UNIQUE#REGISTRATION#")
+                or payload["Item"]["PK"]["S"].startswith("UNIQUE#REGISTRATION_REFERENCE#")
             )
 
 
@@ -145,15 +158,15 @@ def test_free_registration_confirms_inventory_without_payment_outbox() -> None:
     )
     transaction = build_registration_transaction(replace(values, reservation=free_reservation))
 
-    assert len(transaction.transact_items) == 10
+    assert len(transaction.transact_items) == 11
     assert "#confirmed = #confirmed + :participants" in transaction.transact_items[2]["Update"]["UpdateExpression"]
     assert transaction.transact_items[4]["Put"]["Item"]["status"] == {"S": "confirmed"}
     assert transaction.transact_items[7]["Put"]["Item"]["paymentStatus"] == {"S": "free"}
-    assert transaction.transact_items[8]["Put"]["Item"]["jobType"] == {"S": "ISSUE_TICKET"}
+    assert transaction.transact_items[9]["Put"]["Item"]["jobType"] == {"S": "ISSUE_TICKET"}
     assert all(
         action[next(iter(action))].get("Item", {}).get("entityType") != {"S": "JOB_INTENT"}
         for action in transaction.transact_items
-        if action is not transaction.transact_items[8]
+        if action is not transaction.transact_items[9]
     )
 
 

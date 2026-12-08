@@ -50,6 +50,7 @@ def test_ticket_worker_stores_only_the_pdf_artifact(monkeypatch):
     items = {
         _key(registration_key): {
             "registrationId": _s(registration_id),
+            "registrationReference": _s("SP-ABCD-2345"),
             "orgId": _s(org_id),
             "eventId": _s(event_id),
             "orderId": _s(order_id),
@@ -83,7 +84,8 @@ def test_ticket_worker_stores_only_the_pdf_artifact(monkeypatch):
     monkeypatch.setenv("CORE_TABLE_NAME", "core")
     monkeypatch.setenv("TICKETS_BUCKET", "tickets")
     monkeypatch.setattr(ticket_worker, "ticket_signing_secret", lambda: "s" * 32)
-    monkeypatch.setattr(ticket_worker, "render_ticket_pdf", lambda **kwargs: b"%PDF-1.7")
+    rendered = []
+    monkeypatch.setattr(ticket_worker, "render_ticket_pdf", lambda **kwargs: rendered.append(kwargs) or b"%PDF-1.7")
 
     ticket_worker._process_record(
         dynamodb,
@@ -112,3 +114,8 @@ def test_ticket_worker_stores_only_the_pdf_artifact(monkeypatch):
         if "Put" in item and "notificationAttachmentKey" in item["Put"]["Item"]
     )
     assert notification["notificationAttachmentKey"] == _s(s3.puts[0]["Key"])
+    assert rendered[0]["registration_reference"] == "SP-ABCD-2345"
+    assert notification["registrationId"] == _s(registration_id)
+    assert json.loads(notification["notificationVariablesJson"]["S"])["registration_reference"] == "SP-ABCD-2345"
+    assert notification["notificationAttachmentFilename"] == _s("sportpass-SP-ABCD-2345.pdf")
+    assert "sportpass-SP-ABCD-2345.pdf" in s3.puts[0]["ContentDisposition"]

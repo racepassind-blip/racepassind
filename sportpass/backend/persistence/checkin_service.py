@@ -20,6 +20,7 @@ from .keys import (
     registration_meta_key,
     ticket_lookup_key,
 )
+from backend.reference_ids import resolve_registration_lookup
 
 
 class CheckInClient(Protocol):
@@ -74,8 +75,11 @@ def check_in_registration(
 
     if registration_id is None:
         raise ValueError("registration_id is required")
-    lookup = _get(client, core_table_name, registration_lookup_key(registration_id))
-    if lookup is None or _text(lookup, "orgId") != organization_id or _text(lookup, "eventId") != event_id:
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        raise RegistrationUnavailable("registration is not available")
+    registration_id, lookup = resolved
+    if _text(lookup, "orgId") != organization_id or _text(lookup, "eventId") != event_id:
         raise RegistrationUnavailable("registration is not available")
     org_id = _text(lookup, "orgId")
     registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
@@ -118,6 +122,7 @@ def check_in_registration(
     try:
         client.transact_write_items(
             TransactItems=build_checkin_transaction(
+                registration_reference=_text_optional(registration, "registrationReference"),
                 core_table_name=core_table_name,
                 org_id=org_id,
                 event_id=event_id,

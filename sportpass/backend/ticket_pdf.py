@@ -219,7 +219,7 @@ def render_ticket_pdf(
 
 
 def render_ticket_qr_png(qr_token: str) -> bytes:
-    """Render the opaque signed ticket credential as a private PNG asset."""
+    """Render the signed ticket credential for PDF or in-memory use."""
 
     code = qrcode.make(qr_token)
     output = BytesIO()

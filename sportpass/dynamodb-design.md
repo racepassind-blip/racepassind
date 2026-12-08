@@ -1,7 +1,8 @@
 # DynamoDB design for the full SportPass product
 
-Status: proposed engineering design, researched 2026-11-16. No infrastructure
-has been deployed and no performance/cost claims have been measured. Read the
+Status: design baseline, researched 2026-11-16. Serverless infrastructure
+definitions and handlers exist for the V2 dev rebuild, but managed-environment
+deployment, performance, and cost claims have not been verified here. Read the
 transaction and parity documents together with this design.
 
 ## Decisions
@@ -69,13 +70,44 @@ event, registration and user identifiers. Prefix tenant-owned aggregates with
 | Operations privacy | `PRIVACY#id` | `META`, `STEP#id` | Erasure/export workflow and progress |
 | Operations guards | `GUARD#scope#bucket` | `META` | Rate limits, AI leases; timestamp-authoritative expiry |
 
+Registration identifiers have two deliberate layers. The canonical UUID-derived
+`registrationId` remains in tenant keys, routes, signed ticket payloads,
+idempotency results and audit/log correlation. Each new registration also stores
+the deterministic display value `registrationReference` (for example
+`SP-7K4M-92QX`) on its lookup, registration, order and command records, plus a
+conditional `UNIQUE#REGISTRATION_REFERENCE#<reference>` alias item. The alias is
+resolved to the canonical ID before authorization or mutation. Legacy records
+without the alias retain their original, resolvable ID for display. Never show a
+generated short reference for an existing record until its alias is persisted.
+Clients continue using the canonical ID for security-sensitive URLs and QR
+credentials. New-registration alias collisions retry the entire failed atomic
+transaction with fresh IDs, at most three attempts; other conditional failures
+are not retried by this mechanism. Reference lookup accepts trimmed/lowercase
+input and checks that the canonical lookup agrees with the alias.
+
+Existing registrations can be migrated explicitly with
+`python -m backend.persistence.reference_backfill --table <CoreTable> --registration-id <id>`
+from `sportpass/`. This defaults to a read-only preview. After reviewing the
+target IDs, `--apply` atomically claims the alias and updates the canonical
+lookup, registration and order using ownership/reference conditions. Repeating
+IDs is safe; conflicting mappings fail closed. The command uses direct keys,
+does not scan, and needs only CoreTable GetItem/PutItem/UpdateItem transaction
+permissions. It does not alter inventory, payments, tokens or send messages.
+Existing command replay reads the saved lookup when its historical command has
+no reference. Historical PDFs and already queued emails are not rewritten;
+their original canonical IDs remain accepted. No cloud backfill is implicit in
+deployment or an API read.
+
 Payments and Notifications use service-owned keys. Their exact access-pattern
 fixtures are maintained with their service stacks; they must not reuse a
 SportPass tenant key as an authorization shortcut. Product references remain
 scoped projections and cannot mutate provider or delivery truth.
 
 The Payments table currently uses sparse `OrderIndex` and `WorkIndex` access
-patterns plus `ProviderOrderIndex(G3PK,G3SK)`. The provider-order partition key
+patterns plus `ProviderOrderIndex(G3PK,G3SK)`. Manual Cashfree evidence also
+creates a keyed `PROVIDER_REFUND#<digest>` claim item, so the same provider
+Refund ID cannot be attached to two local refunds in concurrent commands. The
+provider-order partition key
 is a keyed digest of merchant account, environment and provider order ID; the
 payment item is projected only after the provider checkout is durably attached.
 This lets signed webhooks resolve a payment without scanning or trusting a
@@ -184,6 +216,7 @@ supersedes earlier single-stack service ownership and platform-wide Lambda/table
 counts in this document. Payment provider state and notification delivery state
 belong to their respective services; SportPass retains product policy, inventory,
 accounting and scoped projections. Cross-service effects use durable commands,
-events and reconciliation, never a shared database transaction. This is a
-planning amendment; the separate service stacks are not implemented yet.
+events and reconciliation, never a shared database transaction. The separate
+Core, Payments, and Notifications stacks are now represented in the live
+Serverless definitions; staging verification remains a release gate.
 

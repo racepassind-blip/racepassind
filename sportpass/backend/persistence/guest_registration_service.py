@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import order_meta_key, registration_lookup_key, registration_meta_key
+from backend.reference_ids import display_registration_reference, resolve_registration_lookup
 
 
 GUEST_CREDENTIAL_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -68,8 +69,11 @@ def get_guest_records(
     confirmation_token: str,
     now_epoch: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    lookup = _get(client, core_table_name, registration_lookup_key(registration_id))
-    if lookup is None or _text(lookup, "ownerType") != "guest":
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        raise RegistrationUnavailable("registration is not available")
+    registration_id, lookup = resolved
+    if _text(lookup, "ownerType") != "guest":
         raise RegistrationUnavailable("registration is not available")
     org_id = _text(lookup, "orgId")
     registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
@@ -102,8 +106,10 @@ def get_guest_status(
         confirmation_token=confirmation_token,
         now_epoch=now_epoch,
     )
+    canonical_id = _text(lookup, "registrationId")
     return {
-        "registrationId": registration_id,
+        "registrationId": canonical_id,
+        "registrationReference": _optional_text(registration, "registrationReference") or _optional_text(lookup, "registrationReference") or display_registration_reference(canonical_id),
         "orderId": _text(lookup, "orderId"),
         "eventId": _text(registration, "eventId"),
         "ticketId": _text(registration, "ticketId"),
@@ -130,9 +136,10 @@ def claim_guest_registration(
     claim_code: str,
     now_epoch: int | None = None,
 ) -> dict[str, str]:
-    lookup = _get(client, core_table_name, registration_lookup_key(registration_id))
-    if lookup is None:
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
         raise RegistrationUnavailable("registration is not available")
+    registration_id, lookup = resolved
     org_id = _text(lookup, "orgId")
     registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
     if registration is None:
@@ -140,7 +147,7 @@ def claim_guest_registration(
     current_owner = _text(lookup, "participantId")
     if _text(lookup, "ownerType") != "guest":
         if current_owner == participant_id:
-            return {"registrationId": registration_id, "status": "claimed"}
+            return {"registrationId": registration_id, "id": registration_id, "registrationReference": display_registration_reference(registration_id, _optional_text(lookup, "registrationReference")), "status": "claimed"}
         raise RegistrationUnavailable("registration is not available")
     now = int(time.time()) if now_epoch is None else now_epoch
     expires = _number(lookup, "claimCodeExpiresAtEpoch")
@@ -185,7 +192,7 @@ def claim_guest_registration(
             },
         ]
     )
-    return {"registrationId": registration_id, "status": "claimed"}
+    return {"registrationId": registration_id, "id": registration_id, "registrationReference": display_registration_reference(registration_id, _optional_text(lookup, "registrationReference")), "status": "claimed"}
 
 
 def _get(client: GuestRegistrationClient, table: str, key: dict[str, str]) -> dict[str, Any] | None:

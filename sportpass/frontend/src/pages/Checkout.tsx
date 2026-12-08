@@ -65,7 +65,7 @@ type RegistrationResponse = {
   paymentStatus: string;
   participant?: { name: string; email?: string | null; phone?: string | null } | null;
   ticket?: { name?: string | null; category?: string | null } | null;
-  event: { name: string; date: string; location: string };
+  event: { id?: string; name: string; date: string; location: string };
   paymentSettings: {
     method: string;
     upiId: string;
@@ -87,6 +87,7 @@ type BatchRegistrationResponse = RegistrationResponse & { registrations: Registr
 
 type V2RegistrationStatus = {
   registrationId: string;
+  registrationReference?: string;
   status: string;
   paymentStatus: string;
   checkoutToken?: string | null;
@@ -822,6 +823,7 @@ const Checkout = () => {
         }
         const v2Result = await apiRequest<{
           registrationId: string;
+          registrationReference?: string;
           confirmationToken?: string | null;
           claimCode?: string | null;
           status: string;
@@ -845,7 +847,7 @@ const Checkout = () => {
         });
         const tier = tierById.get(rider.ticketId);
         const child: RegistrationResponse = {
-          registrationReference: v2Result.registrationId,
+          registrationReference: v2Result.registrationReference ?? v2Result.registrationId,
           confirmationToken: v2Result.confirmationToken ?? "",
           claimCode: v2Result.claimCode ?? null,
           amountPaise: v2Result.participantPayablePaise,
@@ -1686,7 +1688,7 @@ const Checkout = () => {
                   {registrationName && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"><p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Registration for</p><p className="mt-1 text-base font-bold">{registrationName}</p><p className="mt-1 text-xs text-orange-800">Check this name before you pay.</p></div>}
                   {gatewayStatus === "successful" && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm leading-6 text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
                   {gatewayStatus === "paid_needs_review" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment received — verification required</p><p className="mt-1 text-sm leading-6 text-amber-800">Do not pay again. SportPass is reviewing the payment and will update this registration.</p></div>}
-                  {gatewayStatus === "refund_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">This booking could not be confirmed. SportPass has initiated a full refund; we will email you when Cashfree confirms it.</p>}
+                  {gatewayStatus === "refund_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">This booking could not be confirmed. Your full refund request is queued for manual processing; we will email you when Cashfree confirms it.</p>}
                   {gatewayStatus === "refund_needs_review" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">The refund has not completed. SportPass is reviewing the provider response. Contact support with your booking reference if needed.</p>}
                   {gatewayStatus === "refunded" && <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 leading-6">Cashfree has confirmed a full refund for this unconfirmed booking. Your bank may take additional time to show the credit.</p>}
                   {gatewayStatus === "pending" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment is processing</p><p className="mt-1 text-sm leading-6 text-amber-800">The bank has not provided a final result yet. Do not retry payment. Check the status again shortly.</p></div>}

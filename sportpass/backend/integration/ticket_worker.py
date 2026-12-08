@@ -25,6 +25,7 @@ from backend.integration.notification_intent import (
 )
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
 from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
+from backend.reference_ids import display_registration_reference
 from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
 from backend.secrets import ticket_signing_secret
 
@@ -127,7 +128,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         organizer_website=_optional_text(organization, "website") if organization else None,
         organizer_city=_optional_text(organization, "city") if organization else None,
         organizer_state=_optional_text(organization, "state") if organization else None,
-        registration_reference=_optional_text(registration, "registrationId") or registration_id,
+        registration_reference=_optional_text(registration, "registrationReference") or display_registration_reference(registration_id),
         category_name=category_name,
         participant_email=_optional_text(participant, "email"),
         participant_phone=_optional_text(participant, "phone"),
@@ -145,7 +146,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         Key=object_key,
         Body=pdf,
         ContentType="application/pdf",
-        ContentDisposition=f'attachment; filename="sportpass-{registration_id}.pdf"',
+        ContentDisposition=f'attachment; filename="sportpass-{_optional_text(registration, "registrationReference") or display_registration_reference(registration_id)}.pdf"',
         ServerSideEncryption="AES256",
     )
     ticket_item = {
@@ -183,6 +184,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         "event_name": _text(event_meta, "name"),
         "participant_name": _text(participant, "fullName"),
         "order_id": order_id,
+        "registration_reference": _optional_text(registration, "registrationReference") or display_registration_reference(registration_id),
         "ticket_url": ticket_url(registration_id, ticket_access_token),
     }
     if notification_template == "payment.receipt":
@@ -202,7 +204,7 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
         now_epoch=int(time.time()),
         attachment_bucket=_required_environment("TICKETS_BUCKET"),
         attachment_key=object_key,
-        attachment_filename=f"sportpass-{registration_id}.pdf",
+        attachment_filename=f"sportpass-{variables['registration_reference']}.pdf",
         attachment_content_type="application/pdf",
     )
     _put_ticket_and_notification(

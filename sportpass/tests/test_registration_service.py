@@ -135,6 +135,7 @@ def test_same_idempotency_key_returns_saved_result_without_second_transaction() 
         order_id=first.order_id,
         participant_payable_paise=52_000,
         currency="INR",
+        registration_reference=first.registration_reference,
         reused_idempotent_result=True,
     )
     assert len(client.transactions) == 1
@@ -174,3 +175,34 @@ def test_same_idempotency_key_with_changed_payload_is_rejected() -> None:
             ),
             participant=second_participant,
         )
+
+
+@pytest.mark.parametrize("failed_index,retry", [(-1, True), (2, False), (7, False)])
+def test_only_reference_collision_retries_transaction(failed_index, retry):
+    from botocore.exceptions import ClientError
+
+    client = _client()
+    attempts = []
+    original = client.transact_write_items
+
+    def transact(**kwargs):
+        attempts.append(kwargs["TransactItems"])
+        if len(attempts) == 1:
+            reasons = [{"Code": "None"} for _ in kwargs["TransactItems"]]
+            reasons[failed_index] = {"Code": "ConditionalCheckFailed"}
+            raise ClientError({"Error": {"Code": "TransactionCanceledException"}, "CancellationReasons": reasons}, "TransactWriteItems")
+        return original(**kwargs)
+
+    client.transact_write_items = transact
+    args = dict(core_table_name="core", event_id="event-1", ticket_id="ticket-1", caller_id="user-1", idempotency_key="collision-checkout-123456", payload_digest="digest", participant=ParticipantSnapshot(full_name="Asha", email="asha@example.com", consent_version="v1"), now_epoch=1_700_000_000)
+    if retry:
+        result = create_registration(client, **args)
+        assert len(attempts) == 2
+        assert attempts[0][-1]["Put"]["Item"]["registrationReference"] != attempts[1][-1]["Put"]["Item"]["registrationReference"]
+        assert result.registration_reference == attempts[1][-1]["Put"]["Item"]["registrationReference"]["S"]
+        assert len(client.transactions) == 1
+    else:
+        with pytest.raises(ClientError):
+            create_registration(client, **args)
+        assert len(attempts) == 1
+        assert client.transactions == []

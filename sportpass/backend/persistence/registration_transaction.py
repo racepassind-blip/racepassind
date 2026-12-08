@@ -23,9 +23,11 @@ from .keys import (
     event_inventory_key,
     event_meta_key,
     registration_lookup_key,
+    registration_reference_key,
     registration_meta_key,
     ticket_inventory_key,
 )
+from backend.reference_ids import registration_reference as compact_registration_reference
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +98,7 @@ class RegistrationTransactionInput:
     allow_closed_registration: bool = False
     participants: tuple[ParticipantSnapshot, ...] | None = None
     owner_type: str = "account"
+    registration_reference: str | None = None
     confirmation_token_hash: str | None = None
     confirmation_token_expires_at_epoch: int | None = None
     claim_code_hash: str | None = None
@@ -118,6 +121,7 @@ def build_registration_transaction(
     command_item_key, idempotency_hash = command_key(
         values.org_id, values.caller_id, values.idempotency_key
     )
+    registration_reference = values.registration_reference or compact_registration_reference(values.registration_id)
     event_key = event_inventory_key(values.org_id, values.event_id)
     ticket_key = ticket_inventory_key(values.org_id, values.event_id, values.ticket_id)
     order_key = {
@@ -155,6 +159,7 @@ def build_registration_transaction(
         "entityType": _s("REGISTRATION_LOOKUP"),
         "schemaVersion": _n(1),
         "registrationId": _s(values.registration_id),
+        "registrationReference": _s(registration_reference),
         "participantId": _s(values.caller_id),
         "ownerType": _s(values.owner_type),
         "orgId": _s(values.org_id),
@@ -298,6 +303,7 @@ def build_registration_transaction(
         "eventId": _s(values.event_id),
         "eventName": _s(values.event_name),
         "registrationId": _s(values.registration_id),
+        "registrationReference": _s(registration_reference),
         "orderId": _s(values.order_id),
         "ticketId": _s(values.ticket_id),
         "status": _s("confirmed" if free_checkout else "awaiting_payment"),
@@ -338,6 +344,7 @@ def build_registration_transaction(
         "version": _n(1),
         "orgId": _s(values.org_id),
         "registrationId": _s(values.registration_id),
+        "registrationReference": _s(registration_reference),
         "eventId": _s(values.event_id),
         "ticketId": _s(values.ticket_id),
         "orderId": _s(values.order_id),
@@ -365,6 +372,24 @@ def build_registration_transaction(
         }
     }
 
+    registration_reference_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(registration_reference_key(registration_reference)),
+                "entityType": _s("REGISTRATION_REFERENCE_LOOKUP"),
+                "schemaVersion": _n(1),
+                "registrationReference": _s(registration_reference),
+                "registrationId": _s(values.registration_id),
+                "orgId": _s(values.org_id),
+                "eventId": _s(values.event_id),
+                "orderId": _s(values.order_id),
+                "createdAtEpoch": _n(values.now_epoch),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
     command_put = {
         "Put": {
             "TableName": "__CORE_TABLE_NAME__",
@@ -381,6 +406,7 @@ def build_registration_transaction(
                 "resultType": _s("registration"),
                 "resultId": _s(values.registration_id),
                 "resultOrderId": _s(values.order_id),
+                "resultRegistrationReference": _s(registration_reference),
                 "participantPayablePaise": _n(pricing.participant_payable_paise),
                 "currency": _s(pricing.currency),
                 "resultStatus": _s("confirmed" if free_checkout else "pending_payment"),
@@ -418,6 +444,7 @@ def build_registration_transaction(
     }
 
     ticket_put = build_ticket_intent(
+        registration_reference=registration_reference,
         org_id=values.org_id,
         event_id=values.event_id,
         registration_id=values.registration_id,
@@ -436,11 +463,14 @@ def build_registration_transaction(
             *participant_puts,
             command_put,
             {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": registration_lookup_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+            registration_reference_put,
         ]
     if not free_checkout:
         actions.insert(-1, outbox_put)
     else:
         actions.insert(-1, ticket_put)
+    if len(actions) > 100:
+        raise InvalidRegistrationCommand("registration exceeds the atomic transaction item limit")
     return RegistrationTransaction(transact_items=tuple(actions))
 
 
@@ -462,6 +492,8 @@ def _validate_input(values: RegistrationTransactionInput) -> None:
             raise InvalidRegistrationCommand(f"{name} must be a non-empty bounded string")
     if values.owner_type not in {"account", "guest"}:
         raise InvalidRegistrationCommand("owner_type is invalid")
+    if values.registration_reference is not None and values.registration_reference != compact_registration_reference(values.registration_id):
+        raise InvalidRegistrationCommand("registration_reference is invalid")
     if values.owner_type == "guest":
         if not values.caller_id.startswith("GUEST:"):
             raise InvalidRegistrationCommand("guest registrations require a guest owner")

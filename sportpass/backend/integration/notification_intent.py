@@ -7,6 +7,8 @@ import os
 from urllib.parse import quote
 from typing import Any
 
+from backend.reference_ids import display_registration_reference
+
 CONFIRMATION_EMAIL_TEMPLATES = frozenset({"registration.confirmed", "payment.receipt"})
 EMAIL_STATUS_QUEUED = "QUEUED"
 EMAIL_STATUS_SENT = "SENT"
@@ -89,6 +91,9 @@ def build_notification_intent(
     if channel != "email" and any(value is not None for value in attachment_values):
         raise ValueError("notification attachments require the email channel")
 
+    notification_variables = dict(variables)
+    notification_variables["registration_reference"] = display_registration_reference(registration_id, variables.get("registration_reference"))
+
     item: dict[str, Any] = {
         "PK": {"S": f"ORG#{org_id}#OUTBOX#{outbox_id}"},
         "SK": {"S": "META"},
@@ -101,6 +106,7 @@ def build_notification_intent(
         "orgId": {"S": org_id},
         "eventId": {"S": event_id},
         "registrationId": {"S": registration_id},
+        "registrationReference": {"S": notification_variables["registration_reference"]},
         "orderId": {"S": order_id},
         "notificationTemplateId": {"S": template_id},
         "notificationTemplateVersion": {"N": "1"},
@@ -109,7 +115,7 @@ def build_notification_intent(
         "notificationPurpose": {"S": "transactional"},
         "notificationRecipientRef": {"S": recipient_ref},
         "notificationEmail": {"S": email},
-        "notificationVariablesJson": {"S": json.dumps(variables, sort_keys=True, separators=(",", ":"))},
+        "notificationVariablesJson": {"S": json.dumps(notification_variables, sort_keys=True, separators=(",", ":"))},
         "notificationExpiresAtEpoch": {"N": str(now_epoch + 31_536_000)},
         "notificationDedupeKey": {"S": dedupe_key},
         "status": {"S": "pending"},

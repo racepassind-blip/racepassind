@@ -7,6 +7,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import order_meta_key, registration_lookup_key, registration_meta_key
+from backend.reference_ids import display_registration_reference, resolve_registration_lookup
 
 
 class RegistrationStatusClient(Protocol):
@@ -20,18 +21,22 @@ def get_registration_status(
     caller_id: str,
     registration_id: str,
 ) -> dict[str, Any]:
-    lookup = _get(client, core_table_name, registration_lookup_key(registration_id))
-    if lookup is None or _text(lookup, "participantId") != caller_id:
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        raise RegistrationUnavailable("registration is not available")
+    canonical_id, lookup = resolved
+    if _text(lookup, "participantId") != caller_id:
         # Do not reveal whether another participant's registration exists.
         raise RegistrationUnavailable("registration is not available")
     org_id = _text(lookup, "orgId")
-    registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
+    registration = _get(client, core_table_name, registration_meta_key(org_id, canonical_id))
     order_id = _text(lookup, "orderId")
     order = _get(client, core_table_name, order_meta_key(org_id, order_id))
     if registration is None or order is None:
         raise RegistrationUnavailable("registration is not available")
     return {
-        "registrationId": registration_id,
+        "registrationId": canonical_id,
+        "registrationReference": _optional_text(registration, "registrationReference") or _optional_text(lookup, "registrationReference") or display_registration_reference(canonical_id),
         "orderId": order_id,
         "eventId": _text(registration, "eventId"),
         "ticketId": _text(registration, "ticketId"),

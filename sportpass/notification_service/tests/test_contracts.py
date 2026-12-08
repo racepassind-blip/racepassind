@@ -70,6 +70,22 @@ def test_send_notification_contract_is_versioned_and_deterministic():
     assert first.recipient_hash == hashlib.sha256(b"runner@example.com").hexdigest()
 
 
+def test_email_and_whatsapp_jobs_are_independent_for_same_dedupe_key():
+    email = parse_command(_message())
+    whatsapp_message = _message()
+    whatsapp_command = whatsapp_message["command"]
+    assert isinstance(whatsapp_command, dict)
+    whatsapp_command.update({"channel": "whatsapp", "email": None, "phone": "+919876543210"})
+    provisional_envelope = NotificationEnvelope.from_dict({**whatsapp_message["envelope"], "payload_digest": "0" * 64})
+    provisional_command = SendNotificationCommand.from_dict(whatsapp_command, provisional_envelope)
+    whatsapp_message["envelope"]["payload_digest"] = provisional_command.payload_digest
+    whatsapp = parse_command(whatsapp_message)
+
+    assert isinstance(email, SendNotificationCommand)
+    assert isinstance(whatsapp, SendNotificationCommand)
+    assert email.job_id != whatsapp.job_id
+
+
 def test_changed_payload_digest_is_rejected():
     message = _message()
     envelope = message["envelope"]
@@ -103,13 +119,14 @@ def test_paid_verification_templates_render_approval_and_rejection():
     common = {
         "applicant_name": "Asha <Runner>",
         "organization_name": "Asha Runners",
-        "organization_id": "org-1",
         "details": "Billing name not matching",
         "setup_url": "https://dev.sportpassindia.com/organizer?tab=organization#paid-verification",
     }
     rejected = render_email("organizer.paid_verification.rejected", 1, "en-in", common)
     assert "needs changes" in rejected.subject
     assert "Billing name not matching" in rejected.text_body
+    assert "Organization:" not in rejected.text_body
+    assert "org-1" not in rejected.html_body
     assert "Asha &lt;Runner&gt;" in rejected.html_body
     assert "Open payment access" in rejected.html_body
 
@@ -125,6 +142,55 @@ def test_paid_verification_templates_render_approval_and_rejection():
     bad_url = {**common, "setup_url": "https://evil.example/organizer"}
     with pytest.raises(NotificationCommandError, match="setup_url is not an approved HTTPS URL"):
         render_email("organizer.paid_verification.rejected", 1, "en-in", bad_url)
+
+
+def test_refund_review_and_organizer_outcome_templates_render():
+    reviewed = render_email(
+        "refund.reviewed",
+        1,
+        "en-in",
+        {
+            "event_name": "Asha <5K>",
+            "participant_name": "Runner",
+            "order_id": "order-1",
+            "refund_status": "APPROVED",
+            "refund_amount_display": "₹1,200.00",
+            "reviewer_note": "Approved after review",
+        },
+    )
+    assert "approved" in reviewed.subject
+    assert "Asha &lt;5K&gt;" in reviewed.html_body
+    assert "Approved after review" in reviewed.text_body
+
+    confirmed = render_email(
+        "organizer.refund.confirmed",
+        1,
+        "en-in",
+        {
+            "event_name": "Asha 5K",
+            "organizer_name": "Organizer",
+            "participant_name": "Runner",
+            "order_id": "order-1",
+            "refund_amount_display": "₹1,200.00",
+        },
+    )
+    assert "completed" in confirmed.subject
+
+    failed = render_email(
+        "organizer.refund.failed",
+        1,
+        "en-in",
+        {
+            "event_name": "Asha 5K",
+            "organizer_name": "Organizer",
+            "participant_name": "Runner",
+            "order_id": "order-1",
+            "refund_status": "NEEDS_REVIEW",
+            "refund_amount_display": "₹1,200.00",
+        },
+    )
+    assert "needs attention" in failed.subject
+    assert "NEEDS_REVIEW" in failed.text_body
 
 
 def test_email_ticket_attachment_reference_is_allowlisted():
@@ -160,3 +226,24 @@ def test_whatsapp_template_uses_allowlisted_ordered_parameters():
     assert whatsapp.template_name == "sportpass_registration_confirmed"
     assert whatsapp.language_code == "en_US"
     assert whatsapp.parameters[0] == "Asha 5K"
+
+
+def test_email_and_whatsapp_use_saved_reference_and_old_jobs_still_render():
+    command = parse_command(_message())
+    variables = {**command.variables, "registration_reference": "SP-ABCD-2345"}
+    email = render_email(command.template_id, command.template_version, command.locale, variables)
+    whatsapp = render_whatsapp(command.template_id, command.template_version, command.locale, variables)
+    assert "SP-ABCD-2345" in email.text_body
+    assert "SP-ABCD-2345" in email.html_body
+    assert whatsapp.parameters[2] == "SP-ABCD-2345"
+    assert render_whatsapp(command.template_id, command.template_version, command.locale, command.variables).parameters[2] == command.variables["order_id"]
+
+
+def test_application_emails_display_organization_name_without_internal_id():
+    variables = {"applicant_name": "Asha", "organization_name": "Asha Events", "application_id": "application-long-internal-id", "reason": "Update the billing name", "status_url": "https://dev.sportpassindia.com/signup"}
+    for decision in ("approved", "rejected", "changes_requested"):
+        email = render_email(f"organizer.application.{decision}", 1, "en-in", variables)
+        assert "Asha Events" in email.text_body
+        assert "Asha Events" in email.html_body
+        assert variables["application_id"] not in email.text_body
+        assert variables["application_id"] not in email.html_body

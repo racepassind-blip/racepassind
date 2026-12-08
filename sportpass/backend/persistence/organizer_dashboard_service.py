@@ -16,6 +16,7 @@ from backend.domain.errors import EventUnavailable, RegistrationUnavailable
 
 from .event_service import list_organization_events
 from .keys import event_lookup_key, order_meta_key
+from backend.reference_ids import display_registration_reference
 from .registration_roster_service import list_event_registrations
 
 
@@ -221,9 +222,13 @@ def _order_amounts(
 
 def _recent_view(row: dict[str, Any], amounts: dict[str, int], ticket_name: str) -> dict[str, Any]:
     created = _integer(row.get("createdAtEpoch"), 0)
+    registration_id = row.get("registrationId")
+    registration_reference = row.get("registrationReference")
+    if not isinstance(registration_reference, str) or not registration_reference:
+        registration_reference = display_registration_reference(registration_id) if isinstance(registration_id, str) else None
     return {
-        "id": row.get("registrationId"),
-        "registrationReference": row.get("registrationId"),
+        "id": registration_id,
+        "registrationReference": registration_reference,
         "participant": {
             "name": (row.get("participant") or {}).get("fullName") or "Participant",
             "email": (row.get("participant") or {}).get("email"),

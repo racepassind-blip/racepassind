@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import event_lookup_key, registration_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 class RosterClient(Protocol):
@@ -107,12 +108,14 @@ def _load_participants(
 
 def _row(item: dict[str, Any], participants: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
     registration_id = _text(item, "registrationId")
+    registration_reference = _optional_text(item, "registrationReference") or display_registration_reference(registration_id)
     participant_rows = sorted(participants.get(registration_id, []), key=lambda row: _number(row, "participantIndex") if row.get("participantIndex") else 0)
     participant = participant_rows[0] if participant_rows else {}
     responses = _json_object(participant, "responsesJson")
     selections = _json_object(participant, "selectionsJson")
     return {
         "registrationId": registration_id,
+        "registrationReference": registration_reference,
         "orderId": _text(item, "orderId"),
         "ticketId": _text(item, "ticketId"),
         "participantId": _text(item, "participantId"),

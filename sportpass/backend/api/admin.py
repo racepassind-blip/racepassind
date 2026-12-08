@@ -25,6 +25,7 @@ from backend.integration.notification_intent import build_application_notificati
 from backend.integration.notification_credentials import credential_status, update_credentials
 from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, ticket_inventory_key, ticket_meta_key
 from backend.persistence.organization_service import add_organizer_membership
+from backend.reference_ids import display_registration_reference
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -407,7 +408,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if route.startswith("POST /admin/refunds/"):
             refund_id = _admin_refund_id(event, route)
             if route.endswith("/cashfree/process"):
-                return _response(200, _cashfree_refund_action(client, table, refund_id, "process", _actor(event)), request_id)
+                return _response(
+                    409,
+                    {
+                        "code": "automatic_refunds_disabled",
+                        "message": "Initiate the successful refund in Cashfree Dashboard, then record its Refund ID here.",
+                    },
+                    request_id,
+                )
             if route.endswith("/cashfree/reconcile"):
                 return _response(200, _cashfree_refund_action(client, table, refund_id, "reconcile", _actor(event)), request_id)
             if route.endswith("/cashfree/link"):
@@ -470,6 +478,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(202, _queue_communication_test(client, table, _json_body(event), _actor(event), "email"), request_id)
         if route == "POST /admin/communication/test-whatsapp":
             return _response(202, _queue_communication_test(client, table, _json_body(event), _actor(event), "whatsapp"), request_id)
+        if route == "GET /admin/notifications/unknown":
+            return _response(200, _unknown_notification_page(client, table, _query(event)), request_id)
+        if route == "POST /admin/notifications/{outboxId}/retry":
+            return _response(202, _retry_unknown_notification(client, table, _path_value(event, "outboxId"), _json_body(event), _actor(event)), request_id)
+        if route == "POST /admin/notifications/{outboxId}/reconcile":
+            return _response(200, _reconcile_unknown_notification(client, table, _path_value(event, "outboxId"), _json_body(event), _actor(event)), request_id)
         if route == "POST /admin/communication/test-ai":
             return _response(200, {"success": False, "modelAvailable": False, "detail": "AI communication testing is not configured in the V2 stack."}, request_id)
         if route in {"GET /admin/communication/load-test-ai", "POST /admin/communication/load-test-ai"}:
@@ -696,7 +710,8 @@ def _transactions(client: Any, table: str, query: dict[str, str]) -> dict[str, A
         participant = participants.get(_optional_text(order, "registrationId") or "", {})
         event = events.get(event_id, {})
         rows.append({
-            "id": _text(order, "orderId"), "kind": "registration", "reference": _optional_text(order, "registrationId"),
+            "id": _text(order, "orderId"), "kind": "registration", "reference": _optional_text(order, "registrationReference") or (display_registration_reference(_optional_text(order, "registrationId")) if _optional_text(order, "registrationId") else None),
+            "registration_id": _optional_text(order, "registrationId"),
             "customer": _optional_text(participant, "fullName") or "Participant", "event": _optional_text(event, "name") or "Event",
             "organizer": _optional_text(organizations.get(org_id, {}), "name") or "Organization", "method": "free" if payment_status == "free" else "cashfree",
             "status": status, "amount": _number(order, "participantPayablePaise", 0), "fee": _number(order, "sportpassFeePaise", 0),
@@ -708,7 +723,7 @@ def _transactions(client: Any, table: str, query: dict[str, str]) -> dict[str, A
     kind = query.get("kind")
     status_filter = query.get("status")
     if search:
-        rows = [row for row in rows if search in " ".join(str(row.get(key, "")) for key in ("customer", "reference", "event", "organizer", "payment_reference")).lower()]
+        rows = [row for row in rows if search in " ".join(str(row.get(key, "")) for key in ("customer", "reference", "event", "organizer", "payment_reference", "registration_id", "id")).lower()]
     if kind in {"registration", "merchandise"}:
         rows = [row for row in rows if row["kind"] == kind]
     if status_filter and status_filter != "all":
@@ -1070,7 +1085,7 @@ def _settlement_collections(client: Any, table: str, event_id: str, query: dict[
     items = []
     for row in rows:
         order = row["order"]
-        items.append({"id": _text(row["registration"], "registrationId") or _text(row["lookup"], "registrationId"), "registrationId": _text(row["lookup"], "registrationId"), "providerPaymentId": _optional_text(order, "paymentId"), "totalPaidPaise": _number(order, "participantPayablePaise", 0), "platformFeePaise": _number(order, "sportpassFeePaise", 0), "organizerPayablePaise": _organizer_payable(row), "createdAt": _iso(_number(row["registration"], "createdAtEpoch", 0))})
+        items.append({"id": _text(row["registration"], "registrationId") or _text(row["lookup"], "registrationId"), "registrationId": _text(row["lookup"], "registrationId"), "registrationReference": _optional_text(row["registration"], "registrationReference") or _text(row["lookup"], "registrationId"), "providerPaymentId": _optional_text(order, "paymentId"), "totalPaidPaise": _number(order, "participantPayablePaise", 0), "platformFeePaise": _number(order, "sportpassFeePaise", 0), "organizerPayablePaise": _organizer_payable(row), "createdAt": _iso(_number(row["registration"], "createdAtEpoch", 0))})
     page = max(1, _int_query(query, "page", 1))
     start = (page - 1) * 50
     return {"total": len(items), "page": page, "items": items[start:start + 50]}
@@ -1465,6 +1480,179 @@ def _email_usage(client: Any, table: str) -> dict[str, Any]:
     return {"used": used, "warningLimit": 80, "hardLimit": 100, "status": "warning" if used >= 80 else "normal", "sent": status_counts.get("sent", 0) + status_counts.get("dispatched", 0), "pending": status_counts.get("pending", 0), "failed": status_counts.get("failed", 0), "limit": 100}
 
 
+def _unknown_notification_page(client: Any, table: str, query: dict[str, str]) -> dict[str, Any]:
+    """Return the narrow admin read model for uncertain provider outcomes.
+
+    Notification delivery remains owned by the Notifications service. Core only
+    exposes the result projection and the immutable command inputs needed for a
+    deliberate, audited retry.
+    """
+
+    rows = [
+        item
+        for item in _records(client, table)
+        if _text(item, "entityType") == "JOB_INTENT"
+        and _optional_text(item, "jobType") == "SEND_NOTIFICATION"
+        and _optional_text(item, "status") == "needs_review"
+        and (not query.get("channel") or _optional_text(item, "notificationChannel") == query["channel"])
+    ]
+    rows.sort(key=lambda item: _number(item, "createdAtEpoch", 0), reverse=True)
+    page = max(1, _int_query(query, "page", 1))
+    page_size = min(100, max(1, _int_query(query, "page_size", 25)))
+    start = (page - 1) * page_size
+    counts = {"email": 0, "whatsapp": 0}
+    for item in rows:
+        channel = _optional_text(item, "notificationChannel")
+        if channel in counts:
+            counts[channel] += 1
+    return {
+        "items": [_notification_review_view(item) for item in rows[start:start + page_size]],
+        "total": len(rows),
+        "page": page,
+        "pageSize": page_size,
+        "summary": {"email": counts["email"], "whatsapp": counts["whatsapp"]},
+    }
+
+
+def _notification_review_record(client: Any, table: str, outbox_id: str) -> dict[str, Any]:
+    item = next(
+        (
+            row
+            for row in _records(client, table)
+            if _text(row, "entityType") == "JOB_INTENT"
+            and _optional_text(row, "jobType") == "SEND_NOTIFICATION"
+            and _optional_text(row, "outboxId") == outbox_id
+        ),
+        None,
+    )
+    if not item:
+        raise ValueError("notification is not available")
+    return item
+
+
+def _notification_review_view(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _optional_text(item, "outboxId") or _text(item, "PK"),
+        "outboxId": _optional_text(item, "outboxId") or _text(item, "PK"),
+        "channel": _optional_text(item, "notificationChannel") or "unknown",
+        "purpose": _optional_text(item, "notificationPurpose") or "transactional",
+        "templateId": _optional_text(item, "notificationTemplateId") or "unknown",
+        "recipient": _mask_notification_recipient(_optional_text(item, "notificationEmail") or _optional_text(item, "notificationPhone") or _optional_text(item, "notificationRecipientRef") or "unknown"),
+        "recipientRef": _optional_text(item, "notificationRecipientRef"),
+        "eventId": _optional_text(item, "eventId"),
+        "registrationId": _optional_text(item, "registrationId"),
+        "registrationReference": _optional_text(item, "registrationReference"),
+        "orderId": _optional_text(item, "orderId"),
+        "status": _optional_text(item, "status") or "unknown",
+        "reason": _optional_text(item, "notificationResultReason") or _optional_text(item, "notificationSuppressionReason"),
+        "resultEventType": _optional_text(item, "notificationResultEventType"),
+        "createdAt": _iso(_number(item, "createdAtEpoch", 0)),
+        "completedAt": _iso(_number(item, "notificationCompletedAtEpoch", 0)),
+        "attempts": _number(item, "attempts", 0),
+        "retryOutboxId": _optional_text(item, "notificationRetryOutboxId"),
+        "retryOfOutboxId": _optional_text(item, "adminRetryOfOutboxId"),
+        "retryRequestedBy": _optional_text(item, "notificationRetryRequestedBy") or _optional_text(item, "adminRetryActor"),
+        "retryRequestedAt": _iso(_number(item, "notificationRetryRequestedAtEpoch", 0)) or _iso(_number(item, "adminRetryRequestedAtEpoch", 0)),
+    }
+
+
+def _mask_notification_recipient(value: str) -> str:
+    if "@" in value:
+        local, domain = value.split("@", 1)
+        return f"{local[:1]}•••@{domain}" if local else f"•••@{domain}"
+    if value.startswith("+") and len(value) >= 8:
+        return f"{value[:3]}••••{value[-2:]}"
+    return value[:2] + "•••" if len(value) > 2 else "•••"
+
+
+def _retry_unknown_notification(client: Any, table: str, outbox_id: str, body: dict[str, Any], actor: str) -> dict[str, Any]:
+    if set(body) != {"reason", "idempotency_key"}:
+        raise ValueError("retry requires reason and idempotency_key")
+    reason = _bounded(body.get("reason"), "reason", 3, 1000)
+    idempotency_key = _bounded(body.get("idempotency_key"), "idempotency_key", 8, 160)
+    existing = next(
+        (
+            item
+            for item in _records(client, table)
+            if _text(item, "entityType") == "JOB_INTENT"
+            and _optional_text(item, "adminRetryIdempotencyKey") == idempotency_key
+        ),
+        None,
+    )
+    if existing:
+        return {"status": "already_queued", "notification": _notification_review_view(existing)}
+
+    source = _notification_review_record(client, table, outbox_id)
+    if _optional_text(source, "status") != "needs_review":
+        raise ValueError("only notifications marked needs_review can be retried")
+    source_pk = _optional_text(source, "PK")
+    source_sk = _optional_text(source, "SK")
+    source_org = _optional_text(source, "orgId")
+    source_dedupe = _optional_text(source, "notificationDedupeKey")
+    if not source_pk or not source_sk or not source_org or not source_dedupe:
+        raise ValueError("notification does not contain a complete retry contract")
+
+    now = int(time.time())
+    retry_token = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:16]
+    retry_id = uuid.uuid4().hex[:16]
+    retry_outbox_id = f"{outbox_id[:120]}-retry-{retry_id}"
+    retry_item = dict(source)
+    retry_item.update({
+        "PK": {"S": f"ORG#{source_org}#OUTBOX#{retry_outbox_id}"},
+        "SK": {"S": "META"},
+        "outboxId": {"S": retry_outbox_id},
+        "status": {"S": "pending"},
+        "attempts": {"N": "0"},
+        "availableAtEpoch": {"N": str(now)},
+        "createdAtEpoch": {"N": str(now)},
+        "notificationDedupeKey": {"S": f"{source_dedupe}:manual-retry:{retry_token}"},
+        "adminRetryOfOutboxId": {"S": outbox_id},
+        "adminRetryActor": {"S": actor},
+        "adminRetryReason": {"S": reason},
+        "adminRetryIdempotencyKey": {"S": idempotency_key},
+        "adminRetryRequestedAtEpoch": {"N": str(now)},
+    })
+    for field in ("dispatchedAtEpoch", "notificationProviderMessageId", "notificationResultEventType", "notificationCompletedAtEpoch", "notificationResultReason", "notificationSuppressionReason", "notificationRetryOutboxId", "notificationRetryRequestedBy", "notificationRetryRequestedAtEpoch"):
+        retry_item.pop(field, None)
+    try:
+        client.transact_write_items(
+            TransactItems=[
+                {"Put": {"TableName": table, "Item": retry_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+                {"Update": {"TableName": table, "Key": {"PK": {"S": source_pk}, "SK": {"S": source_sk}}, "UpdateExpression": "SET notificationRetryOutboxId = :retry, notificationRetryRequestedBy = :actor, notificationRetryRequestedAtEpoch = :now, notificationRetryReason = :reason", "ConditionExpression": "#status = :unknown AND attribute_not_exists(notificationRetryOutboxId)", "ExpressionAttributeNames": {"#status": "status"}, "ExpressionAttributeValues": {":unknown": {"S": "needs_review"}, ":retry": {"S": retry_outbox_id}, ":actor": {"S": actor}, ":now": {"N": str(now)}, ":reason": {"S": reason}}}},
+            ]
+        )
+    except Exception as error:
+        if _aws_error_code(error) == "TransactionCanceledException":
+            raise ValueError("notification was already retried; review the retry item") from error
+        raise
+    return {"status": "queued", "notification": _notification_review_view(retry_item)}
+
+
+def _reconcile_unknown_notification(client: Any, table: str, outbox_id: str, body: dict[str, Any], actor: str) -> dict[str, Any]:
+    if set(body) != {"status", "reason"}:
+        raise ValueError("reconciliation requires status and reason")
+    status = body.get("status")
+    if status not in {"sent", "failed", "suppressed"}:
+        raise ValueError("status must be sent, failed, or suppressed")
+    reason = _bounded(body.get("reason"), "reason", 3, 1000)
+    item = _notification_review_record(client, table, outbox_id)
+    if _optional_text(item, "status") != "needs_review":
+        raise ValueError("only notifications marked needs_review can be reconciled")
+    key = {"PK": _optional_text(item, "PK") or "", "SK": _optional_text(item, "SK") or ""}
+    now = int(time.time())
+    client.update_item(
+        TableName=table,
+        Key=_typed_key(key),
+        UpdateExpression="SET #status = :status, notificationResultEventType = :event, notificationResultReason = :reason, notificationCompletedAtEpoch = :now, notificationReconciledBy = :actor",
+        ConditionExpression="#status = :unknown",
+        ExpressionAttributeNames={"#status": "status"},
+        ExpressionAttributeValues={":status": {"S": status}, ":event": {"S": "AdminReconciled"}, ":reason": {"S": reason}, ":now": {"N": str(now)}, ":actor": {"S": actor}, ":unknown": {"S": "needs_review"}},
+    )
+    updated = dict(item)
+    updated.update({"status": {"S": status}, "notificationResultEventType": {"S": "AdminReconciled"}, "notificationResultReason": {"S": reason}, "notificationCompletedAtEpoch": {"N": str(now)}, "notificationReconciledBy": {"S": actor}})
+    return {"status": "reconciled", "notification": _notification_review_view(updated)}
+
+
 def _security_records(client: Any, table: str) -> list[dict[str, Any]]:
     return [item for item in _records(client, table) if _text(item, "entityType") in {"SECURITY_EVENT", "REQUEST_LOG"}]
 
@@ -1749,6 +1937,7 @@ def _refund_view(client: Any, table: str, item: dict[str, Any]) -> dict[str, Any
         "refundUtr": _optional_text(item, "refundUtr"),
         "providerRefundId": _optional_text(item, "providerRefundId"),
         "providerRefundStatus": _optional_text(item, "providerRefundStatus") or raw_status,
+        "organizerDecision": _optional_text(item, "organizerDecision"),
         "requestedAt": _iso(_number(item, "createdAtEpoch", 0)),
         "reviewedAt": _iso(_number(item, "reviewedAtEpoch", 0)),
         "refundedAt": _iso(_number(item, "refundedAtEpoch", 0)),
@@ -1756,7 +1945,7 @@ def _refund_view(client: Any, table: str, item: dict[str, Any]) -> dict[str, Any
         "event": {"id": _optional_text(event, "eventId") or _optional_text(item, "eventId") or "", "name": event_name},
         "participant": {"id": _optional_text(context["lookup"], "participantId"), "name": participant_name, "email": participant_email, "phone": participant_phone},
         "organization": {"id": context["organizationId"], "name": _optional_text(organization, "name") or context["organizationId"] or "Organization"},
-        "registration": {"id": registration_id, "registrationReference": registration_id, "ticket": {"name": _optional_text(context["ticket"], "name") or _optional_text(order, "ticketId") or "Registration"}} if registration_id else None,
+        "registration": {"id": registration_id, "registrationReference": _optional_text(context["lookup"], "registrationReference") or _optional_text(order, "registrationReference") or display_registration_reference(registration_id), "ticket": {"name": _optional_text(context["ticket"], "name") or _optional_text(order, "ticketId") or "Registration"}} if registration_id else None,
     }
 
 
@@ -1768,12 +1957,12 @@ def _cashfree_refund_action(
     actor: str,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run an admin Cashfree refund action through the shared payment queue.
+    """Read or record an admin Cashfree refund action without provider calls.
 
-    The admin console must not call Cashfree directly.  Core owns the product
-    refund record, while the payment service owns provider credentials and the
-    captured-balance reservation.  The queue command is deterministic so a
-    timeout or operator retry cannot create a second refund.
+    Core owns the product refund record. The admin completes the money movement
+    in Cashfree Dashboard, then this endpoint creates a deterministic evidence
+    command for Payments; a timeout or operator retry cannot create a second
+    local refund.
     """
 
     item = next((row for row in _refund_records(client, table) if _optional_text(row, "refundId") == refund_id), None)
@@ -1794,97 +1983,167 @@ def _cashfree_refund_action(
         # useful without claiming that a provider query was performed here.
         return _refund_view(client, table, item)
     if action == "link":
-        value = (body or {}).get("provider_refund_id")
-        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]{1,200}", value.strip()):
-            raise ValueError("provider_refund_id is invalid")
-        provider_refund_id = value.strip()
-        duplicate = next(
-            (
-                row
-                for row in _refund_records(client, table)
-                if _optional_text(row, "refundId") != refund_id
-                and _optional_text(row, "providerRefundId") == provider_refund_id
-            ),
-            None,
+        return _record_manual_cashfree_refund(
+            client,
+            table,
+            item,
+            refund_id=refund_id,
+            organization_id=organization_id,
+            order_id=order_id,
+            actor=actor,
+            body=body or {},
         )
-        if duplicate:
-            raise ValueError("provider refund ID is already linked to another refund")
-        if _refund_status_label(_optional_text(item, "status")) != "APPROVED":
-            raise ValueError("only an approved Cashfree refund can be linked")
-        client.update_item(
-            TableName=table,
-            Key=_typed_key(refund_meta_key(organization_id, order_id, refund_id)),
-            UpdateExpression="SET providerRefundId = :providerRefundId, providerRefundStatus = :status, reviewedAtEpoch = :now",
-            ConditionExpression="#status = :approved",
-            ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues={
-                ":providerRefundId": {"S": provider_refund_id},
-                ":status": {"S": "MANUAL_LINKED"},
-                ":approved": {"S": "approved"},
-                ":now": {"N": str(int(time.time()))},
-            },
-        )
-        updated = dict(item)
-        updated.update({"providerRefundId": {"S": provider_refund_id}, "providerRefundStatus": {"S": "MANUAL_LINKED"}, "reviewedAtEpoch": {"N": str(int(time.time()))}})
-        return _refund_view(client, table, updated)
-    if action != "process":
-        raise ValueError("Cashfree refund action is invalid")
-    if _refund_status_label(_optional_text(item, "status")) != "APPROVED":
-        raise ValueError("only an approved Cashfree refund can be processed")
-    if _optional_text(item, "providerRefundId"):
-        return _refund_view(client, table, item)
-    amount_paise = _number(item, "approvedAmountPaise", _number(item, "amountPaise", 0))
-    currency = _optional_text(item, "currency") or _optional_text(order, "currency") or "INR"
-    if amount_paise <= 0 or currency != "INR":
-        raise ValueError("Cashfree refund amount or currency is invalid")
-    idempotency_key = f"admin-refund-{hashlib.sha256(refund_id.encode('utf-8')).hexdigest()[:48]}"
-    payload = {"orderId": order_id, "refundId": refund_id, "amountPaise": amount_paise, "currency": currency, "reason": _optional_text(item, "reason") or "Admin-approved refund"}
-    payload_digest = hashlib.sha256(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()
-    now = int(time.time())
-    envelope = {
-        "schema_version": 1,
-        "message_id": f"sportpass-admin-refund-{refund_id}",
-        "product_id": "sportpass",
-        "tenant_id": organization_id,
-        "correlation_id": order_id,
-        "causation_id": f"admin:{actor}:{refund_id}",
-        "occurred_at_epoch": now,
-        "idempotency_key": idempotency_key,
-        "payload_digest": payload_digest,
-        "payload": payload,
-    }
-    command = {
-        "payment_id": payment_id,
-        "product_order_id": order_id,
-        "refund_id": refund_id,
-        "amount_paise": amount_paise,
-        "currency": currency,
-        "idempotency_key": idempotency_key,
-        "payload_digest": payload_digest,
-        "reason": payload["reason"],
-    }
-    import boto3
+    if action == "process":
+        raise ValueError("automatic Cashfree refunds are disabled; record a successful Dashboard refund instead")
+    raise ValueError("Cashfree refund action is invalid")
 
-    boto3.client("sqs").send_message(
-        QueueUrl=_required_environment("PAYMENT_COMMAND_QUEUE_URL"),
-        MessageBody=json.dumps({"command_type": "RequestRefund", "envelope": envelope, "command": command}, separators=(",", ":")),
+
+def _record_manual_cashfree_refund(
+    client: Any,
+    table: str,
+    item: dict[str, Any],
+    *,
+    refund_id: str,
+    organization_id: str,
+    order_id: str,
+    actor: str,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """Record a successful Cashfree Dashboard refund for Payments to verify.
+
+    This path never calls Cashfree. It creates a durable Core outbox command;
+    the Payments service records provider evidence and emits the normal
+    RefundConfirmed event, so the Core ledger is updated exactly once.
+    """
+
+    provider_refund_id = body.get("provider_refund_id")
+    if not isinstance(provider_refund_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", provider_refund_id.strip()):
+        raise ValueError("provider_refund_id is invalid")
+    provider_refund_id = provider_refund_id.strip()
+    refund_utr = body.get("refund_utr")
+    if refund_utr is not None and (not isinstance(refund_utr, str) or len(refund_utr.strip()) > 160):
+        raise ValueError("refund_utr is invalid")
+    refund_utr = refund_utr.strip() if isinstance(refund_utr, str) else ""
+
+    raw_status = _optional_text(item, "status")
+    existing_provider_refund_id = _optional_text(item, "providerRefundId")
+    if existing_provider_refund_id:
+        if existing_provider_refund_id != provider_refund_id:
+            raise ValueError("a different provider refund ID is already recorded")
+        if raw_status in {"pending", "confirmed"}:
+            return _refund_view(client, table, item)
+    organizer_decision = _optional_text(item, "organizerDecision")
+    if raw_status not in {"approved", "needs_review"}:
+        raise ValueError("organizer approval is required before recording a Cashfree refund")
+    if raw_status == "approved" and organizer_decision not in {None, "approved"}:
+        raise ValueError("organizer approval is required before recording a Cashfree refund")
+    if raw_status == "needs_review" and organizer_decision != "approved":
+        raise ValueError("organizer approval is required before recording a Cashfree refund")
+    duplicate = next(
+        (
+            row
+            for row in _refund_records(client, table)
+            if _optional_text(row, "refundId") != refund_id
+            and _optional_text(row, "providerRefundId") == provider_refund_id
+        ),
+        None,
     )
-    client.update_item(
-        TableName=table,
-        Key=_typed_key(refund_meta_key(organization_id, order_id, refund_id)),
-        UpdateExpression="SET #status = :pending, providerRefundStatus = :providerStatus, reviewedAtEpoch = :now",
-        ConditionExpression="#status = :approved AND (attribute_not_exists(providerRefundId) OR providerRefundId = :empty)",
-        ExpressionAttributeNames={"#status": "status"},
-        ExpressionAttributeValues={
-            ":pending": {"S": "pending"},
-            ":providerStatus": {"S": "SUBMITTED"},
-            ":approved": {"S": "approved"},
-            ":empty": {"S": ""},
-            ":now": {"N": str(now)},
-        },
+    if duplicate:
+        raise ValueError("provider refund ID is already linked to another refund")
+
+    amount_paise = _number(item, "approvedAmountPaise", _number(item, "amountPaise", 0))
+    currency = _optional_text(item, "currency") or "INR"
+    payment_id = _optional_text(item, "paymentId")
+    reason = _optional_text(item, "reason") or "Admin-recorded Cashfree refund"
+    if amount_paise <= 0 or currency != "INR" or not payment_id:
+        raise ValueError("Cashfree refund evidence is incomplete")
+
+    now = int(time.time())
+    digest = hashlib.sha256(
+        json.dumps(
+            [refund_id, provider_refund_id, payment_id, order_id, amount_paise, currency],
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    idempotency_key = f"manual-refund-{digest[:48]}"
+    outbox_id = f"manual-refund-{digest[:32]}"
+    refund_key = refund_meta_key(organization_id, order_id, refund_id)
+    outbox_key = {"PK": f"ORG#{organization_id}#OUTBOX#{outbox_id}", "SK": "META"}
+    refund_update_values = {
+        ":pending": {"S": "pending"},
+        ":providerRefundId": {"S": provider_refund_id},
+        ":providerStatus": {"S": "MANUAL_SUBMITTED"},
+        ":utr": {"S": refund_utr},
+        ":actor": {"S": actor},
+        ":now": {"N": str(now)},
+        ":approved": {"S": "approved"},
+        ":needsReview": {"S": "needs_review"},
+        ":approvedDecision": {"S": "approved"},
+        ":empty": {"S": ""},
+    }
+    outbox_item = {
+        "PK": {"S": outbox_key["PK"]},
+        "SK": {"S": outbox_key["SK"]},
+        "entityType": {"S": "JOB_INTENT"},
+        "schemaVersion": {"N": "1"},
+        "jobType": {"S": "RECORD_MANUAL_REFUND"},
+        "aggregateType": {"S": "ORDER"},
+        "aggregateId": {"S": order_id},
+        "outboxId": {"S": outbox_id},
+        "orgId": {"S": organization_id},
+        "eventId": {"S": _optional_text(item, "eventId") or ""},
+        "registrationId": {"S": _optional_text(item, "registrationId") or ""},
+        "paymentId": {"S": payment_id},
+        "refundId": {"S": refund_id},
+        "amountPaise": {"N": str(amount_paise)},
+        "currency": {"S": currency},
+        "reason": {"S": reason},
+        "providerRefundId": {"S": provider_refund_id},
+        "manualRefundIdempotencyKey": {"S": idempotency_key},
+        "manualRefundPayloadDigest": {"S": digest},
+        "status": {"S": "pending"},
+        "attempts": {"N": "0"},
+        "availableAtEpoch": {"N": str(now)},
+        "createdAtEpoch": {"N": str(now)},
+    }
+    client.transact_write_items(
+        TransactItems=[
+            {
+                "Update": {
+                    "TableName": table,
+                    "Key": _typed_key(refund_key),
+                    "UpdateExpression": (
+                        "SET #status = :pending, providerRefundId = :providerRefundId, "
+                        "providerRefundStatus = :providerStatus, refundUtr = :utr, "
+                        "reviewedBy = :actor, reviewedAtEpoch = :now"
+                    ),
+                    "ConditionExpression": (
+                        "(#status = :approved OR (#status = :needsReview AND organizerDecision = :approvedDecision)) AND "
+                        "(attribute_not_exists(providerRefundId) OR providerRefundId = :empty OR providerRefundId = :providerRefundId)"
+                    ),
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": refund_update_values,
+                }
+            },
+            {
+                "Put": {
+                    "TableName": table,
+                    "Item": outbox_item,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
+        ]
     )
     updated = dict(item)
-    updated.update({"status": {"S": "pending"}, "providerRefundStatus": {"S": "SUBMITTED"}, "reviewedAtEpoch": {"N": str(now)}})
+    updated.update({
+        "status": {"S": "pending"},
+        "providerRefundId": {"S": provider_refund_id},
+        "providerRefundStatus": {"S": "MANUAL_SUBMITTED"},
+        "refundUtr": {"S": refund_utr},
+        "organizerDecision": {"S": organizer_decision or "approved"},
+        "reviewedBy": {"S": actor},
+        "reviewedAtEpoch": {"N": str(now)},
+    })
     return _refund_view(client, table, updated)
 
 
@@ -2115,7 +2374,7 @@ def _ledger_entry(row: dict[str, Any]) -> dict[str, Any]:
     status = row.get("status", "awaiting")
     amount = int(row.get("amount", 0) or 0)
     return {
-        "registration_id": row.get("reference") or row.get("id"),
+        "registration_id": row.get("registration_id"),
         "registration_reference": row.get("reference"),
         "registration_status": "confirmed" if status == "successful" else "pending_payment",
         "participant_name": row.get("customer") or "Participant",
@@ -2435,6 +2694,7 @@ def _event_delete_keys(
             or pk.startswith(f"WAITLIST#OFFER#") and event_owned
             or pk.startswith(f"ORG#{organization_id}#REG#") and item_registration_id in registration_ids
             or pk.startswith(f"UNIQUE#REGISTRATION#") and item_registration_id in registration_ids
+            or pk.startswith("UNIQUE#REGISTRATION_REFERENCE#") and item_registration_id in registration_ids and _optional_text(item, "orgId") == organization_id
             or pk.startswith(f"ORG#{organization_id}#ORDER#") and item_order_id in order_ids
             or pk.startswith(f"ORG#{organization_id}#EVENT#{event_id}#")
             or pk.startswith("UNIQUE#TICKET#") and item_ticket_id in ticket_ids
@@ -2491,6 +2751,10 @@ def _route(event: dict[str, Any]) -> str:
             return f"GET {path}"
     if method == "POST" and isinstance(path, str) and path.startswith("/admin/events/") and path.endswith("/feature-override"):
         return "POST /admin/events/{eventId}/feature-override"
+    if method == "POST" and isinstance(path, str) and path.startswith("/admin/notifications/") and path.endswith("/retry"):
+        return "POST /admin/notifications/{outboxId}/retry"
+    if method == "POST" and isinstance(path, str) and path.startswith("/admin/notifications/") and path.endswith("/reconcile"):
+        return "POST /admin/notifications/{outboxId}/reconcile"
     if isinstance(method, str) and isinstance(path, str) and path.startswith("/admin/"):
         return f"{method} {path}"
     raise ValueError("request route is not supported")
@@ -2681,7 +2945,6 @@ def _paid_verification_notification_action(
         variables={
             "applicant_name": _optional_text(profile, "responsiblePerson") or _optional_text(profile, "name") or "Organizer",
             "organization_name": _optional_text(profile, "name") or "Organization",
-            "organization_id": organization_id,
             "details": details,
             "setup_url": organizer_setup_url(),
         },
@@ -2850,6 +3113,7 @@ def _path_value(event: dict[str, Any], name: str) -> str:
         "applicationId": ("organizer-applications",),
         "refundId": ("refunds",),
         "settlementId": ("settlements",),
+        "outboxId": ("notifications",),
     }
     candidates = anchors.get(name, ())
     if isinstance(path, str) and candidates:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.reference_ids import display_registration_reference
+
 
 def build_ticket_intent(
     *,
@@ -13,6 +15,7 @@ def build_ticket_intent(
     order_id: str,
     outbox_id: str,
     now_epoch: int,
+    registration_reference: str | None = None,
 ) -> dict[str, Any]:
     item = {
         "PK": {"S": f"ORG#{org_id}#OUTBOX#{outbox_id}"},
@@ -26,6 +29,7 @@ def build_ticket_intent(
         "orgId": {"S": org_id},
         "eventId": {"S": event_id},
         "registrationId": {"S": registration_id},
+        "registrationReference": {"S": display_registration_reference(registration_id, registration_reference)},
         "orderId": {"S": order_id},
         "status": {"S": "pending"},
         "attempts": {"N": "0"},

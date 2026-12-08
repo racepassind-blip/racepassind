@@ -12,6 +12,7 @@ from backend.integration.ticket_intent import build_ticket_intent
 from backend.persistence.keys import (
     event_inventory_key,
     order_meta_key,
+    organization_profile_key,
     payment_event_key,
     refund_meta_key,
     registration_meta_key,
@@ -283,6 +284,7 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
     if event_inventory is None or ticket_inventory is None or registration is None:
         raise RuntimeError("payment event product records are not available yet")
     ticket_put = build_ticket_intent(
+        registration_reference=_optional_text(registration, "registrationReference"),
         org_id=org_id,
         event_id=event_id,
         registration_id=registration_id,
@@ -368,7 +370,8 @@ def _apply_refund(client: Any, table_name: str, message: dict[str, Any], order: 
     refund = _get(client, table_name, refund_meta_key(org_id, order_id, refund_id))
     if refund is None:
         raise PaymentEventReview("payment refund does not have a local reservation")
-    if amount != _number(refund, "amountPaise") or _text(message, "currency") != _text(refund, "currency"):
+    expected_amount = _number(refund, "approvedAmountPaise" if "approvedAmountPaise" in refund else "amountPaise")
+    if amount != expected_amount or _text(message, "currency") != _text(refund, "currency"):
         raise PaymentEventReview("refund amount does not match the local reservation")
     registration_id = _text(refund, "registrationId")
     registration = _get(client, table_name, registration_meta_key(org_id, registration_id))
@@ -384,6 +387,7 @@ def _apply_refund(client: Any, table_name: str, message: dict[str, Any], order: 
     money_transition = "confirm" if status == "confirmed" else "release" if status == "failed" else None
     notification_template = "refund.confirmed" if status == "confirmed" else "refund.failed"
     notification_variables = {
+        "registration_reference": _optional_text(registration, "registrationReference") or registration_id,
         "event_name": _text(order, "eventName"),
         "participant_name": _text(participant, "fullName"),
         "order_id": order_id,
@@ -405,46 +409,82 @@ def _apply_refund(client: Any, table_name: str, message: dict[str, Any], order: 
         dedupe_key=f"refund-{refund_id}-{status}",
         now_epoch=int(time.time()),
     )
+    organizer_notification_put = None
+    organization = _get(client, table_name, organization_profile_key(org_id))
+    organizer_email = _optional_text(organization or {}, "email")
+    if organizer_email:
+        organizer_status = "CONFIRMED" if status == "confirmed" else status.upper()
+        organizer_notification_put = build_notification_intent(
+            org_id=org_id,
+            event_id=_text(order, "eventId"),
+            registration_id=registration_id,
+            order_id=order_id,
+            outbox_id=f"refund-organizer-notification-{refund_id}-{status}",
+            recipient_ref=org_id,
+            email=organizer_email,
+            phone=_optional_text(organization or {}, "phone"),
+            template_id="organizer.refund.confirmed" if status == "confirmed" else "organizer.refund.failed",
+            variables={
+                "registration_reference": _optional_text(registration, "registrationReference") or registration_id,
+                "event_name": _text(order, "eventName"),
+                "organizer_name": _optional_text(organization or {}, "responsiblePerson")
+                or _optional_text(organization or {}, "name")
+                or "Organizer",
+                "participant_name": _text(participant, "fullName"),
+                "order_id": order_id,
+                "refund_amount_display": format_paise(amount),
+                **({"refund_status": organizer_status} if status != "confirmed" else {}),
+            },
+            dedupe_key=f"refund-organizer-{refund_id}-{status}",
+            now_epoch=int(time.time()),
+        )
+    actions: list[dict[str, Any]] = [
+        _update_order(
+            table_name,
+            order,
+            message,
+            status=_optional_text(order, "status") or "awaiting_payment",
+            payment_status=_optional_text(order, "paymentStatus") or "pending",
+            extra={
+                "refundStatus": status,
+                "refundId": refund_id,
+                "refundAmountPaise": amount,
+            },
+            allow_captured=True,
+            money_transition=money_transition,
+        ),
+        {
+            "Update": {
+                "TableName": table_name,
+                "Key": refund_meta_key(org_id, order_id, refund_id),
+                "UpdateExpression": (
+                    "SET #status = :status, providerRefundId = :providerRefundId, "
+                    "providerRefundStatus = :providerStatus, updatedAtEpoch = :now"
+                ),
+                "ConditionExpression": "#status IN (:requested, :pending, :approved, :needsReview)",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {
+                    ":status": {"S": status},
+                    ":providerRefundId": {"S": _optional_text(message, "provider_refund_id") or ""},
+                    ":providerStatus": {"S": status.upper()},
+                    ":now": {"N": str(int(time.time()))},
+                    ":requested": {"S": "requested"},
+                    ":pending": {"S": "pending"},
+                    ":approved": {"S": "approved"},
+                    ":needsReview": {"S": "needs_review"},
+                },
+            }
+        },
+        notification_put,
+    ]
+    if organizer_notification_put is not None:
+        actions.append(organizer_notification_put)
+    for action in actions:
+        if "Put" in action and action["Put"]["TableName"] == "__CORE_TABLE_NAME__":
+            action["Put"]["TableName"] = table_name
     _transact(
         client,
-        [
-            _update_order(
-                table_name,
-                order,
-                message,
-                status=_optional_text(order, "status") or "awaiting_payment",
-                payment_status=_optional_text(order, "paymentStatus") or "pending",
-                extra={
-                    "refundStatus": status,
-                    "refundId": refund_id,
-                    "refundAmountPaise": amount,
-                },
-                allow_captured=True,
-                money_transition=money_transition,
-            ),
-            {
-                "Update": {
-                    "TableName": table_name,
-                    "Key": refund_meta_key(org_id, order_id, refund_id),
-                    "UpdateExpression": (
-                        "SET #status = :status, providerRefundId = :providerRefundId, "
-                        "updatedAtEpoch = :now"
-                    ),
-                    "ConditionExpression": "#status IN (:requested, :pending, :needsReview)",
-                    "ExpressionAttributeNames": {"#status": "status"},
-                    "ExpressionAttributeValues": {
-                        ":status": {"S": status},
-                        ":providerRefundId": {"S": _optional_text(message, "provider_refund_id") or ""},
-                        ":now": {"N": str(int(time.time()))},
-                        ":requested": {"S": "requested"},
-                        ":pending": {"S": "pending"},
-                        ":needsReview": {"S": "needs_review"},
-                    },
-                }
-            },
-            notification_put,
-            _receipt_put(table_name, message, "processed"),
-        ],
+        actions + [_receipt_put(table_name, message, "processed")],
     )
 
 

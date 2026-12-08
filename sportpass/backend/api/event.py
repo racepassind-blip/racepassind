@@ -30,7 +30,10 @@ from backend.persistence.checkpoint_service import (
 )
 from backend.persistence.organizer_dashboard_service import get_organizer_event_dashboard
 from backend.persistence.registration_roster_service import list_event_registrations
+from backend.reference_ids import display_registration_reference
 from backend.persistence.organization_service import list_user_organizations
+from toolkit.cache import CachePolicy, validate_query_keys
+from toolkit.responses import json_response
 
 
 def _authenticated(event: dict[str, Any]):
@@ -473,18 +476,28 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if route == "GET /events/{eventId}":
             import boto3
 
+            validate_query_keys(event.get("queryStringParameters"), set())
+            dynamodb = boto3.client("dynamodb")
             view = get_public_event(
-                boto3.client("dynamodb"),
+                dynamodb,
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 event_id=_path_value(event, "eventId"),
             )
-            return _response(200, _public_view(view), request_id)
+            return _response(
+                200,
+                _public_view(view, s3_client=boto3.client("s3")),
+                request_id,
+                cache_policy=CachePolicy.public_projection(),
+                if_none_match=_optional_header(event, "if-none-match"),
+            )
 
         if route == "GET /events":
             import boto3
 
+            validate_query_keys(event.get("queryStringParameters"), {"limit", "cursor"})
+            dynamodb = boto3.client("dynamodb")
             page = list_public_events(
-                boto3.client("dynamodb"),
+                dynamodb,
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 limit=_query_limit(event),
                 start_key=_decode_cursor(_query_value(event, "cursor")),
@@ -497,6 +510,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "nextCursor": _encode_cursor(page.next_key),
                 },
                 request_id,
+                cache_policy=CachePolicy.public_projection(),
+                if_none_match=_optional_header(event, "if-none-match"),
             )
 
         if route in {
@@ -566,7 +581,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if route == "GET /organizer/events/{eventId}/allocations/summary":
                 return _response(200, _allocation_summary(rows), request_id)
             if route == "GET /organizer/events/{eventId}/allocations/history":
-                return _response(200, allocations["history"], request_id)
+                history = [
+                    {
+                        **entry,
+                        "registration_reference": next((row.get("registration_reference") for row in rows if row["id"] == entry.get("registration_id")), None) or entry.get("registration_reference") or (
+                            display_registration_reference(entry["registration_id"])
+                            if isinstance(entry.get("registration_id"), str)
+                            else None
+                        ),
+                    }
+                    for entry in allocations["history"]
+                ]
+                return _response(200, history, request_id)
             if route == "GET /organizer/events/{eventId}/allocations/sport-config":
                 return _response(200, _allocation_config(compatibility), request_id)
             if route == "POST /organizer/events/{eventId}/allocations/batch":
@@ -651,8 +677,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if number in used:
                 raise EventConflict("allocation number is already assigned")
             previous = allocations["items"].get(registration_id, {})
+            registration_reference = next(row["registration_reference"] for row in rows if row["id"] == registration_id)
             allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else None, "updatedAt": _iso_timestamp(int(__import__("time").time()))}
-            allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_id, "old_number": previous.get("allocationNumber") if isinstance(previous, dict) else None, "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": _iso_timestamp(int(__import__("time").time()))})
+            allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": previous.get("allocationNumber") if isinstance(previous, dict) else None, "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": _iso_timestamp(int(__import__("time").time()))})
             _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"allocations": allocations})
             updated = next(row for row in _allocation_views(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations) if row["id"] == registration_id)
             return _response(200, updated, request_id)
@@ -1862,7 +1889,7 @@ def _checkin_matrix(client: Any, *, organization_id: str, event_id: str) -> dict
         timeline = sorted(scans.values(), key=lambda scan: scan.get("scannedAt") or "")
         items.append({
             "registrationId": registration_id,
-            "registrationReference": registration_id,
+            "registrationReference": row.get("registrationReference") or registration_id,
             "participantName": participant.get("fullName") or "Participant",
             "participantNames": [participant.get("fullName") or "Participant"],
             "participantCount": 1,
@@ -1915,7 +1942,7 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
         saved = allocations["items"].get(row["registrationId"], {})
         result.append({
             "id": row["registrationId"],
-            "registration_reference": row["registrationId"],
+            "registration_reference": row.get("registrationReference") or display_registration_reference(row["registrationId"]),
             "status": "confirmed",
             "participant_name": row["participantName"],
             "participant_email": row.get("participantEmail"),
@@ -1965,7 +1992,8 @@ def _allocation_history_rows(
         number = assignment.get("allocation_number", assignment.get("allocationNumber"))
         if not isinstance(number, int):
             continue
-        history.append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_id, "old_number": previous_numbers.get(registration_id), "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now})
+        registration = next((row for row in rows if row.get("id") == registration_id), None)
+        history.append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": (registration or {}).get("registration_reference") or display_registration_reference(registration_id), "old_number": previous_numbers.get(registration_id), "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now})
     return history
 
 
@@ -2020,6 +2048,7 @@ def _race_registration_view(row: dict[str, Any], compatibility: dict[str, Any]) 
     category = _category_for_ticket(compatibility, row.get("ticketId"))
     return {
         "registrationId": row.get("registrationId"),
+        "registrationReference": row.get("registrationReference") or (display_registration_reference(row["registrationId"]) if isinstance(row.get("registrationId"), str) else None),
         "participantId": row.get("participantId") if isinstance(row.get("participantId"), str) else row.get("registrationId"),
         "participantName": participant.get("fullName") or row.get("registrationId"),
         "participantEmail": participant.get("email"),
@@ -2199,7 +2228,7 @@ def _competition_entries(client: Any, *, organization_id: str, event_id: str, ca
         participant_id = row.get("participantId") if isinstance(row.get("participantId"), str) else registration_id
         entries.append({
             "registrationId": registration_id,
-            "registrationReference": registration_id,
+            "registrationReference": row.get("registrationReference") or registration_id,
             "participantName": name,
             "participantNames": [name],
             "members": [{"regParticipantId": participant_id, "name": name}],
@@ -2699,6 +2728,16 @@ def _banner_upload(event: dict[str, Any]) -> tuple[str, str, bytes]:
     raise ValueError("A banner image is required")
 
 
+def _optional_header(event: dict[str, Any], name: str) -> str | None:
+    headers = event.get("headers")
+    if not isinstance(headers, dict):
+        return None
+    for key, value in headers.items():
+        if isinstance(key, str) and key.lower() == name.lower() and isinstance(value, str):
+            return value[:128]
+    return None
+
+
 def _bounded_text(value: Any, name: str, minimum: int, maximum: int) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{name} must be a string")
@@ -2796,17 +2835,21 @@ def _safe_route(event: dict[str, Any]) -> str:
         return "unknown"
 
 
-def _response(status_code: int, body: dict[str, Any], request_id: str) -> dict[str, Any]:
-    return {
-        "statusCode": status_code,
-        "headers": {
-            "content-type": "application/json",
-            "cache-control": "private, no-store",
-            "x-content-type-options": "nosniff",
-            "x-request-id": request_id,
-        },
-        "body": json.dumps(body, separators=(",", ":")),
-    }
+def _response(
+    status_code: int,
+    body: dict[str, Any],
+    request_id: str,
+    *,
+    cache_policy: CachePolicy | None = None,
+    if_none_match: str | None = None,
+) -> dict[str, Any]:
+    return json_response(
+        status_code,
+        body,
+        request_id=request_id,
+        cache_policy=cache_policy,
+        if_none_match=if_none_match,
+    )
 
 
 def _request_id(event: dict[str, Any], context: Any) -> str:

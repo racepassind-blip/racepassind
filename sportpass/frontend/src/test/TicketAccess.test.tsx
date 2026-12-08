@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import TicketAccess from "@/pages/TicketAccess";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiRequest } from "@/lib/api";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: vi.fn() }));
 vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -16,6 +17,16 @@ afterEach(() => {
 });
 
 describe("TicketAccess", () => {
+  it("displays the saved short reference while exchanging the canonical ticket ID", async () => {
+    vi.mocked(useAuth).mockReturnValue({ isInitialized: true, isParticipant: false } as ReturnType<typeof useAuth>);
+    window.history.replaceState(null, "", "/ticket/canonical-registration#access_token=test-token");
+    vi.mocked(apiRequest).mockResolvedValue({ registrationId: "canonical-registration", registrationReference: "SP-ABCD-2345", status: "ready", downloadUrl: "https://example.test/ticket.pdf" });
+    render(<MemoryRouter initialEntries={["/ticket/canonical-registration"]}><Routes><Route path="/ticket/:registrationId" element={<TicketAccess />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText("SP-ABCD-2345")).toBeInTheDocument();
+    expect(apiRequest).toHaveBeenCalledWith("/public/tickets/canonical-registration/access", expect.objectContaining({ body: JSON.stringify({ accessToken: "test-token" }) }));
+    expect(screen.getByRole("link", { name: "Download ticket PDF" })).toHaveAttribute("href", "https://example.test/ticket.pdf");
+  });
+
   it("sends an authenticated participant to the account ticket list", async () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { id: "user-1", name: "Asha", email: "asha@example.com", phone: null, role: "participant", mfaEnabled: false, mfaRequired: false },

@@ -161,3 +161,35 @@ def test_checkin_rejects_cancelled_registration():
             registration_id="registration-1",
             now_epoch=1_900,
         )
+
+
+@pytest.mark.parametrize("org_id,event_id", [("other-org", "event-1"), ("org-1", "other-event")])
+def test_short_reference_cannot_cross_organization_or_event(org_id, event_id):
+    from backend.reference_ids import registration_reference
+    from backend.persistence.keys import registration_reference_key
+
+    records = _records()
+    reference = registration_reference("registration-1")
+    records[_key(registration_reference_key(reference))] = {"registrationId": _s("registration-1")}
+    records[_key(registration_lookup_key("registration-1"))]["registrationReference"] = _s(reference)
+    client = FakeDynamo(records)
+    with pytest.raises(RegistrationUnavailable):
+        check_in_registration(client, core_table_name="core", organization_id=org_id, event_id=event_id, actor_id="organizer-1", registration_id=reference, now_epoch=1_900)
+    assert client.transactions == []
+
+
+def test_short_reference_checkin_preserves_canonical_id_and_saved_reference():
+    from backend.reference_ids import registration_reference
+    from backend.persistence.keys import registration_reference_key
+
+    records = _records()
+    reference = registration_reference("registration-1")
+    records[_key(registration_reference_key(reference))] = {"registrationId": _s("registration-1")}
+    records[_key(registration_lookup_key("registration-1"))]["registrationReference"] = _s(reference)
+    records[_key(registration_meta_key("org-1", "registration-1"))]["registrationReference"] = _s(reference)
+    client = FakeDynamo(records)
+    result = check_in_registration(client, core_table_name="core", organization_id="org-1", event_id="event-1", actor_id="organizer-1", registration_id=reference.lower(), now_epoch=1_900)
+    assert result.registration_id == "registration-1"
+    saved = client.transactions[0]["TransactItems"][2]["Put"]["Item"]
+    assert saved["registrationReference"] == _s(reference)
+    assert saved["PK"] == _s("ORG#org-1#REG#registration-1")

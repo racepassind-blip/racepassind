@@ -93,6 +93,7 @@ provider:
     # copy provider secrets into this stack.
     PAYMENT_MERCHANT_ACCOUNT_ID: ${env:PAYMENT_MERCHANT_ACCOUNT_ID, ''}
     PAYMENT_PROVIDER_ENVIRONMENT: ${env:CASHFREE_ENVIRONMENT, 'sandbox'}
+    PAYMENT_REFUND_MODE: ${env:PAYMENT_REFUND_MODE, 'manual'}
     # Deployment-provided secret used only to derive guest confirmation and
     # claim credentials. The registration table stores hashes, never this value.
     GUEST_CREDENTIAL_KEY: ${env:GUEST_CREDENTIAL_KEY, ''}
@@ -133,14 +134,16 @@ provider:
     NOTIFICATION_RESEND_SECRET_NAME: ${env:NOTIFICATION_RESEND_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/resend'}
     NOTIFICATION_WHATSAPP_SECRET_NAME: ${env:NOTIFICATION_WHATSAPP_SECRET_NAME, 'sportpass/${self:provider.stage}/notifications/whatsapp'}
 
-# Start with a dependency-free health handler. Add business functions/resources
-# only with their IAM, transaction contracts and tests. This is not a full stack.
+# Keep every business function/resource paired with its IAM, transaction
+# contract and focused tests. Full product parity is still built incrementally.
 package:
   patterns:
     - backend/__init__.py
     - backend/api/__init__.py
     - backend/api/health.py
     - backend/api/auth.py
+    - backend/api/onboarding.py
+    - backend/api/optional.py
     - backend/api/profile.py
     - backend/api/organization.py
     - backend/api/event.py
@@ -164,10 +167,13 @@ package:
     - backend/integration/ticket_worker.py
     - backend/integration/ticket_retention_worker.py
     - backend/secrets.py
+    - backend/reference_ids.py
     - backend/integration/payment_event_consumer.py
     - backend/persistence/ticket_service.py
     - backend/persistence/participant_registration_service.py
     - backend/ticket_pdf.py
+    - toolkit/__init__.py
+    - toolkit/*.py
     - '!**/__pycache__/**'
     - '!**/*.pyc'
     - '!**/.pytest_cache/**'
@@ -1192,6 +1198,21 @@ functions:
       - httpApi:
           method: POST
           path: /admin/communication/test-whatsapp
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/notifications/unknown
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/notifications/{outboxId}/retry
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/notifications/{outboxId}/reconcile
           authorizer:
             name: sportpassJwt
       # Legacy V1 admin screens have additional read-only reports. Keep the

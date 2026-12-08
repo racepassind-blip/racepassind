@@ -10,6 +10,7 @@ import { ApiError, apiRequest } from "@/lib/api";
 
 interface TicketAccessResponse {
   registrationId: string;
+  registrationReference?: string;
   orderId: string;
   status: string;
   downloadUrl?: string;
@@ -74,7 +75,7 @@ const TicketAccess = () => {
             {ticket && <>
               <div className="flex items-center justify-center gap-2 text-sm font-semibold text-accent"><CheckCircle2 className="h-5 w-5" /> Ticket ready</div>
               {(ticket.qrDataUrl || ticket.qrUrl) && <div className="rounded-xl border bg-white p-4"><img src={ticket.qrDataUrl || ticket.qrUrl} alt="SportPass event ticket QR" className="mx-auto h-64 w-64" /></div>}
-              <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground"><QrCode className="h-4 w-4" /> Registration: <span className="font-mono font-semibold text-foreground">{ticket.registrationId}</span></p>
+              <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground"><QrCode className="h-4 w-4" /> Registration: <span className="font-mono font-semibold text-foreground">{ticket.registrationReference || ticket.registrationId}</span></p>
               {ticket.downloadUrl && <Button asChild className="w-full gap-2"><a href={ticket.downloadUrl} target="_blank" rel="noreferrer"><Download className="h-4 w-4" /> Download ticket PDF</a></Button>}
               <p className="text-xs leading-5 text-muted-foreground">The PDF download link is temporary. Keep the PDF from your email for offline access at the venue.</p>
             </>}

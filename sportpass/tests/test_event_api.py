@@ -7,10 +7,86 @@ from types import SimpleNamespace
 
 from backend.api import event as event_api
 from backend.api.event import _addon_summary, _banner_upload, _route, _safe_error_metadata, handler
+from backend.persistence.event_service import EventPublicView, PublicEventPage
 
 
 def test_public_event_collection_route_is_distinct_from_event_detail_route():
     assert _route({"routeKey": "GET /events"}) == "GET /events"
+
+
+def _public_view() -> EventPublicView:
+    return EventPublicView(
+        event_id="event-1",
+        organization_id="org-1",
+        name="Asha 5K",
+        sport="running",
+        starts_at_epoch=2_000,
+        ends_at_epoch=4_000,
+        registration_start_epoch=1_100,
+        registration_end_epoch=1_900,
+        registration_open=True,
+        capacity=500,
+        ticket_id="ticket-1",
+        ticket_name="5K Entry",
+        ticket_price_paise=50_000,
+        sportpass_fee_paise=0,
+        fee_bearer="participant",
+        participant_payable_paise=50_000,
+        currency="INR",
+        status="published",
+        version=3,
+        confirmed_participants=12,
+        compatibility={"description": "Public event description"},
+    )
+
+
+def test_public_event_detail_uses_cache_policy_and_etag(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core-test")
+    monkeypatch.setattr(event_api, "get_public_event", lambda *args, **kwargs: _public_view())
+    monkeypatch.setattr("boto3.client", lambda *_args, **_kwargs: object())
+    request = {
+        "routeKey": "GET /events/{eventId}",
+        "pathParameters": {"eventId": "event-1"},
+        "requestContext": {"requestId": "request-1"},
+    }
+
+    first = handler(request, object())
+    second = handler({**request, "headers": {"If-None-Match": first["headers"]["etag"]}}, object())
+
+    assert first["statusCode"] == 200
+    assert first["headers"]["cache-control"] == "public, max-age=30, s-maxage=60, stale-while-revalidate=30"
+    assert second["statusCode"] == 304
+    assert second["body"] == ""
+
+
+def test_public_event_collection_uses_public_projection(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core-test")
+    monkeypatch.setattr(event_api, "list_public_events", lambda *args, **kwargs: PublicEventPage([_public_view()], None))
+    monkeypatch.setattr("boto3.client", lambda *_args, **_kwargs: object())
+
+    response = handler({"routeKey": "GET /events", "requestContext": {"requestId": "request-1"}}, object())
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["events"][0]["eventId"] == "event-1"
+    assert response["headers"]["cache-control"].startswith("public,")
+
+
+def test_public_event_collection_rejects_unknown_query_parameters():
+    response = handler(
+        {
+            "routeKey": "GET /events",
+            "queryStringParameters": {"debug": "true"},
+            "requestContext": {"requestId": "request-1"},
+        },
+        object(),
+    )
+    assert response["statusCode"] == 422
+    assert json.loads(response["body"])["code"] == "invalid_request"
+
+
+def test_non_slice_response_remains_private_no_store():
+    response = handler({"routeKey": "GET /cashfree/availability", "requestContext": {"requestId": "request-1"}}, object())
+    assert response["headers"]["cache-control"] == "private, no-store"
 
 
 def test_public_event_board_routes_are_normalized():
@@ -66,6 +142,57 @@ def test_private_organization_event_routes_require_authentication():
 
     assert response["statusCode"] == 401
     assert json.loads(response["body"])["code"] == "authentication_required"
+
+
+def test_event_authorization_failures_do_not_masquerade_as_authentication_failures():
+    response = event_api._domain_error(PermissionError("organization membership is required"), "request-1")
+
+    assert response["statusCode"] == 403
+    assert json.loads(response["body"]) == {
+        "code": "access_denied",
+        "message": "organization membership is required",
+    }
+
+
+def test_event_authentication_resolves_omitted_cognito_groups(monkeypatch):
+    class CognitoGroups:
+        def admin_list_groups_for_user(self, **kwargs):
+            assert kwargs == {"UserPoolId": "pool-1", "Username": "admin@example.test"}
+            return {"Groups": [{"GroupName": "admin"}]}
+
+    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(
+        client=lambda service: CognitoGroups() if service == "cognito-idp" else object(),
+    ))
+    auth = event_api._authenticated({
+        "requestContext": {
+            "authorizer": {
+                "jwt": {"claims": {"sub": "admin-1", "email": "admin@example.test"}},
+            },
+        },
+    })
+
+    assert auth.has_role("admin")
+
+
+def test_provider_error_metadata_includes_first_actionable_reason_without_payload():
+    class ProviderError(Exception):
+        operation_name = "TransactWriteItems"
+        response = {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": "not authorized to perform: dynamodb:TransactWriteItems",
+            }
+        }
+
+    metadata = _safe_error_metadata(ProviderError())
+
+    assert metadata == {
+        "errorType": "ProviderError",
+        "errorCode": "AccessDeniedException",
+        "reason": "not authorized to perform: dynamodb:TransactWriteItems",
+        "operation": "TransactWriteItems",
+    }
 
 
 def test_organizer_finance_routes_require_authentication():
@@ -126,57 +253,6 @@ def test_event_payload_rejects_client_controlled_pricing_policy_fields():
 
     assert response["statusCode"] == 422
     assert json.loads(response["body"])["code"] == "invalid_request"
-
-
-def test_event_authorization_failures_do_not_masquerade_as_authentication_failures():
-    response = event_api._domain_error(PermissionError("organization membership is required"), "request-1")
-
-    assert response["statusCode"] == 403
-    assert json.loads(response["body"]) == {
-        "code": "access_denied",
-        "message": "organization membership is required",
-    }
-
-
-def test_event_authentication_resolves_omitted_cognito_groups(monkeypatch):
-    class CognitoGroups:
-        def admin_list_groups_for_user(self, **kwargs):
-            assert kwargs == {"UserPoolId": "pool-1", "Username": "admin@example.test"}
-            return {"Groups": [{"GroupName": "admin"}]}
-
-    monkeypatch.setenv("COGNITO_USER_POOL_ID", "pool-1")
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(
-        client=lambda service: CognitoGroups() if service == "cognito-idp" else object(),
-    ))
-    auth = event_api._authenticated({
-        "requestContext": {
-            "authorizer": {
-                "jwt": {"claims": {"sub": "admin-1", "email": "admin@example.test"}},
-            },
-        },
-    })
-
-    assert auth.has_role("admin")
-
-
-def test_provider_error_metadata_includes_first_actionable_reason_without_payload():
-    class ProviderError(Exception):
-        operation_name = "TransactWriteItems"
-        response = {
-            "Error": {
-                "Code": "AccessDeniedException",
-                "Message": "not authorized to perform: dynamodb:TransactWriteItems",
-            }
-        }
-
-    metadata = _safe_error_metadata(ProviderError())
-
-    assert metadata == {
-        "errorType": "ProviderError",
-        "errorCode": "AccessDeniedException",
-        "reason": "not authorized to perform: dynamodb:TransactWriteItems",
-        "operation": "TransactWriteItems",
-    }
 
 
 def test_banner_upload_accepts_base64_multipart_image():

@@ -30,6 +30,7 @@ from .registration_service import (
     _inventory_state,
     _replace_table_name,
 )
+from backend.reference_ids import display_registration_reference
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,7 @@ class CancellationResult:
     refund_id: str
     refund_amount_paise: int
     refund_status: str
+    registration_reference: str | None = None
     reused_idempotent_result: bool = False
 
 
@@ -77,6 +79,7 @@ def cancel_registration(
             refund_id=_required_text(command_item, "refundId"),
             refund_amount_paise=_required_number(command_item, "refundAmountPaise"),
             refund_status=_required_text(command_item, "refundStatus"),
+            registration_reference=_optional_text(command_item, "resultRegistrationReference") or display_registration_reference(_required_text(command_item, "resultId")),
             reused_idempotent_result=True,
         )
 
@@ -186,6 +189,7 @@ def cancel_registration(
             now_epoch=now,
             actor_is_organizer=allow_organizer,
             manual_payment=_optional_bool(order, "manualEntry", False),
+            registration_reference=_optional_text(registration, "registrationReference") or display_registration_reference(registration_id),
         )
     )
     client.transact_write_items(
@@ -197,6 +201,7 @@ def cancel_registration(
         refund_id=refund_id,
         refund_amount_paise=decision.refund_amount_paise,
         refund_status=decision.refund_status,
+        registration_reference=_optional_text(registration, "registrationReference") or display_registration_reference(registration_id),
     )
 
 

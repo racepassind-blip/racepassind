@@ -13,6 +13,7 @@ from backend.domain.errors import RegistrationUnavailable
 from backend.ticket_pdf import render_ticket_qr_png, signed_ticket_token
 
 from .keys import issued_ticket_key, order_meta_key, registration_lookup_key, registration_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 TICKET_ACCESS_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -74,6 +75,7 @@ def get_public_ticket_access(
     object_key = _text(ticket, "objectKey")
     result = {
         "registrationId": registration_id,
+        "registrationReference": _optional_text(registration, "registrationReference") or _optional_text(lookup, "registrationReference") or display_registration_reference(registration_id),
         "ticketId": _text(ticket, "ticketId"),
         "orderId": _text(order, "orderId"),
         "status": _text(ticket, "status"),

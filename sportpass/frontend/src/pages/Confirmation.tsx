@@ -146,12 +146,12 @@ const Confirmation = () => {
             return;
           }
           const status = token
-            ? await apiRequest<{ status: string; paymentStatus: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
+            ? await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
               method: "POST",
               signal: controller.signal,
               body: JSON.stringify({ confirmationToken: token }),
             })
-            : await apiRequest<{ status: string; paymentStatus: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
+            : await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
           let ticket: ConfirmationRegistration["ticket"] = null;
           try {
             const access = token
@@ -179,6 +179,7 @@ const Confirmation = () => {
           }
           setConfirmation((current) => current ? {
             ...current,
+            registrationReference: status.registrationReference ?? current.registrationReference,
             status: status.status,
             paymentStatus: status.paymentStatus === "free" ? "not_required" : status.paymentStatus,
             ticket: ticket ?? (current.ticket?.qrDataUrl ? current.ticket : null),
@@ -263,7 +264,7 @@ const Confirmation = () => {
         return;
       }
       if (!ticketToken) {
-        await downloadPrivateTicket(confirmation.registrationReference, filename);
+        await downloadPrivateTicket(confirmation.v2RegistrationId ?? confirmation.registrationReference, filename);
         setPdfDownloaded(true);
         window.setTimeout(() => setPdfDownloaded(false), 1800);
         return;

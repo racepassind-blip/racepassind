@@ -106,6 +106,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 200 if result.reused_idempotent_result else 201,
                 {
                     "registrationId": result.registration_id,
+                    "registrationReference": result.registration_reference,
                     "orderId": result.order_id,
                     "status": result.status,
                     "paymentStatus": "free" if result.status == "confirmed" else "pending",
@@ -145,8 +146,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
                 registration_id=_path_value(event, "registrationId"),
-                ticket_signing_secret=ticket_signing_secret(),
                 confirmation_token=_bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200),
+                ticket_signing_secret=ticket_signing_secret(),
             )
             return _response(200, ticket, request_id)
 
@@ -163,11 +164,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 boto3.client("s3"),
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
-                ticket_signing_secret=ticket_signing_secret(),
                 registration_id=_path_value(event, "registrationId"),
                 access_token=_bounded_text(body.get("accessToken"), "accessToken", 40, 200),
+                ticket_signing_secret=ticket_signing_secret(),
             )
             return _response(200, ticket, request_id)
+
         caller_id = require_authenticated(event).subject
         import boto3
 
@@ -194,10 +196,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 boto3.client("dynamodb"),
                 boto3.client("s3"),
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
-                ticket_signing_secret=ticket_signing_secret(),
                 ticket_bucket=_required_environment("TICKETS_BUCKET"),
                 caller_id=caller_id,
                 registration_id=_path_value(event, "registrationId"),
+                ticket_signing_secret=ticket_signing_secret(),
             )
             return _response(200, ticket, request_id)
         if route == "GET /registrations/{registrationId}":
@@ -287,7 +289,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 core_table_name=_required_environment("CORE_TABLE_NAME"),
                 participant_id=caller_id,
             )
-            claimed = next((item for item in registrations if item.get("id") == registration_id or item.get("registrationReference") == registration_id), None)
+            claimed = next((item for item in registrations if item.get("id") == result["registrationId"]), None)
             return _response(200, claimed or result, request_id)
         event_id = _path_value(event, "eventId")
         body = _json_body(event)
@@ -328,6 +330,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             200 if result.reused_idempotent_result else 201,
             {
                 "registrationId": result.registration_id,
+                "registrationReference": result.registration_reference,
                 "orderId": result.order_id,
                 "status": result.status,
                 "paymentStatus": "free" if result.status == "confirmed" else "pending",
@@ -691,6 +694,7 @@ def _has_header(event: dict[str, Any], name: str) -> bool:
 def _refund_view(result: Any) -> dict[str, Any]:
     return {
         "id": result.refund_id,
+        "registrationReference": result.registration_reference,
         "status": result.refund_status,
         "requestedRefundAmount": result.refund_amount_paise,
         "approvedRefundAmount": None,

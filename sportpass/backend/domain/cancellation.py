@@ -40,11 +40,9 @@ def decide_cancellation_refund(
         return CancellationDecision(0, "not_due")
     if policy.cutoff_at_epoch is not None and now_epoch >= policy.cutoff_at_epoch:
         return CancellationDecision(0, "not_due")
-    if policy.policy_type == "organizer_approval":
-        raise CancellationUnavailable("cancellation refund requires organizer approval")
-    if policy.policy_type not in {"full_refund", "partial_refund"}:
+    if policy.policy_type not in {"full_refund", "partial_refund", "organizer_approval"}:
         raise CancellationUnavailable("event refund policy is invalid")
-    percentage = 100 if policy.policy_type == "full_refund" else policy.percentage
+    percentage = 100 if policy.policy_type in {"full_refund", "organizer_approval"} else policy.percentage
     if percentage is None or not 1 <= percentage <= 100:
         raise CancellationUnavailable("event refund percentage is invalid")
     if (

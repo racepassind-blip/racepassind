@@ -131,13 +131,18 @@ parity. The PostgreSQL requirement below continues to govern the legacy architec
 the rebuild persistence
 is an explicit separate replacement design, not a change to current production.
 Preserve tenant isolation, consent, provider boundaries and all payment, fee,
-cancellation, refund and accounting invariants. The Payments deployment now
-supports durable RequestRefund reservation/submission commands and releases a
-reserved balance exactly once on definitive provider rejection; SportPass still
-owns cancellation eligibility, line/fee policy and the authenticated command
-producer. Build order is not permission to drop existing features. Database
-design, workload/cost tests and migration/parity gates must pass before
-retirement; deployment/cutover requires explicit approval.
+cancellation, refund and accounting invariants. The default Payments deployment
+is fail-closed manual-refund mode: Core holds refund jobs as `manual_required`,
+an admin executes the refund in the Cashfree Dashboard, and Payments accepts
+only the successful provider Refund ID as durable evidence before emitting the
+normal `RefundConfirmed` result. Signed Cashfree refund webhooks remain enabled;
+pending or unbound evidence never completes a refund. The legacy
+`RequestRefund` reservation/submission path remains an explicit, separately
+configured future mode and is guarded at both Core and Payments boundaries.
+SportPass still owns cancellation eligibility, line/fee policy and the
+authenticated command producer. Build order is not permission to drop existing
+features. Database design, workload/cost tests and migration/parity gates must
+pass before retirement; deployment/cutover requires explicit approval.
 
 The V2 static frontend now reuses the V1 presentation layer as its compatibility
 shell: public pages, participant, organizer, admin, and merchandise routes use
@@ -218,6 +223,14 @@ Keep these capabilities compatible when changing shared models or APIs:
   individual entry per request. Public guest status/ticket routes require the
   short-lived confirmation credential, while account registration remains
   JWT-only.
+- V2 registration references are separate from canonical identifiers. New entries
+  atomically save a short `SP-XXXX-XXXX` reference plus a unique lookup alias;
+  routes, QR credentials, accounting and tenant keys keep the canonical ID.
+  Displays, emails and PDFs use the saved reference, and reference-based actions
+  resolve it before ownership checks. Legacy entries keep their original usable
+  reference until an explicit conditional backfill; never generate an unresolvable
+  short reference only for display. Backfill does not run during API reads or
+  deployment and does not rewrite historical tickets or financial records.
 - Organizer category and ticket-tier order is explicit, persisted, and used for
   the participant-facing checkout list. Reordering must not change category or
   ticket identity, inventory, registrations, payments, or ticket references.
@@ -356,8 +369,12 @@ adapter, frontend config, selector entry, and contract/regression tests.
 - Cashfree integration is an optional server-side adapter. It supports
   registration and merchandise checkout, provider-bound orders, verified
   receipts, signed webhooks, payment review, recovery/backoff, expiry, and
-  provider-confirmed refunds. Never mark a payment successful from browser
-  state alone.
+  provider-confirmed refunds. The deployed refund default is manual Dashboard
+  execution with an admin-recorded successful Refund ID; Core and Payments both
+  fail closed against stale automatic refund commands. Provider error codes are
+  retained in bounded diagnostics; `ip_not_whitelisted` is a retryable
+  deployment-configuration block and must not release a reserved refund balance.
+  Never mark a payment successful from browser state alone.
 - Payment amounts are integer paise with INR currency at the domain boundary.
   Preserve exact amount, order, provider account/environment, and payment ID
   bindings across checkout, reconciliation, and refunds.
@@ -367,11 +384,14 @@ adapter, frontend config, selector entry, and contract/regression tests.
   accounting concepts. Do not collapse them into a single balance or infer
   settlement from a UI status.
 - Refunds distinguish participant requests, organizer/manual refunds,
-  Cashfree-managed refunds, approval, sent/confirmed/refunded/issue states, and
-  audit history. Organizers may explicitly raise a Cashfree-managed request
-  outside a published refund policy; this exception is still reviewed by the
-  organizer/admin workflow and must be recorded in audit metadata. Refunds must
-  be bounded by the verified collected amount and must be idempotent.
+  Cashfree-managed refunds, approval, manual-required, sent/confirmed/refunded/
+  issue states, and audit history. Organizers may explicitly raise a
+  Cashfree-managed request outside a published refund policy; this exception is
+  still reviewed by the organizer before an admin can execute the provider
+  refund, and must be recorded in audit metadata. Participant and organizer
+  projections expose the approval and outcome states; notifications are durable
+  intents, not financial evidence. Refunds must be bounded by the verified
+  collected amount and must be idempotent.
 - Organizer event reports expose registration counts, organizer registration
   revenue, refunds, and net organizer amount. They use the frozen registration
   amount and do not expose participant-paid totals or SportPass fees in the
@@ -403,6 +423,9 @@ an order. Verified late payments for cancelled orders require payment review.
   Disabled email configuration and capacity limits retain pending fallback work
   until configuration/capacity permits delivery. Provider-ambiguous email attempts
   remain subject to the existing manual-review policy.
+  Core projects confirmation-email state on the registration (`QUEUED`, `SENT`,
+  `FAILED`, `NEEDS_REVIEW`, or `SUPPRESSED`) and guards terminal reconciliation
+  by notification intent ID so resend attempts remain ordered.
   when a valid participant phone and WhatsApp provider configuration exist. If
   WhatsApp cannot accept the message, the confirmation falls back to email;
   Resend is used whenever its V1 credentials are configured, with Gmail retained
@@ -567,6 +590,15 @@ an order. Verified late payments for cancelled orders require payment review.
   call `fetch` directly for authenticated mutations.
 - Use React Query for server state and preserve the public/private cache
   separation in `AuthContext`.
+- The reusable serverless toolkit lives under `sportpass/toolkit/`. Public
+  event list/detail projections may opt into the toolkit's bounded browser/edge
+  TTL and ETag policy only after sanitization; the API client defaults all other
+  requests to `private, no-store` and does not attach bearer tokens to public
+  reads. ETags reduce payload transfer but do not prevent Lambda invocation.
+- Run `python -m toolkit audit`, `python -m toolkit check-cache`, and
+  `python -m toolkit check-package` before changing or packaging the three
+  Serverless stacks. Cost estimates require explicit, dated rate inputs and
+  are not billing guarantees.
 - Keep provider-specific payment UI isolated to the checkout integration
   boundary. The server remains authoritative for order creation, status,
   fulfillment, and refunds.

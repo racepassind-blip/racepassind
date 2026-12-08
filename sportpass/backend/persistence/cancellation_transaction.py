@@ -10,6 +10,7 @@ from backend.domain.errors import InvalidRegistrationCommand
 from backend.integration.notification_intent import build_notification_intent, format_paise
 
 from .keys import command_key, event_meta_key, refund_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ class CancellationTransactionInput:
     now_epoch: int
     actor_is_organizer: bool = False
     manual_payment: bool = False
+    registration_reference: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +63,7 @@ def build_cancellation_transaction(
 ) -> CancellationTransaction:
     _validate(values)
     table_name = "__CORE_TABLE_NAME__"
+    registration_reference = values.registration_reference or display_registration_reference(values.registration_id)
     event_key = {
         "PK": f"ORG#{values.org_id}#EVENT#{values.event_id}",
         "SK": "INVENTORY#EVENT",
@@ -215,6 +218,7 @@ def build_cancellation_transaction(
         "resultType": _s("cancellation"),
         "resultId": _s(values.registration_id),
         "resultOrderId": _s(values.order_id),
+        "resultRegistrationReference": _s(registration_reference),
         "refundId": _s(values.refund_id),
         "refundAmountPaise": _n(values.refund_amount_paise),
         "refundStatus": _s(values.refund_status),
@@ -235,6 +239,7 @@ def build_cancellation_transaction(
             "event_name": values.event_name,
             "participant_name": values.participant_name,
             "order_id": values.order_id,
+            "registration_reference": registration_reference,
             "refund_status": values.refund_status,
             "refund_amount_display": format_paise(values.refund_amount_paise),
         },
@@ -270,6 +275,7 @@ def build_cancellation_transaction(
             "orgId": _s(values.org_id),
             "orderId": _s(values.order_id),
             "registrationId": _s(values.registration_id),
+            "registrationReference": _s(registration_reference),
             "refundId": _s(values.refund_id),
             "amountPaise": _n(values.refund_amount_paise),
             "currency": _s(values.currency),
@@ -295,6 +301,7 @@ def build_cancellation_transaction(
             "orgId": _s(values.org_id),
             "eventId": _s(values.event_id),
             "registrationId": _s(values.registration_id),
+            "registrationReference": _s(registration_reference),
             "paymentId": _s(values.payment_id),
             "refundId": _s(values.refund_id),
             "amountPaise": _n(values.refund_amount_paise),

@@ -338,7 +338,7 @@ const OrganizerCheckin = () => {
                         <p className="mt-1 truncate text-xs text-muted-foreground"><span className="font-mono">{match.registrationReference}</span> · {match.ticket.category ? `${match.ticket.category} · ` : ""}{match.ticket.name}</p>
                         {match.participants && match.participants.length > 1 && <p className="mt-1 truncate text-xs text-muted-foreground">Group: {match.participants.map((entry) => entry.participant.name).join(", ")}</p>}
                       </div>
-                      <Button type="button" className="h-11 shrink-0 px-4" disabled={submitting} onClick={() => void submitCheckinValues("", match.registrationReference)}>{submitting ? "Saving…" : "Check in"}</Button>
+                    <Button type="button" className="h-11 shrink-0 px-4" disabled={submitting} onClick={() => void submitCheckinValues("", match.id)}>{submitting ? "Saving…" : "Check in"}</Button>
                     </div>
                   ))}
                 </div>

@@ -18,6 +18,7 @@ from backend.api.auth import require_authenticated, require_privileged_admin
 from backend.domain.errors import RegistrationUnavailable
 from backend.persistence.guest_registration_service import get_guest_records
 from backend.persistence.keys import registration_meta_key
+from backend.reference_ids import display_registration_reference
 
 
 REQUEST_TYPES = {"erasure", "access", "correction", "withdrawal", "grievance"}
@@ -69,7 +70,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             _verify_guest_email(client, table, lookup, body["email"])
             payment_status = _optional_text(order, "paymentStatus") or "unknown"
             return _response(200, {
-                "registrationReference": body["registration_reference"],
+                "registrationReference": display_registration_reference(_text(lookup, "registrationId"), _optional_text(lookup, "registrationReference")),
                 "status": _optional_text(registration, "status") or "unknown",
                 "paymentStatus": payment_status,
                 "ticketAccessWillBeRevoked": True,
@@ -89,7 +90,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             _verify_guest_email(client, table, lookup, body["email"])
             org_id = _text(lookup, "orgId")
-            registration_id = body["registration_reference"]
+            registration_id = _text(lookup, "registrationId")
             now = int(time.time())
             client.transact_write_items(
                 TransactItems=[

@@ -67,10 +67,12 @@ their state to V2 contracts. In particular:
   notification intent in one transaction, and use the shared Notifications
   service for decision emails. Paid-verification document replacement keeps one
   current document per type and cleans up superseded private S3 objects.
-- Admin-approved Cashfree refunds publish the shared payment-service
-  `RequestRefund` command with deterministic idempotency. Manual provider IDs are
-  duplicate-checked, and the admin screen reads the durable webhook-backed
-  refund state.
+- Admin-approved Cashfree refunds are held as a manual-action queue. An admin
+  completes the successful refund in the Cashfree Dashboard, then records its
+  provider Refund ID (and optional UTR); Core publishes `RecordManualRefund`,
+  Payments validates the order/amount/currency and rejects duplicate provider
+  IDs atomically, and the admin screen reads the durable webhook-backed refund
+  state.
 - Cashfree capture-review actions are now admin-resolvable in V2: fulfillment
   reuses the canonical capture transaction, while full refund releases the
   held registration inventory and creates the canonical refund job before the
@@ -81,6 +83,16 @@ their state to V2 contracts. In particular:
   metadata on the direct lookup item, outside the registration GSIs.
   Authenticated claim atomically adds the participant history index;
   guest privacy preview/erasure validates the same confirmation credential.
+- Registration displays use a compact deterministic reference while DynamoDB,
+  authorization, signed ticket credentials, idempotency and logs retain the
+  canonical registration ID. New registrations persist a unique reference
+  alias so guest claim and event-day manual check-in can resolve the display
+  reference without using it as a security credential.
+  Legacy records retain their usable original reference until the explicit,
+  conditional reference backfill runs. Regression checks cover alias ownership,
+  lowercase input, guest claim/erasure, event projections, ticket/email agreement,
+  idempotency, and collision-only retries. Managed IAM/transaction evaluation and
+  live backfill remain deployment acceptance checks; local tests do not prove them.
 - V2 ticket issuance now renders a V1-compatible branded admission PDF from the
   frozen event, organizer, participant, ticket, order and QR snapshot. Only the
   PDF is persisted in private S3 under an organization/event-scoped key that
@@ -95,6 +107,21 @@ their state to V2 contracts. In particular:
 Payment-provider, email/WhatsApp delivery, edge-observability and tournament
 capabilities remain explicitly bounded by the provider/service contracts; the
 frontend must show those states rather than fabricate successful side effects.
+
+## Static V2 wiring review — 2026-12-05
+
+The no-deploy review now checks all three Serverless stacks together. Core queue
+URLs match the Payments and Notifications queue names, Core/Payments/Notifications
+DynamoDB streams are connected to their publishers, SQS consumers report partial
+batch failures, queue redrive policies are present, and the IAM actions required
+by the integration handlers are covered. The review also covers the manual-review
+notification recovery path; unknown provider outcomes remain reviewable rather
+than being automatically resent.
+
+This is source-level evidence only. It does not prove the deployed API Gateway
+routes, IAM policy evaluation, DynamoDB stream delivery, queue redrive, backups,
+provider credentials, or real cost. Those require the existing dev environment,
+synthetic fixtures, and an explicitly authorized cloud smoke/load run.
 
 ## Acceptance gates
 

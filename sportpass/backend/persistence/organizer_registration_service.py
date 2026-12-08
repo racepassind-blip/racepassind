@@ -23,6 +23,7 @@ from backend.persistence.keys import (
     ticket_inventory_key,
 )
 from backend.persistence.registration_service import _get, _replace_table_name
+from backend.reference_ids import display_registration_reference
 
 
 def decide_registration(
@@ -106,6 +107,7 @@ def decide_registration(
     ]
     if decision == "approve":
         ticket_intent = build_ticket_intent(
+            registration_reference=_optional_text(registration, "registrationReference"),
             org_id=org_id,
             event_id=event_id,
             registration_id=registration_id,
@@ -213,7 +215,8 @@ def transfer_registration(
 
 
 def _registration_response(registration: dict[str, Any], order: dict[str, Any], status: str, payment_status: str) -> dict[str, Any]:
-    return {"id": _text(registration, "registrationId"), "registrationReference": _text(registration, "registrationId"), "status": status, "paymentStatus": payment_status, "amountPaise": _number(order, "participantPayablePaise", 0), "event": {"id": _text(registration, "eventId"), "name": _text(order, "eventName")}}
+    registration_id = _text(registration, "registrationId")
+    return {"id": registration_id, "registrationReference": _optional_text(registration, "registrationReference") or display_registration_reference(registration_id), "status": status, "paymentStatus": payment_status, "amountPaise": _number(order, "participantPayablePaise", 0), "event": {"id": _text(registration, "eventId"), "name": _text(order, "eventName")}}
 
 
 def _typed_key(key: dict[str, str]) -> dict[str, dict[str, str]]:

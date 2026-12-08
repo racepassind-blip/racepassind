@@ -75,6 +75,10 @@ def registration_lookup_key(registration_id: str) -> dict[str, str]:
     return {"PK": f"UNIQUE#REGISTRATION#{_identifier(registration_id)}", "SK": "OWNER"}
 
 
+def registration_reference_key(reference: str) -> dict[str, str]:
+    return {"PK": f"UNIQUE#REGISTRATION_REFERENCE#{_identifier(reference)}", "SK": "OWNER"}
+
+
 def issued_ticket_key(org_id: str, registration_id: str) -> dict[str, str]:
     return {"PK": registration_meta_key(org_id, registration_id)["PK"], "SK": "TICKET#META"}
 

@@ -46,6 +46,7 @@ from backend.persistence.registration_service import (
     create_registration,
 )
 from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
+from backend.reference_ids import display_registration_reference
 from backend.persistence.waitlist_service import (
     cancel_waitlist_entry,
     get_waitlist_entry_record,
@@ -146,7 +147,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if check_in_filter != "all":
                 items = [item for item in items if item["checkInStatus"] == check_in_filter]
             if search:
-                items = [item for item in items if search in " ".join(str(value or "") for value in (item["registrationReference"], item["participant"]["name"], item["participant"]["email"], item["participant"]["phone"])).lower()]
+                items = [item for item in items if search in " ".join(str(value or "") for value in (item["id"], item["registrationReference"], item["participant"]["name"], item["participant"]["email"], item["participant"]["phone"])).lower()]
             for name, key in (("category_id", "category"), ("ticket_id", "ticket")):
                 value = _query_value(event, name)
                 if value:
@@ -155,7 +156,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 value = (_query_value(event, name) or "").lower()
                 if value:
                     if field == "registrationReference":
-                        items = [item for item in items if value in str(item.get(field) or "").lower()]
+                        items = [item for item in items if any(value in str(item.get(key) or "").lower() for key in (field, "id"))]
                     else:
                         items = [item for item in items if value in str(item["participant"].get(field) or "").lower()]
             return _response(200, {
@@ -387,11 +388,51 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     if isinstance(approved_amount, bool) or not isinstance(approved_amount, int) or approved_amount < 0 or approved_amount > row.get("amount_paise", 0):
                         raise ValueError("approved_amount_paise is invalid")
                 next_status = "approved" if decision == "approve" else "rejected"
-                _update_refund_state(dynamodb, core_table_name, refund_key, order_meta_key(org_id, order_id), next_status=next_status, amount_paise=approved_amount, comments=comments, now=now, actor_id=auth.subject)
+                notification = _refund_review_notification(
+                    dynamodb,
+                    core_table_name,
+                    row=row,
+                    lookup=lookup,
+                    org_id=org_id,
+                    order_id=order_id,
+                    refund_id=refund_id,
+                    status=next_status,
+                    amount_paise=approved_amount,
+                    comments=comments,
+                    table_name=core_table_name,
+                    now=now,
+                )
+                _update_refund_state(
+                    dynamodb,
+                    core_table_name,
+                    refund_key,
+                    order_meta_key(org_id, order_id),
+                    next_status=next_status,
+                    amount_paise=approved_amount,
+                    requested_amount_paise=row.get("refund_amount_paise", 0),
+                    comments=comments,
+                    now=now,
+                    actor_id=auth.subject,
+                    notification_action=notification,
+                )
             else:
                 utr = _bounded_text(body.get("refund_utr"), "refund_utr", 3, 160)
+                if row.get("payment_ids"):
+                    raise ValueError("Cashfree refunds require admin-recorded Dashboard evidence")
                 comments = _optional_bounded_text(body.get("organizer_comments"), "organizer_comments", 0, 1000)
-                _update_refund_state(dynamodb, core_table_name, refund_key, order_meta_key(org_id, order_id), next_status="confirmed", amount_paise=row.get("refund_amount_paise", 0), comments=comments, utr=utr, now=now, actor_id=auth.subject)
+                _update_refund_state(
+                    dynamodb,
+                    core_table_name,
+                    refund_key,
+                    order_meta_key(org_id, order_id),
+                    next_status="confirmed",
+                    amount_paise=row.get("refund_amount_paise", 0),
+                    requested_amount_paise=row.get("refund_amount_paise", 0),
+                    comments=comments,
+                    utr=utr,
+                    now=now,
+                    actor_id=auth.subject,
+                )
             refreshed = _finance_rows(dynamodb, core_table_name=core_table_name, identity_table_name=_required_environment("IDENTITY_TABLE_NAME"), user_id=auth.subject, environment="production")
             refreshed_row = next((item for item in refreshed if item.get("registration_id") == registration_id), row)
             return _response(200, _refund_response([refreshed_row], event)["refunds"][0], request_id)
@@ -763,6 +804,7 @@ def _create_manual_registration(
         200 if result.reused_idempotent_result else 201,
         {
             "registrationId": result.registration_id,
+            "registrationReference": result.registration_reference,
             "orderId": result.order_id,
             "status": status,
             "paymentStatus": payment_status,
@@ -902,7 +944,7 @@ def _confirm_manual_payment(
         {"Update": {"TableName": core_table_name, "Key": _typed_key(ticket_inventory_key(organization_id, event_id, ticket_id)), "UpdateExpression": "SET #held = #held - :one, #confirmed = #confirmed + :one, #version = #version + :one", "ConditionExpression": "#version = :version AND #held >= :one", "ExpressionAttributeNames": {"#held": "held", "#confirmed": "confirmed", "#version": "version"}, "ExpressionAttributeValues": {":version": {"N": str(_number(ticket_inventory, "version"))}, ":one": {"N": "1"}}}},
         {"Update": {"TableName": core_table_name, "Key": _typed_key(registration_meta_key(organization_id, registration_id)), "UpdateExpression": "SET #status = :confirmed, paymentStatus = :captured, manualPaymentActor = :actor, manualPaymentAtEpoch = :now, #version = #version + :one", "ConditionExpression": "#version = :version AND #status = :pending", "ExpressionAttributeNames": {"#status": "status", "#version": "version"}, "ExpressionAttributeValues": {":confirmed": {"S": "confirmed"}, ":captured": {"S": "captured"}, ":actor": {"S": actor_id}, ":now": {"N": str(now)}, ":version": {"N": str(_number(registration, "version"))}, ":pending": {"S": "pending_payment"}, ":one": {"N": "1"}}}},
         {"Update": {"TableName": core_table_name, "Key": _typed_key(order_meta_key(organization_id, order_id)), "UpdateExpression": "SET #status = :confirmed, paymentStatus = :captured, capturedPaise = :amount, paymentId = :paymentId, manualPaymentActor = :actor, manualPaymentAtEpoch = :now, #version = #version + :one", "ConditionExpression": "#version = :version AND #status = :awaiting", "ExpressionAttributeNames": {"#status": "status", "#version": "version"}, "ExpressionAttributeValues": {":confirmed": {"S": "confirmed"}, ":captured": {"S": "captured"}, ":amount": {"N": str(amount_paise)}, ":paymentId": {"S": payment_id}, ":actor": {"S": actor_id}, ":now": {"N": str(now)}, ":version": {"N": str(_number(order, "version"))}, ":awaiting": {"S": "awaiting_payment"}, ":one": {"N": "1"}}}},
-        build_ticket_intent(org_id=organization_id, event_id=event_id, registration_id=registration_id, order_id=order_id, outbox_id=f"manual-ticket-{registration_id}", now_epoch=now),
+        build_ticket_intent(org_id=organization_id, event_id=event_id, registration_id=registration_id, registration_reference=_optional_text(registration, "registrationReference"), order_id=order_id, outbox_id=f"manual-ticket-{registration_id}", now_epoch=now),
     ]
     client.transact_write_items(TransactItems=actions)
 
@@ -991,7 +1033,7 @@ def _notification_action(
         }
         attachment_bucket = _required_environment("TICKETS_BUCKET")
         attachment_key = _optional_text(ticket, "objectKey")
-        attachment_filename = f"sportpass-{registration_id}.pdf"
+        attachment_filename = f"sportpass-{_optional_text(registration, 'registrationReference') or registration_id}.pdf"
         attachment_content_type = "application/pdf"
         channel = "email"
         response = {"result": "queued", "emailStatus": EMAIL_STATUS_QUEUED, "message": "Confirmation email queued for delivery."}
@@ -1048,6 +1090,7 @@ def _notification_action(
         response = {"status": "queued", "messageId": None} if route.endswith("/ticket") else {"status": "queued", "messageId": None, "recipient": phone, "template": "sportpass_registration_confirmed"}
 
     notification_outbox_id = uuid.uuid4().hex
+    variables["registration_reference"] = _optional_text(registration, "registrationReference") or registration_id
     intent = build_notification_intent(
         org_id=organization_id,
         event_id=event_id,
@@ -1149,9 +1192,11 @@ def _finance_rows(
                     if environment == "production" and provider_environment == "sandbox":
                         continue
                     participant = registration.get("participant") if isinstance(registration.get("participant"), dict) else {}
+                    refund_id = _optional_text(order, "refundId")
+                    refund_item = _get(client, core_table_name, refund_meta_key(organization_id, order_id, refund_id)) if refund_id else None
                     rows.append({
                         "registration_id": registration.get("registrationId"),
-                        "registration_reference": registration.get("registrationId"),
+                        "registration_reference": registration.get("registrationReference") or (display_registration_reference(registration.get("registrationId")) if isinstance(registration.get("registrationId"), str) else None),
                         "participant_name": participant.get("fullName") or "Participant",
                         "participant_email": participant.get("email"),
                         "participant_phone": participant.get("phone"),
@@ -1169,8 +1214,17 @@ def _finance_rows(
                         "provider_order_id": _optional_text(order, "providerOrderId"),
                         "payment_ids": [_optional_text(order, "paymentId")] if _optional_text(order, "paymentId") else [],
                         "refund_status": _optional_text(order, "refundStatus"),
-                        "refund_id": _optional_text(order, "refundId"),
+                        "organizer_decision": _optional_text(order, "refundDecision"),
+                        "refund_id": refund_id,
                         "refund_amount_paise": _number(order, "refundAmountPaise", 0),
+                        "refund_reason": _optional_text(refund_item or {}, "reason") or _optional_text(order, "refundReason"),
+                        "refund_comments": _optional_text(order, "refundComments") or _optional_text(refund_item or {}, "organizerComments"),
+                        "refund_utr": _optional_text(refund_item or {}, "refundUtr") or _optional_text(order, "refundUtr"),
+                        "provider_refund_id": _optional_text(refund_item or {}, "providerRefundId"),
+                        "provider_refund_status": _optional_text(refund_item or {}, "providerRefundStatus") or _optional_text(order, "refundStatus"),
+                        "refund_reviewed_at_epoch": _number(refund_item or {}, "reviewedAtEpoch", _number(order, "refundReviewedAtEpoch", 0)),
+                        "refund_refunded_at_epoch": _number(refund_item or {}, "refundedAtEpoch", _number(order, "refundedAtEpoch", 0)),
+                        "refund_confirmed_at_epoch": _number(order, "refundConfirmedAtEpoch", 0),
                         "currency": _optional_text(order, "currency") or "INR",
                         "ticket_name": registration.get("ticketId") or "General admission",
                         "manual": bool(registration.get("manualEntry")),
@@ -1239,7 +1293,7 @@ def _filter_payment_rows(rows: list[dict[str, Any]], event: dict[str, Any]) -> l
     for row in rows:
         if event_id and row["event_id"] != event_id:
             continue
-        haystack = " ".join(str(row.get(key) or "") for key in ("participant_name", "participant_email", "event_name", "provider_order_id", "registration_reference")).lower()
+        haystack = " ".join(str(row.get(key) or "") for key in ("participant_name", "participant_email", "event_name", "provider_order_id", "registration_reference", "registration_id")).lower()
         if search and search not in haystack:
             continue
         if status != "all" and row["ledger_status"] != status:
@@ -1293,6 +1347,7 @@ def _create_manual_refund(client: Any, event: dict[str, Any], auth: Any, table: 
     utr = _optional_bounded_text(body.get("refund_utr"), "refund_utr", 0, 160)
     order_id: str
     order: dict[str, Any] | None = None
+    registration_lookup: dict[str, Any] | None = None
     if registration_id:
         registration_lookup = _get(client, table, registration_lookup_key(registration_id))
         if not registration_lookup or _optional_text(registration_lookup, "eventId") != event_id or _optional_text(registration_lookup, "orgId") != organization_id:
@@ -1315,6 +1370,7 @@ def _create_manual_refund(client: Any, event: dict[str, Any], auth: Any, table: 
         "entityType": {"S": "REFUND"}, "manual": {"BOOL": True},
         "orgId": {"S": organization_id}, "orderId": {"S": order_id}, "refundId": {"S": refund_id},
         "registrationId": {"S": registration_id or ""}, "eventId": {"S": event_id},
+        "registrationReference": {"S": _optional_text(registration_lookup or {}, "registrationReference") or registration_id or ""},
         "eventName": {"S": _optional_text(event_meta, "name") if event_meta else event_id},
         "participantName": {"S": participant_name}, "participantContact": {"S": participant_contact or ""},
         "amountPaise": {"N": str(amount_paise)}, "approvedAmountPaise": {"N": str(amount_paise)},
@@ -1350,7 +1406,7 @@ def _manual_refund_row(item: dict[str, Any]) -> dict[str, Any]:
         "refund_amount_paise": _number(item, "approvedAmountPaise", _number(item, "amountPaise", 0)),
         "amount_paise": _number(item, "amountPaise", 0), "fee_paise": 0, "refund_paise": _number(item, "amountPaise", 0),
         "event_id": _optional_text(item, "eventId") or "", "event_name": _optional_text(item, "eventName") or "Event",
-        "registration_id": _optional_text(item, "registrationId"), "registration_reference": _optional_text(item, "registrationId") or "Manual refund",
+        "registration_id": _optional_text(item, "registrationId"), "registration_reference": _optional_text(item, "registrationReference") or (display_registration_reference(_optional_text(item, "registrationId")) if _optional_text(item, "registrationId") else "Manual refund"),
         "participant_name": _optional_text(item, "participantName") or "Participant", "participant_email": contact if contact and "@" in contact else None, "participant_phone": contact if contact and "@" not in contact else None,
         "payment_mode": "DIRECT_UPI", "payment_ids": [], "ticket_name": "Manual refund", "created_at_epoch": _number(item, "createdAtEpoch", 0),
         "manual": True, "refund_reason": _optional_text(item, "reason"), "refund_comments": _optional_text(item, "organizerComments"), "refund_utr": _optional_text(item, "refundUtr"),
@@ -1412,12 +1468,13 @@ def _refund_response(rows: list[dict[str, Any]], event: dict[str, Any]) -> dict[
             "organizerComments": row.get("refund_comments"),
             "status": status,
             "refundUtr": row.get("refund_utr"),
-            "providerRefundId": None,
-            "providerRefundStatus": row.get("refund_status"),
+            "organizerDecision": row.get("organizer_decision"),
+            "providerRefundId": row.get("provider_refund_id"),
+            "providerRefundStatus": row.get("provider_refund_status") or row.get("refund_status"),
             "requestedAt": datetime.fromtimestamp(row["created_at_epoch"], tz=timezone.utc).isoformat(),
-            "reviewedAt": None,
-            "refundedAt": None,
-            "confirmedAt": None,
+            "reviewedAt": datetime.fromtimestamp(row["refund_reviewed_at_epoch"], tz=timezone.utc).isoformat() if row.get("refund_reviewed_at_epoch") else None,
+            "refundedAt": datetime.fromtimestamp(row["refund_refunded_at_epoch"], tz=timezone.utc).isoformat() if row.get("refund_refunded_at_epoch") else None,
+            "confirmedAt": datetime.fromtimestamp(row["refund_confirmed_at_epoch"], tz=timezone.utc).isoformat() if row.get("refund_confirmed_at_epoch") else None,
             "event": {"id": row["event_id"], "name": row["event_name"]},
             "participant": {"id": None, "name": row["participant_name"], "email": row["participant_email"], "phone": row["participant_phone"]},
             "registration": None if is_manual and not row.get("registration_id") else {"id": row["registration_id"], "registrationReference": row["registration_reference"], "ticket": {"name": row["ticket_name"]}},
@@ -1457,7 +1514,7 @@ def _refund_status(value: Any) -> str:
         "approved": "APPROVED",
         "rejected": "REJECTED",
         "failed": "FAILED",
-        "needs_review": "REQUESTED",
+        "needs_review": "NEEDS_REVIEW",
     }.get(value, "REQUESTED")
 
 
@@ -1474,18 +1531,119 @@ def _registration_refund_view(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _update_refund_state(client: Any, table: str, refund_key: dict[str, str], order_key: dict[str, str], *, next_status: str, amount_paise: int, comments: str | None, utr: str | None = None, now: int, actor_id: str) -> None:
-    refund_values = {":status": {"S": next_status}, ":amount": {"N": str(amount_paise)}, ":comments": {"S": comments or ""}, ":actor": {"S": actor_id}, ":now": {"N": str(now)}, ":requested": {"S": "requested"}, ":approved": {"S": "approved"}}
-    refund_update = "SET #status = :status, approvedAmountPaise = :amount, organizerComments = :comments, reviewedBy = :actor, reviewedAtEpoch = :now"
+def _update_refund_state(
+    client: Any,
+    table: str,
+    refund_key: dict[str, str],
+    order_key: dict[str, str],
+    *,
+    next_status: str,
+    amount_paise: int,
+    requested_amount_paise: int,
+    comments: str | None,
+    utr: str | None = None,
+    now: int,
+    actor_id: str,
+    notification_action: dict[str, Any] | None = None,
+) -> None:
+    if next_status not in {"approved", "rejected", "confirmed"}:
+        raise ValueError("refund state transition is unsupported")
+    if requested_amount_paise < 0 or amount_paise < 0 or amount_paise > requested_amount_paise:
+        raise ValueError("refund amount is invalid")
+    refund_values = {
+        ":status": {"S": next_status},
+        ":amount": {"N": str(amount_paise)},
+        ":comments": {"S": comments or ""},
+        ":actor": {"S": actor_id},
+        ":now": {"N": str(now)},
+        ":requested": {"S": "requested"},
+        ":approved": {"S": "approved"},
+        ":needsReview": {"S": "needs_review"},
+        ":decision": {"S": next_status if next_status in {"approved", "rejected"} else ""},
+    }
+    refund_update = "SET #status = :status, approvedAmountPaise = :amount, organizerComments = :comments, organizerDecision = :decision, reviewedBy = :actor, reviewedAtEpoch = :now"
     refund_names = {"#status": "status"}
     if utr:
         refund_update += ", refundUtr = :utr, refundedAtEpoch = :now"
         refund_values[":utr"] = {"S": utr}
-    order_update = "SET refundStatus = :status, refundAmountPaise = :amount, refundedPaise = :amount, refundReviewedAtEpoch = :now"
-    client.transact_write_items(TransactItems=[
-        {"Update": {"TableName": table, "Key": {name: {"S": value} for name, value in refund_key.items()}, "UpdateExpression": refund_update, "ConditionExpression": "attribute_exists(PK) AND (#status = :requested OR #status = :approved)", "ExpressionAttributeNames": refund_names, "ExpressionAttributeValues": refund_values}},
-        {"Update": {"TableName": table, "Key": {name: {"S": value} for name, value in order_key.items()}, "UpdateExpression": order_update, "ExpressionAttributeValues": {":status": {"S": next_status}, ":amount": {"N": str(amount_paise)}, ":now": {"N": str(now)}}}},
-    ])
+    order_values = {
+        ":status": {"S": next_status},
+        ":amount": {"N": str(amount_paise)},
+        ":comments": {"S": comments or ""},
+        ":decision": {"S": next_status if next_status in {"approved", "rejected"} else "approved"},
+        ":now": {"N": str(now)},
+        ":refundId": {"S": refund_key["SK"].removeprefix("REFUND#")},
+    }
+    order_assignments = [
+        "refundStatus = :status",
+        "refundAmountPaise = :amount",
+        "refundComments = :comments",
+        "refundDecision = :decision",
+        "refundReviewedAtEpoch = :now",
+    ]
+    order_condition = "attribute_exists(PK) AND refundId = :refundId"
+    if next_status == "confirmed":
+        order_assignments.append("refundedPaise = :amount")
+    elif next_status in {"approved", "rejected"}:
+        release_amount = requested_amount_paise if next_status == "rejected" else requested_amount_paise - amount_paise
+        if release_amount:
+            order_assignments.append("refundReservedPaise = refundReservedPaise - :release")
+            order_values[":release"] = {"N": str(release_amount)}
+            order_condition += " AND refundReservedPaise >= :release"
+    actions: list[dict[str, Any]] = [
+        {"Update": {"TableName": table, "Key": {name: {"S": value} for name, value in refund_key.items()}, "UpdateExpression": refund_update, "ConditionExpression": "attribute_exists(PK) AND #status IN (:requested, :approved, :needsReview)", "ExpressionAttributeNames": refund_names, "ExpressionAttributeValues": refund_values}},
+        {"Update": {"TableName": table, "Key": {name: {"S": value} for name, value in order_key.items()}, "UpdateExpression": "SET " + ", ".join(order_assignments), "ConditionExpression": order_condition, "ExpressionAttributeValues": order_values}},
+    ]
+    if notification_action is not None:
+        actions.append(notification_action)
+    client.transact_write_items(TransactItems=actions)
+
+
+def _refund_review_notification(
+    client: Any,
+    table: str,
+    *,
+    row: dict[str, Any],
+    lookup: dict[str, Any],
+    org_id: str,
+    order_id: str,
+    refund_id: str,
+    status: str,
+    amount_paise: int,
+    comments: str | None,
+    table_name: str,
+    now: int,
+) -> dict[str, Any] | None:
+    participant_email = row.get("participant_email")
+    registration_id = row.get("registration_id")
+    event_id = row.get("event_id")
+    recipient_ref = _optional_text(lookup, "participantId")
+    if not all(isinstance(value, str) and value for value in (participant_email, registration_id, event_id, recipient_ref)):
+        return None
+    action = build_notification_intent(
+        org_id=org_id,
+        event_id=event_id,
+        registration_id=registration_id,
+        order_id=order_id,
+        outbox_id=f"refund-review-notification-{refund_id}-{status}",
+        recipient_ref=recipient_ref,
+        email=participant_email,
+        phone=row.get("participant_phone") if isinstance(row.get("participant_phone"), str) else None,
+        template_id="refund.reviewed",
+        variables={
+            "registration_reference": str(row.get("registration_reference") or registration_id),
+            "event_name": str(row.get("event_name") or event_id),
+            "participant_name": str(row.get("participant_name") or "Participant"),
+            "order_id": order_id,
+            "refund_status": "APPROVED" if status == "approved" else "REJECTED",
+            "refund_amount_display": format_paise(amount_paise),
+            "reviewer_note": comments or "",
+        },
+        dedupe_key=f"refund-review-{refund_id}-{status}",
+        now_epoch=now,
+    )
+    action["Put"]["TableName"] = table_name
+    return action
 
 
 def _iso_date(epoch: Any) -> str:
@@ -1550,7 +1708,7 @@ def _optional_bounded_text(value: Any, name: str, minimum: int, maximum: int) ->
 def _refund_result(result: Any) -> dict[str, Any] | None:
     if not getattr(result, "refund_id", None):
         return None
-    return {"id": result.refund_id, "status": result.refund_status, "requestedRefundAmount": result.refund_amount_paise}
+    return {"id": result.refund_id, "status": result.refund_status, "requestedRefundAmount": result.refund_amount_paise, "registrationReference": result.registration_reference}
 
 
 def _compat_roster_items(
@@ -1666,9 +1824,10 @@ def _compat_registration_view(row: dict[str, Any], event_id: str, event_name: st
     from datetime import datetime, timezone
 
     created_at = datetime.fromtimestamp(created_at_epoch, tz=timezone.utc).isoformat() if isinstance(created_at_epoch, int) else None
+    registration_id = row.get("registrationId")
     return {
-        "id": row.get("registrationId"),
-        "registrationReference": row.get("registrationId"),
+        "id": registration_id,
+        "registrationReference": row.get("registrationReference") or (display_registration_reference(registration_id) if isinstance(registration_id, str) else None),
         "event": {"id": event_id, "name": event_name},
         "participant": {"name": participant.get("fullName") or "Participant", "email": participant.get("email"), "phone": participant.get("phone")},
         "participants": [
