@@ -65,8 +65,7 @@ def test_full_refund_excludes_non_refundable_participant_fee() -> None:
 
 
 def test_organizer_approval_does_not_implicitly_execute_refund() -> None:
-    with pytest.raises(CancellationUnavailable):
-        decide_cancellation_refund(
+    result = decide_cancellation_refund(
             CancellationPolicy(True, "organizer_approval", 1_800_000_000, None, True),
             payment_status="captured",
             participant_payable_paise=52_000,
@@ -74,6 +73,8 @@ def test_organizer_approval_does_not_implicitly_execute_refund() -> None:
             fee_bearer="participant",
             now_epoch=1_700_000_000,
         )
+    assert result.refund_status == "requested"
+    assert result.refund_amount_paise == 52_000
 
 
 def test_cancellation_transaction_releases_confirmed_inventory_and_enqueues_refund() -> None:

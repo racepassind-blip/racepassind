@@ -27,6 +27,7 @@ class FakeDynamo:
     def __init__(self, records: list[dict[str, dict[str, str]]]) -> None:
         self.records = records
         self.updated: list[dict[str, object]] = []
+        self.transactions: list[dict[str, object]] = []
 
     def scan(self, **_: object) -> dict[str, object]:
         return {"Items": self.records}
@@ -40,6 +41,10 @@ class FakeDynamo:
 
     def update_item(self, **kwargs: object) -> dict[str, object]:
         self.updated.append(kwargs)
+        return {}
+
+    def transact_write_items(self, **kwargs: object) -> dict[str, object]:
+        self.transactions.append(kwargs)
         return {}
 
 
@@ -135,21 +140,35 @@ def _fixture() -> tuple[FakeDynamo, FakeSqs]:
     return FakeDynamo(records), FakeSqs()
 
 
-def test_process_publishes_idempotent_refund_command(monkeypatch) -> None:
+def test_link_queues_manual_refund_evidence_without_cashfree_call(monkeypatch) -> None:
     dynamo, sqs = _fixture()
-    monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "https://sqs.example/commands")
     monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs if name == "sqs" else dynamo))
 
-    result = _cashfree_refund_action(dynamo, "CoreTable", "refund-1", "process", "admin-1")
+    result = _cashfree_refund_action(
+        dynamo,
+        "CoreTable",
+        "refund-1",
+        "link",
+        "admin-1",
+        {"provider_refund_id": "cashfree-refund-1", "refund_utr": "utr-1"},
+    )
 
     assert result["status"] == "PROCESSING"
-    assert len(sqs.messages) == 1
-    message = json.loads(sqs.messages[0]["MessageBody"])
-    assert message["command_type"] == "RequestRefund"
-    assert message["command"]["payment_id"] == "pay-1"
-    assert message["command"]["refund_id"] == "refund-1"
-    assert len(message["command"]["idempotency_key"]) >= 16
-    assert dynamo.updated[-1]["ConditionExpression"].startswith("#status = :approved")
+    assert sqs.messages == []
+    actions = dynamo.transactions[0]["TransactItems"]
+    assert actions[0]["Update"]["ExpressionAttributeValues"][":pending"] == {"S": "pending"}
+    assert actions[1]["Put"]["Item"]["jobType"] == {"S": "RECORD_MANUAL_REFUND"}
+    assert actions[1]["Put"]["Item"]["providerRefundId"] == {"S": "cashfree-refund-1"}
+
+
+def test_process_is_disabled_even_if_called_directly() -> None:
+    dynamo, _ = _fixture()
+    try:
+        _cashfree_refund_action(dynamo, "CoreTable", "refund-1", "process", "admin-1")
+    except ValueError as error:
+        assert "automatic Cashfree refunds are disabled" in str(error)
+    else:
+        raise AssertionError("automatic Cashfree refund action was not rejected")
 
 
 def test_link_rejects_duplicate_provider_refund_ids(monkeypatch) -> None:
@@ -166,3 +185,51 @@ def test_link_rejects_duplicate_provider_refund_ids(monkeypatch) -> None:
         assert str(error) == "provider refund ID is already linked to another refund"
     else:
         raise AssertionError("duplicate provider refund ID was accepted")
+
+
+def test_link_accepts_a_webhook_needs_review_refund(monkeypatch) -> None:
+    dynamo, sqs = _fixture()
+    dynamo.records[0]["status"] = _s("needs_review")
+    dynamo.records[0]["organizerDecision"] = _s("approved")
+    dynamo.records[0]["providerRefundId"] = _s("cashfree-refund-after-webhook")
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs if name == "sqs" else dynamo))
+
+    result = _cashfree_refund_action(
+        dynamo,
+        "CoreTable",
+        "refund-1",
+        "link",
+        "admin-1",
+        {"provider_refund_id": "cashfree-refund-after-webhook"},
+    )
+
+    assert result["status"] == "PROCESSING"
+    assert "organizerDecision = :approvedDecision" in dynamo.transactions[0]["TransactItems"][0]["Update"]["ConditionExpression"]
+
+
+def test_link_rejects_requested_refund_before_organizer_approval(monkeypatch) -> None:
+    dynamo, sqs = _fixture()
+    dynamo.records[0]["status"] = _s("requested")
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs if name == "sqs" else dynamo))
+
+    try:
+        _cashfree_refund_action(dynamo, "CoreTable", "refund-1", "link", "admin-1", {"provider_refund_id": "cashfree-refund-1"})
+    except ValueError as error:
+        assert str(error) == "organizer approval is required before recording a Cashfree refund"
+    else:
+        raise AssertionError("requested refund reached the admin execution step")
+    assert dynamo.transactions == []
+
+
+def test_link_rejects_needs_review_without_organizer_approval(monkeypatch) -> None:
+    dynamo, sqs = _fixture()
+    dynamo.records[0]["status"] = _s("needs_review")
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: sqs if name == "sqs" else dynamo))
+
+    try:
+        _cashfree_refund_action(dynamo, "CoreTable", "refund-1", "link", "admin-1", {"provider_refund_id": "cashfree-refund-1"})
+    except ValueError as error:
+        assert str(error) == "organizer approval is required before recording a Cashfree refund"
+    else:
+        raise AssertionError("unapproved needs-review refund reached the admin execution step")
+    assert dynamo.transactions == []
