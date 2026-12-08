@@ -108,7 +108,7 @@ def test_logo_upload_persists_durable_key_and_returns_signed_url(monkeypatch: py
     s3 = _S3()
     monkeypatch.setattr(organization_api, "resolve_authenticated", lambda _event: SimpleNamespace(subject="user-1"))
     monkeypatch.setattr(organization_api, "require_organization_membership", lambda *_args, **_kwargs: None)
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamodb if name == "dynamodb" else s3))
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name, **_kwargs: dynamodb if name == "dynamodb" else s3))
 
     response = handler(
         {
@@ -166,7 +166,7 @@ def test_logo_upload_rejects_cross_organization_membership_before_s3(monkeypatch
         "require_organization_membership",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("organization membership is required")),
     )
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamodb if name == "dynamodb" else s3))
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name, **_kwargs: dynamodb if name == "dynamodb" else s3))
 
     response = handler(
         {
@@ -206,7 +206,7 @@ def test_logo_upload_cleans_new_object_when_profile_update_fails(monkeypatch: py
     s3 = _S3()
     monkeypatch.setattr(organization_api, "resolve_authenticated", lambda _event: SimpleNamespace(subject="user-1"))
     monkeypatch.setattr(organization_api, "require_organization_membership", lambda *_args, **_kwargs: None)
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: dynamodb if name == "dynamodb" else s3))
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name, **_kwargs: dynamodb if name == "dynamodb" else s3))
 
     response = handler(
         {
@@ -226,7 +226,7 @@ def test_logo_upload_cleans_new_object_when_profile_update_fails(monkeypatch: py
 def test_profile_view_resolves_logo_key_to_a_fresh_signed_url(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ORGANIZATION_MEDIA_BUCKET", "sportpass-dev-organization-media")
     s3 = _S3()
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda _name: s3))
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda _name, **_kwargs: s3))
 
     view = organization_api._organization_view({
         "organizationId": {"S": "org-1"},
@@ -235,6 +235,26 @@ def test_profile_view_resolves_logo_key_to_a_fresh_signed_url(monkeypatch: pytes
     })
 
     assert view["logoUrl"] == "https://media.test/organizations/org-1/logo/logo.png?expires=900"
+
+
+def test_logo_s3_client_uses_regional_virtual_hosted_endpoints(monkeypatch: pytest.MonkeyPatch):
+    captured: dict[str, object] = {}
+
+    def client(name: str, **kwargs: object) -> _S3:
+        captured["name"] = name
+        captured.update(kwargs)
+        return _S3()
+
+    monkeypatch.setenv("AWS_REGION", "ap-south-1")
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=client))
+
+    organization_api._organization_media_s3_client()
+
+    assert captured["name"] == "s3"
+    assert captured["region_name"] == "ap-south-1"
+    config = captured["config"]
+    assert getattr(config, "signature_version") == "s3v4"
+    assert getattr(config, "s3")["addressing_style"] == "virtual"
 
 
 def test_serverless_registers_private_organization_logo_media_contract():

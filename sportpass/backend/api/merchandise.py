@@ -603,9 +603,7 @@ def _organizer_organizations(
             profiles.append(profile)
     media_client = None
     if os.environ.get("ORGANIZATION_MEDIA_BUCKET") and any(_optional_text(profile, "logoKey") for profile in profiles):
-        import boto3
-
-        media_client = boto3.client("s3")
+        media_client = _organization_media_s3_client()
     return [
         _organizer_organization_view(profile, s3_client=media_client)
         for profile in profiles
@@ -667,6 +665,18 @@ def _organization_logo_url(profile: dict[str, Any], *, s3_client: Any | None = N
             ExpiresIn=ttl,
         )
     return _optional_text(profile, "logoUrl")
+
+
+def _organization_media_s3_client() -> Any:
+    import boto3
+    from botocore.config import Config
+
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    return boto3.client(
+        "s3",
+        region_name=region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+    )
 
 
 def _organizer_list(client: Any, table: str, user_id: str) -> list[dict[str, Any]]:

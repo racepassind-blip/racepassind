@@ -87,10 +87,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                             print(json.dumps({"event": "verification_document_replacement_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
                 return _response(201, _document_views(s3, [document])[0], request_id)
             if route == "POST /organizer/organizations/{organizationId}/logo":
-                import boto3
-
                 content_type, extension, content = _logo_upload(event)
-                s3 = boto3.client("s3")
+                s3 = _organization_media_s3_client()
                 bucket = _required_environment("ORGANIZATION_MEDIA_BUCKET")
                 object_key = f"organizations/{organization_id}/logo/{uuid.uuid4().hex}.{extension}"
                 previous_key = _text(profile, "logoKey")
@@ -516,10 +514,20 @@ def _logo_url_for_profile(profile: dict[str, Any]) -> str | None:
     if object_key:
         if not os.environ.get("ORGANIZATION_MEDIA_BUCKET"):
             return _text(profile, "logoUrl")
-        import boto3
-
-        return _logo_url(boto3.client("s3"), object_key)
+        return _logo_url(_organization_media_s3_client(), object_key)
     return _text(profile, "logoUrl")
+
+
+def _organization_media_s3_client() -> Any:
+    import boto3
+    from botocore.config import Config
+
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    return boto3.client(
+        "s3",
+        region_name=region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+    )
 
 
 def _update_organization_logo(
