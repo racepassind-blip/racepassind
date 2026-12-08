@@ -28,6 +28,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if route in {
             "GET /organizer/organizations/{organizationId}",
             "PUT /organizer/organizations/{organizationId}",
+            "POST /organizer/organizations/{organizationId}/logo",
             "GET /organizer/organizations/{organizationId}/paid-verification",
             "GET /organizer/organizations/{organizationId}/paid-verification/documents",
             "POST /organizer/organizations/{organizationId}/paid-verification",
@@ -85,6 +86,51 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         except Exception as cleanup_error:  # pragma: no cover - provider cleanup boundary
                             print(json.dumps({"event": "verification_document_replacement_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
                 return _response(201, _document_views(s3, [document])[0], request_id)
+            if route == "POST /organizer/organizations/{organizationId}/logo":
+                import boto3
+
+                content_type, extension, content = _logo_upload(event)
+                s3 = boto3.client("s3")
+                bucket = _required_environment("ORGANIZATION_MEDIA_BUCKET")
+                object_key = f"organizations/{organization_id}/logo/{uuid.uuid4().hex}.{extension}"
+                previous_key = _text(profile, "logoKey")
+                s3.put_object(
+                    Bucket=bucket,
+                    Key=object_key,
+                    Body=content,
+                    ContentType=content_type,
+                    ServerSideEncryption="AES256",
+                )
+                try:
+                    profile = _update_organization_logo(
+                        dynamodb,
+                        organization_id,
+                        object_key=object_key,
+                        content_type=content_type,
+                        size_bytes=len(content),
+                        previous_key=previous_key,
+                    )
+                except Exception:
+                    try:
+                        s3.delete_object(Bucket=bucket, Key=object_key)
+                    except Exception as cleanup_error:  # pragma: no cover - provider cleanup boundary
+                        print(json.dumps({"event": "organization_logo_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
+                    raise
+                if previous_key and previous_key != object_key:
+                    try:
+                        s3.delete_object(Bucket=bucket, Key=previous_key)
+                    except Exception as cleanup_error:  # pragma: no cover - provider cleanup boundary
+                        print(json.dumps({"event": "organization_logo_replacement_cleanup_failed", "organizationId": organization_id, "errorType": type(cleanup_error).__name__}))
+                return _response(
+                    201,
+                    {
+                        "organizationId": organization_id,
+                        "logoUrl": _logo_url(s3, object_key),
+                        "contentType": content_type,
+                        "sizeBytes": len(content),
+                    },
+                    request_id,
+                )
             if route == "POST /organizer/organizations/{organizationId}/payment-methods/request":
                 body = _json_body(event)
                 profile = _request_payment_methods(dynamodb, organization_id, profile, body)
@@ -201,6 +247,8 @@ def _route(event: dict[str, Any]) -> str:
     if method == "PUT" and path.startswith("/organizer/organizations/"):
         return "PUT /organizer/organizations/{organizationId}"
     if method == "POST" and isinstance(path, str) and path.startswith("/organizer/organizations/"):
+        if path.endswith("/logo"):
+            return "POST /organizer/organizations/{organizationId}/logo"
         if path.endswith("/paid-verification/documents"):
             return "POST /organizer/organizations/{organizationId}/paid-verification/documents"
         if path.endswith("/paid-verification"):
@@ -266,7 +314,7 @@ def _organization_view(item: dict[str, Any]) -> dict[str, Any]:
         "state": text("state"),
         "description": text("description"),
         "website": text("website"),
-        "logoUrl": text("logoUrl"),
+        "logoUrl": _logo_url_for_profile(item),
         "status": text("status") or "active",
         "onboardingStatus": "completed" if text("organizationType") and text("city") and text("state") else "pending",
         "allowDirectUpi": _bool(item, "allowDirectUpi"),
@@ -408,6 +456,97 @@ def _document_upload(event: dict[str, Any]) -> tuple[dict[str, Any], bytes, str]
         file_data,
         file_content_type,
     )
+
+
+def _logo_upload(event: dict[str, Any]) -> tuple[str, str, bytes]:
+    headers = event.get("headers") if isinstance(event.get("headers"), dict) else {}
+    content_type = next(
+        (
+            str(value)
+            for key, value in headers.items()
+            if isinstance(key, str) and key.lower() == "content-type" and value
+        ),
+        "",
+    )
+    if not content_type.lower().startswith("multipart/form-data"):
+        raise ValueError("multipart logo upload is required")
+    raw = event.get("body")
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("logo upload is empty")
+    try:
+        payload = base64.b64decode(raw, validate=True) if event.get("isBase64Encoded") is True else raw.encode("utf-8")
+        message = BytesParser(policy=policy.default).parsebytes(
+            (f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n").encode("utf-8") + payload
+        )
+    except (ValueError, TypeError, UnicodeEncodeError) as error:
+        raise ValueError("logo upload is invalid") from error
+    extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+    for part in message.iter_attachments():
+        part_type = part.get_content_type()
+        body = part.get_payload(decode=True)
+        if not part.get_filename() or not isinstance(body, bytes):
+            continue
+        if part_type not in extensions:
+            raise ValueError("Only JPEG, PNG, and WebP logos are supported")
+        if not body:
+            raise ValueError("Logo file is empty")
+        if len(body) > 5 * 1024 * 1024:
+            raise ValueError("Logo must be 5 MB or smaller")
+        valid_signature = (
+            (part_type == "image/jpeg" and body.startswith(b"\xff\xd8\xff"))
+            or (part_type == "image/png" and body.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (part_type == "image/webp" and body.startswith(b"RIFF") and body[8:12] == b"WEBP")
+        )
+        if not valid_signature:
+            raise ValueError("Logo content does not match its declared type")
+        return part_type, extensions[part_type], body
+    raise ValueError("A logo image is required")
+
+
+def _logo_url(s3: Any, object_key: str) -> str:
+    return s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": _required_environment("ORGANIZATION_MEDIA_BUCKET"), "Key": object_key},
+        ExpiresIn=_environment_int("ORGANIZATION_MEDIA_SIGNED_URL_TTL_SECONDS", 900),
+    )
+
+
+def _logo_url_for_profile(profile: dict[str, Any]) -> str | None:
+    object_key = _text(profile, "logoKey")
+    if object_key:
+        if not os.environ.get("ORGANIZATION_MEDIA_BUCKET"):
+            return _text(profile, "logoUrl")
+        import boto3
+
+        return _logo_url(boto3.client("s3"), object_key)
+    return _text(profile, "logoUrl")
+
+
+def _update_organization_logo(
+    client: Any,
+    organization_id: str,
+    *,
+    object_key: str,
+    content_type: str,
+    size_bytes: int,
+    previous_key: str | None,
+) -> dict[str, Any]:
+    response = client.update_item(
+        TableName=_required_environment("CORE_TABLE_NAME"),
+        Key={"PK": {"S": f"ORG#{organization_id}"}, "SK": {"S": "PROFILE"}},
+        UpdateExpression="SET logoKey = :logoKey, logoContentType = :contentType, logoSizeBytes = :sizeBytes, logoUpdatedAtEpoch = :now REMOVE logoUrl",
+        ExpressionAttributeValues={
+            ":logoKey": {"S": object_key},
+            ":contentType": {"S": content_type},
+            ":sizeBytes": {"N": str(size_bytes)},
+            ":now": {"N": str(int(__import__("time").time()))},
+            ":previousKey": {"S": previous_key or ""},
+        },
+        ConditionExpression="attribute_exists(PK) AND (attribute_not_exists(logoKey) OR logoKey = :previousKey)",
+        ReturnValues="ALL_NEW",
+    )
+    updated = response.get("Attributes") if isinstance(response, dict) else None
+    return updated if isinstance(updated, dict) else _get_organizer_profile(client, organization_id)
 
 
 def _document_views(s3: Any, documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -555,6 +694,19 @@ def _required_environment(name: str) -> str:
     if not value:
         raise RuntimeError(f"missing required environment setting: {name}")
     return value
+
+
+def _environment_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise RuntimeError(f"{name} must be an integer") from error
+    if parsed <= 0:
+        raise RuntimeError(f"{name} must be greater than zero")
+    return parsed
 
 
 def _domain_error(error: Exception, request_id: str) -> dict[str, Any]:

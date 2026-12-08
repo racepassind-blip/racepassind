@@ -41,6 +41,10 @@ their state to V2 contracts. In particular:
 - Organizer verification documents are stored in a retained, encrypted, private
   S3 bucket and exposed to the organizer/admin screens only through short-lived
   presigned reads.
+- Organizer profile logos use a separate retained, encrypted, private S3 bucket.
+  The authenticated organization route validates image content, stores only a
+  durable object key in CoreTable, and returns short-lived presigned reads;
+  replacement cleanup is best-effort after the profile reference is updated.
 - Admin MFA setup and participant password recovery use Cognito's native
   software-token and forgot-password flows rather than V1-only HTTP endpoints.
 - Participant export, deletion preview and account deletion are scoped to the

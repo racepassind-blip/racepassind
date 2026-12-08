@@ -584,7 +584,13 @@ def _inventory_summary(client: Any, table: str, listing: dict[str, Any]) -> dict
     return {"products": [{"productId": product.get("id"), "productName": product.get("name"), "variants": [{"variantId": variant.get("id"), "label": variant.get("label"), "stock": _integer(variant.get("stock"), "stock", 0), "sold": sold.get(variant.get("id"), 0)} for variant in product.get("variants", [])]} for product in catalog.get("products", [])]}
 
 
-def _organizer_organizations(client: Any, table: str, user_id: str, *, is_admin: bool = False) -> list[dict[str, Any]]:
+def _organizer_organizations(
+    client: Any,
+    table: str,
+    user_id: str,
+    *,
+    is_admin: bool = False,
+) -> list[dict[str, Any]]:
     if is_admin:
         profiles = _scan_organization_profiles(client, table)
     else:
@@ -595,7 +601,16 @@ def _organizer_organizations(client: Any, table: str, user_id: str, *, is_admin:
             profile = _get(client, table, organization_profile_key(organization_id)) or {}
             profile.setdefault("organizationId", {"S": organization_id})
             profiles.append(profile)
-    return [_organizer_organization_view(profile) for profile in profiles if _optional_text(profile, "organizationId")]
+    media_client = None
+    if os.environ.get("ORGANIZATION_MEDIA_BUCKET") and any(_optional_text(profile, "logoKey") for profile in profiles):
+        import boto3
+
+        media_client = boto3.client("s3")
+    return [
+        _organizer_organization_view(profile, s3_client=media_client)
+        for profile in profiles
+        if _optional_text(profile, "organizationId")
+    ]
 
 
 def _scan_organization_profiles(client: Any, table: str) -> list[dict[str, Any]]:
@@ -621,7 +636,7 @@ def _scan_organization_profiles(client: Any, table: str) -> list[dict[str, Any]]
     return profiles
 
 
-def _organizer_organization_view(profile: dict[str, Any]) -> dict[str, Any]:
+def _organizer_organization_view(profile: dict[str, Any], *, s3_client: Any | None = None) -> dict[str, Any]:
     organization_id = _optional_text(profile, "organizationId") or ""
     has_setup = all(_optional_text(profile, field) for field in ("organizationType", "city", "state"))
     return {
@@ -632,13 +647,26 @@ def _organizer_organization_view(profile: dict[str, Any]) -> dict[str, Any]:
         "state": _optional_text(profile, "state"),
         "description": _optional_text(profile, "description"),
         "website": _optional_text(profile, "website"),
-        "logoUrl": _optional_text(profile, "logoUrl"),
+        "logoUrl": _organization_logo_url(profile, s3_client=s3_client),
         "status": _optional_text(profile, "status") or "active",
         "onboardingStatus": "completed" if has_setup else "pending",
         "allowDirectUpi": profile.get("allowDirectUpi", {}).get("BOOL") is True,
         "allowCashfree": profile.get("allowCashfree", {}).get("BOOL") is True,
         "paidVerificationStatus": _optional_text(profile, "paidVerificationStatus") or "NOT_SUBMITTED",
     }
+
+
+def _organization_logo_url(profile: dict[str, Any], *, s3_client: Any | None = None) -> str | None:
+    object_key = _optional_text(profile, "logoKey")
+    bucket = os.environ.get("ORGANIZATION_MEDIA_BUCKET")
+    if object_key and bucket and s3_client is not None:
+        ttl = int(os.environ.get("ORGANIZATION_MEDIA_SIGNED_URL_TTL_SECONDS", "900"))
+        return s3_client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": object_key},
+            ExpiresIn=ttl,
+        )
+    return _optional_text(profile, "logoUrl")
 
 
 def _organizer_list(client: Any, table: str, user_id: str) -> list[dict[str, Any]]:

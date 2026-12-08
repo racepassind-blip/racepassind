@@ -77,6 +77,8 @@ provider:
       Ref: EventMediaBucket
     MERCHANDISE_BUCKET:
       Ref: MerchandiseBucket
+    ORGANIZATION_MEDIA_BUCKET:
+      Ref: OrganizationMediaBucket
     VERIFICATION_BUCKET:
       Ref: VerificationBucket
     TICKET_QUEUE_URL:
@@ -293,6 +295,11 @@ functions:
       - httpApi:
           method: PUT
           path: /organizer/organizations/{organizationId}
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/organizations/{organizationId}/logo
           authorizer:
             name: sportpassJwt
       - httpApi:
@@ -1843,6 +1850,17 @@ resources:
                     - s3:GetObject
                   Resource:
                     Fn::Join: ['', [Fn::GetAtt: [VerificationBucket, Arn], '/*']]
+          - PolicyName: organization-profile-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:PutObject
+                    - s3:GetObject
+                    - s3:DeleteObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [OrganizationMediaBucket, Arn], '/*']]
           - PolicyName: organization-cognito-membership
             PolicyDocument:
               Version: '2012-10-17'
@@ -2099,6 +2117,15 @@ resources:
                     - s3:DeleteObject
                   Resource:
                     Fn::Join: ['', [Fn::GetAtt: [MerchandiseBucket, Arn], '/*']]
+          - PolicyName: merchandise-organization-profile-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                  Resource:
+                    Fn::Join: ['', [Fn::GetAtt: [OrganizationMediaBucket, Arn], '/*']]
           - PolicyName: merchandise-payment-command
             PolicyDocument:
               Version: '2012-10-17'
@@ -2923,6 +2950,36 @@ resources:
         VersioningConfiguration:
           Status: Enabled
 
+    OrganizationMediaBucket:
+      Type: AWS::S3::Bucket
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        BucketName: ${self:service}-${self:provider.stage}-organization-media
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        VersioningConfiguration:
+          Status: Enabled
+        LifecycleConfiguration:
+          Rules:
+            - Id: expire-noncurrent-organization-logo-versions
+              Status: Enabled
+              Prefix: organizations/
+              NoncurrentVersionExpiration:
+                NoncurrentDays: 30
+            - Id: abort-incomplete-organization-media-uploads
+              Status: Enabled
+              Prefix: organizations/
+              AbortIncompleteMultipartUpload:
+                DaysAfterInitiation: 1
+
     MerchandiseBucket:
       Type: AWS::S3::Bucket
       DeletionPolicy: Retain
@@ -2996,6 +3053,9 @@ resources:
     TicketBucketName:
       Value:
         Ref: TicketBucket
+    OrganizationMediaBucketName:
+      Value:
+        Ref: OrganizationMediaBucket
     TicketQueueUrl:
       Value:
         Ref: TicketQueue
