@@ -145,13 +145,19 @@ def _validate_template(template_id: str, template_version: int, locale: str, var
     ticket_url = variables.get("ticket_url")
     if ticket_url is not None:
         parsed = urlparse(ticket_url)
-        if parsed.scheme != "https" or parsed.netloc != "sportpassindia.com" or not parsed.path.startswith("/"):
+        if parsed.scheme != "https" or not _is_sportpass_host(parsed.hostname) or not parsed.path.startswith("/"):
             raise NotificationCommandError("ticket_url is not an approved HTTPS URL")
     status_url = variables.get("status_url")
     if status_url is not None:
         parsed = urlparse(status_url)
-        if parsed.scheme != "https" or parsed.netloc != "sportpassindia.com" or parsed.path != "/signup":
+        if parsed.scheme != "https" or not _is_sportpass_host(parsed.hostname) or parsed.path != "/signup":
             raise NotificationCommandError("status_url is not an approved HTTPS URL")
+
+
+def _is_sportpass_host(host: str | None) -> bool:
+    return host == "sportpassindia.com" or (
+        host is not None and host.endswith(".sportpassindia.com")
+    )
 
 
 def _layout(

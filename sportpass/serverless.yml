@@ -57,6 +57,7 @@ provider:
           - Ref: SportPassUserPoolClient
   environment:
     SPORTPASS_STAGE: ${self:provider.stage}
+    SPORTPASS_PUBLIC_SITE_URL: ${env:SPORTPASS_PUBLIC_SITE_URL, ''}
     # Production remains fail-closed. The dev deployment workflow explicitly
     # opts out until the shared admin MFA enrollment flow is enabled there.
     ADMIN_MFA_ENABLED: ${env:SPORTPASS_ADMIN_MFA_ENABLED, 'true'}

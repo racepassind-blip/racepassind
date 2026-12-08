@@ -93,6 +93,11 @@ def test_templates_escape_html_and_reject_untrusted_ticket_hosts():
     with pytest.raises(NotificationCommandError, match="approved HTTPS URL"):
         render_email(command.template_id, command.template_version, command.locale, bad_variables)
 
+    dev_variables = dict(command.variables)
+    dev_variables["ticket_url"] = "https://dev.sportpassindia.com/ticket/reg-1#access_token=token"
+    dev_email = render_email(command.template_id, command.template_version, command.locale, dev_variables)
+    assert "https://dev.sportpassindia.com/ticket/reg-1#access_token=token" in dev_email.html_body
+
 
 def test_email_ticket_attachment_reference_is_allowlisted():
     raw = _raw_command()

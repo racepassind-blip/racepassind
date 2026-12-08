@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from urllib.parse import quote
 from typing import Any
 
@@ -174,7 +175,15 @@ def build_application_notification_intent(
 
 
 def ticket_url(registration_id: str, access_token: str | None = None) -> str:
-    url = f"https://sportpassindia.com/ticket/{registration_id}"
+    site_origin = os.getenv("SPORTPASS_PUBLIC_SITE_URL")
+    if not site_origin:
+        stage = os.getenv("SPORTPASS_STAGE", "prod").strip().lower()
+        site_origin = (
+            "https://sportpassindia.com"
+            if stage in {"prod", "production"}
+            else f"https://{stage}.sportpassindia.com"
+        )
+    url = f"{site_origin.rstrip('/')}/ticket/{registration_id}"
     if access_token:
         return f"{url}#access_token={quote(access_token, safe='')}"
     return url

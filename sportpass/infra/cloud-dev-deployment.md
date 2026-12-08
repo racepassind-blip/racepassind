@@ -26,6 +26,12 @@ these settings:
 - Node.js: 22
 - Custom domain: `dev.sportpassindia.com`
 
+Core builds emailed ticket links from `SPORTPASS_PUBLIC_SITE_URL`; when it is
+unset, the deployed `SPORTPASS_STAGE` selects the matching SportPass site host
+(`dev.sportpassindia.com` for the cloud-dev stack and the root domain for
+production). This keeps emailed guest tickets on the same environment as the
+registration and ticket API.
+
 Set these Pages environment variables for the production environment:
 
 ```text
