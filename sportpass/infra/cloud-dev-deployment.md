@@ -76,8 +76,10 @@ merchant account identifier, and payment return URL. Set
 uses that identifier only to bind its payment command to the payment-service
 account; it never receives the Cashfree secret itself.
 
-SES sending uses the Notifications Lambda execution role (`ses:SendEmail`); it
-does not need an SES API key in Secrets Manager. To use Resend, save both the
+SES sending uses the Notifications Lambda execution role. The role needs
+`ses:SendEmail` for ordinary messages and `ses:SendRawEmail` for confirmation
+messages that include the PDF ticket; it does not need an SES API key in
+Secrets Manager. To use Resend, save both the
 API key and the Resend-specific `from` value in the Resend section, select
 Resend as primary or secondary, and enable email only after the readiness badge
 is green. The sender identity must be verified by the selected provider. The
@@ -138,6 +140,25 @@ operation. `DeleteAlarms` covers stack updates/removal, and
 `DescribeAlarms` supports deployment reconciliation. Do not grant these
 actions to the notification delivery, command, publisher, or recovery Lambda
 roles. Do not use long-lived AWS access keys in GitHub.
+
+The Core stack also manages the lifecycle configuration on the private ticket
+bucket. The GitHub Actions deployment role therefore needs this bucket-level
+statement; the resource is the bucket ARN without `/*`:
+
+```json
+{
+  "Sid": "ManageSportPassTicketBucketLifecycle",
+  "Effect": "Allow",
+  "Action": "s3:PutLifecycleConfiguration",
+  "Resource": "arn:aws:s3:::sportpass-dev-tickets"
+}
+```
+
+This belongs only to the role configured by `SPORTPASS_DEV_AWS_ROLE_ARN`, which
+CloudFormation uses for the Serverless stack deployment. Do not add it to the
+ticket worker, ticket retention Lambda, observer role, or bucket policy, and do
+not replace it with broad `s3:*` access. The lifecycle rules remain required for
+noncurrent ticket versions, expired delete markers, and incomplete uploads.
 
 ## What is deliberately not automated yet
 

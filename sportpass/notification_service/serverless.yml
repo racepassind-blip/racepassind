@@ -294,7 +294,11 @@ resources:
                   Resource:
                     - Fn::GetAtt: [NotificationDeliveryQueue, Arn]
                 - Effect: Allow
-                  Action: [ses:SendEmail]
+                  # Simple messages use SendEmail; PDF/MIME messages use the
+                  # raw-send authorization path exposed by the SESv2 client.
+                  Action:
+                    - ses:SendEmail
+                    - ses:SendRawEmail
                   Resource: '*'
                 - Effect: Allow
                   Action: [s3:GetObject]
