@@ -96,7 +96,7 @@ interface OrganizerRegistration {
   participant: { name: string; email: string | null; phone: string | null };
   participants?: Array<{ index: number; participant: { name: string; email: string | null; phone: string | null }; responses?: Record<string, unknown> }>;
   participantCount?: number;
-  ticket: { id: string; name: string; category: string | null };
+  ticket: { id: string; name: string; category: string | { id: string; name: string } | null };
   amountPaise: number;
   receivedAmountPaise: number | null;
   source: "online" | "manual";
@@ -119,6 +119,10 @@ interface OrganizerRegistration {
   refundStatus?: string;
   refundAmount?: number;
   refundUtr?: string | null;
+}
+
+function registrationCategoryName(category: OrganizerRegistration["ticket"]["category"]): string | null {
+  return typeof category === "string" ? category : category?.name ?? null;
 }
 
 interface RegistrationPage {
@@ -283,6 +287,7 @@ function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, picku
   };
 
   const targetTicket = eventTickets.find((t) => t.id === targetTicketId);
+  const categoryName = registrationCategoryName(registration.ticket.category);
   const currentPaise = registration.amountPaise ?? 0;
   const newPaise = targetTicket?.pricePaise ?? null;
   const diffPaise = newPaise !== null ? newPaise - currentPaise : null;
@@ -415,7 +420,7 @@ function RegistrationDetailDrawer({ registration, eventTickets, addonDefs, picku
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">Category</p>
-                <p className="mt-1 font-semibold">{registration.ticket.category ?? "—"}</p>
+                <p className="mt-1 font-semibold">{categoryName ?? "—"}</p>
                 <p className="text-xs text-muted-foreground">{registration.ticket.name}</p>
               </div>
               <div className="rounded-lg border bg-muted/20 p-3">
@@ -1330,7 +1335,7 @@ const OrganizerRegistrations = () => {
               {displayedRegistrations.map((registration) => <article key={registration.id} className="min-w-0 space-y-1.5 p-3">
                 <button type="button" onClick={() => setDetailRegistration(registration)} className="block w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="flex items-start justify-between gap-3"><span className="min-w-0 break-words font-semibold text-primary">{registration.participant.name}</span><span className="shrink-0 text-sm font-semibold">{registration.amountPaise === 0 ? "Free" : formatINR(registration.amountPaise)}</span></span>
-                  <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground"><span className="break-all font-mono">{registration.registrationReference}</span><span>·</span><span>{registration.ticket.category ?? registration.ticket.name}</span>{(registration.participantCount ?? registration.participants?.length ?? 1) > 1 && <><span>·</span><span>{registration.participantCount ?? registration.participants?.length} participants</span></>}</span>
+                  <span className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground"><span className="break-all font-mono">{registration.registrationReference}</span><span>·</span><span>{registrationCategoryName(registration.ticket.category) ?? registration.ticket.name}</span>{(registration.participantCount ?? registration.participants?.length ?? 1) > 1 && <><span>·</span><span>{registration.participantCount ?? registration.participants?.length} participants</span></>}</span>
                   {!eventScoped && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{registration.event.name}</span>}
                 </button>
                   <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 flex-wrap items-center gap-1.5">{registrationBadge(registration.status)}{registration.paymentStatus !== "not_required" && paymentBadge(registration.paymentStatus)}{registration.isManualEntry && <Badge variant="outline">Manual</Badge>}</div><div className="flex flex-wrap items-center justify-end gap-1">{reviewActions(registration)}<Button aria-label="View details" variant="ghost" size="sm" className="min-h-9 px-1.5 text-primary" onClick={() => setDetailRegistration(registration)}>Details<ChevronRight className="ml-0.5 h-4 w-4" /></Button></div></div>
@@ -1352,7 +1357,7 @@ const OrganizerRegistrations = () => {
               >
                 <TableCell><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setDetailRegistration(registration)} className="text-left font-semibold text-primary underline-offset-2 hover:underline focus-visible:underline">{registration.participant.name}</button>{registration.isManualEntry && <Badge variant="outline">Manual</Badge>}</div>{registration.participants && registration.participants.length > 1 && <p className="mt-0.5 text-xs text-muted-foreground">{registration.participants.length} participants</p>}<p className="mt-1 text-xs text-muted-foreground">{registration.participant.email ?? registration.participant.phone ?? "No contact details"}</p><p className="mt-1 font-mono text-xs font-medium text-foreground/70">{registration.registrationReference}</p></TableCell>
                 {!eventScoped && <TableCell><p className="max-w-44 truncate">{registration.event.name}</p></TableCell>}
-                <TableCell><p className="font-medium">{registration.ticket.category ?? "Uncategorised"}</p><p className="text-xs text-muted-foreground">{registration.ticket.name}</p></TableCell>
+                <TableCell><p className="font-medium">{registrationCategoryName(registration.ticket.category) ?? "Uncategorised"}</p><p className="text-xs text-muted-foreground">{registration.ticket.name}</p></TableCell>
                 {pickupEnabled && <TableCell>{primaryPickupName(registration) ? <span className="text-sm">{primaryPickupName(registration)}</span> : <span className="text-xs text-muted-foreground">—</span>}</TableCell>}
                 <TableCell className="font-semibold"><p>{formatINR(registration.amountPaise)}</p>{registration.receivedAmountPaise !== null && <p className="text-xs font-normal text-accent">Received {formatINR(registration.receivedAmountPaise)}</p>}</TableCell>
                 <TableCell>{paymentBadge(registration.paymentStatus)}</TableCell>
