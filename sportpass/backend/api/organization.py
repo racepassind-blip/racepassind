@@ -320,6 +320,10 @@ def _organization_view(item: dict[str, Any]) -> dict[str, Any]:
 def _paid_verification_view(profile: dict[str, Any], organization_id: str) -> dict[str, Any]:
     return {
         "organizationId": organization_id,
+        "organizationName": _text(profile, "name") or "Organization",
+        "organizationType": _text(profile, "organizationType"),
+        "city": _text(profile, "city"),
+        "state": _text(profile, "state"),
         "paidVerificationStatus": _text(profile, "paidVerificationStatus") or "NOT_SUBMITTED",
         "panNumber": _text(profile, "panNumber"),
         "nameAsPerPan": _text(profile, "nameAsPerPan"),

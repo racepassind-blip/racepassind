@@ -158,6 +158,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, [{"id": "primary", "upiId": upi_id, "payeeName": _optional_text(profile, "payeeName") or "", "status": _optional_text(profile, "directUpiDestinationStatus") or "UNDER_REVIEW", "submittedAt": _iso(_number(profile, "submittedAtEpoch", 0)), "reviewedAt": _iso(_number(profile, "reviewedAtEpoch", 0)), "rejectionReason": _optional_text(profile, "rejectionReason")}], request_id)
         if route.startswith("POST /admin/organizations/") and "/payment-destinations/" in route and route.endswith("/review"):
             organization_id = _path_value(event, "organizationId")
+            destination_id = _path_value(event, "destinationId")
+            if destination_id != "primary":
+                raise ValueError("payment destination is not available")
             body = _json_body(event)
             status = body.get("status")
             if status not in {"APPROVED", "REJECTED"}:

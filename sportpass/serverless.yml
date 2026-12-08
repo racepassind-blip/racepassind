@@ -1125,6 +1125,41 @@ functions:
           authorizer:
             name: sportpassJwt
       - httpApi:
+          method: POST
+          path: /admin/organizations/{organizationId}/paid-verification/review
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizations/{organizationId}/paid-verification/suspend
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/organizations/{organizationId}/direct-upi/audit
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /admin/organizations/{organizationId}/payment-destinations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /admin/organizations/{organizationId}/payment-destinations/{destinationId}/review
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/organizations/{organizationId}/direct-upi
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /admin/organizations/{organizationId}/cashfree
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
           method: GET
           path: /admin/credits/topups
           authorizer:
