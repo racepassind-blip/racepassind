@@ -57,12 +57,13 @@ class SesEmailProvider:
                 Content=content,
             )
         except Exception as error:  # pragma: no cover - AWS/provider boundary
-            code = getattr(error, "response", {}).get("Error", {}).get("Code") if hasattr(error, "response") else None
+            code = _aws_error_code(error)
             if code in {"MessageRejected", "InvalidParameterValue", "MailFromDomainNotVerifiedException"}:
-                raise ProviderDeliveryError("email provider rejected the message", retryable=False) from error
+                raise ProviderDeliveryError(f"email provider rejected the message ({code})", retryable=False) from error
             if code in {"Throttling", "TooManyRequestsException", "ServiceUnavailableException"}:
-                raise ProviderDeliveryError("email provider is temporarily unavailable", retryable=True) from error
-            raise ProviderDeliveryError("email provider outcome is ambiguous", retryable=False, ambiguous=True) from error
+                raise ProviderDeliveryError(f"email provider is temporarily unavailable ({code})", retryable=True) from error
+            detail = code or type(error).__name__
+            raise ProviderDeliveryError(f"email provider outcome is ambiguous ({detail})", retryable=False, ambiguous=True) from error
         message_id = response.get("MessageId") if isinstance(response, dict) else None
         if not isinstance(message_id, str) or not message_id:
             raise ProviderDeliveryError("email provider response is incomplete", retryable=False, ambiguous=True)
@@ -144,6 +145,17 @@ def _required_environment(name: str, environment: dict[str, str] | None = None) 
     if not value:
         raise RuntimeError(f"missing required environment setting: {name}")
     return value
+
+
+def _aws_error_code(error: Exception) -> str | None:
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return None
+    details = response.get("Error")
+    if not isinstance(details, dict):
+        return None
+    code = details.get("Code")
+    return code if isinstance(code, str) and code else None
 
 
 def _reply_to_addresses(environment: dict[str, str] | None = None) -> list[str]:

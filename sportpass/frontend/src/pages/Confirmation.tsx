@@ -6,6 +6,7 @@ import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError, API_BASE, downloadGuestTicket, downloadPrivateTicket, resolveCsrfToken, trackApiRequest } from "@/lib/api";
 import { formatPaise } from "@/lib/platform-fee";
+import { isTicketNotReadyError } from "@/lib/registration-ticket";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
@@ -156,7 +157,10 @@ const Confirmation = () => {
               };
             }
           } catch (ticketError) {
-            if (!(ticketError instanceof ApiError && [404, 409].includes(ticketError.status))) throw ticketError;
+            // Ticket issuance is asynchronous. A confirmed registration can
+            // briefly return 422 while the worker is still generating its PDF;
+            // keep the confirmed state visible and let the retry loop fetch it.
+            if (!isTicketNotReadyError(ticketError)) throw ticketError;
           }
           setConfirmation((current) => current ? {
             ...current,

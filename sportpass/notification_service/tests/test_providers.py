@@ -6,11 +6,14 @@ from email.parser import BytesParser
 import base64
 from types import SimpleNamespace
 
+import pytest
+
 from notification_service.notification_domain.templates import RenderedEmail
 from notification_service.notification_domain.templates import EmailAttachment
 from notification_service.handlers.delivery import _load_attachments
 from notification_service.notification_providers import email as email_providers
 from notification_service.notification_providers.email import ResendEmailProvider, SesEmailProvider
+from notification_service.notification_domain.errors import ProviderDeliveryError
 
 
 class FakeSes:
@@ -52,6 +55,23 @@ def test_ses_attachment_uses_multipart_raw_message(monkeypatch):
     assert attachment.get_filename() == "sportpass-reg-1.pdf"
     assert attachment.get_content_type() == "application/pdf"
     assert attachment.get_payload(decode=True) == b"%PDF-1.7 ticket"
+
+
+def test_ses_provider_keeps_safe_error_code_in_delivery_state(monkeypatch):
+    monkeypatch.setenv("NOTIFICATION_FROM_EMAIL", "noreply@sportpassindia.com")
+
+    class RejectedSes:
+        def send_email(self, **_kwargs):
+            error = RuntimeError("provider rejected")
+            error.response = {"Error": {"Code": "MessageRejected"}}
+            raise error
+
+    with pytest.raises(ProviderDeliveryError, match=r"rejected the message \(MessageRejected\)"):
+        SesEmailProvider(RejectedSes()).send(
+            destination="runner@example.com",
+            message=RenderedEmail("Subject", "Text", "<p>HTML</p>"),
+            idempotency_key="job-rejected",
+        )
 
 
 class FakeResendResponse:
