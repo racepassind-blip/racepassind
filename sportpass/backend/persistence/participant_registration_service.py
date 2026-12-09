@@ -141,7 +141,7 @@ def _registration_view(
         ],
         "participantCount": participant_count,
         "ticketType": {"name": _text(ticket, "name"), "category": None},
-        "amountPaise": _number(order, "participantPayablePaise"),
+        "amountPaise": _number_optional(registration, "participantPayablePaise", _number(order, "participantPayablePaise")),
         "currency": _text(order, "currency"),
         "status": "awaiting_payment" if status == "pending_payment" else status,
         "checkInStatus": "checked_in" if check_in_status == "checked_in" else "not_checked_in",

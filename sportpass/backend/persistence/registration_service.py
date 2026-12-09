@@ -27,6 +27,7 @@ from backend.reference_ids import registration_reference as compact_registration
 from .registration_transaction import (
     ParticipantSnapshot,
     RegistrationTransactionInput,
+    build_batch_registration_transaction,
     build_registration_transaction,
 )
 
@@ -50,6 +51,45 @@ class RegistrationResult:
     status: str = "pending_payment"
     confirmation_token: str | None = None
     claim_code: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BatchRegistrationEntry:
+    """One individually ticketed entry inside a shared checkout."""
+
+    ticket_id: str
+    participant: ParticipantSnapshot
+    participants: tuple[ParticipantSnapshot, ...]
+    addons_subtotal_paise: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BatchRegistrationResult:
+    registrations: tuple[RegistrationResult, ...]
+    order_id: str
+    participant_payable_paise: int
+    currency: str
+    reused_idempotent_result: bool = False
+
+    @property
+    def registration_id(self) -> str:
+        return self.registrations[0].registration_id
+
+    @property
+    def registration_reference(self) -> str | None:
+        return self.registrations[0].registration_reference
+
+    @property
+    def status(self) -> str:
+        return self.registrations[0].status
+
+    @property
+    def confirmation_token(self) -> str | None:
+        return self.registrations[0].confirmation_token
+
+    @property
+    def claim_code(self) -> str | None:
+        return self.registrations[0].claim_code
 
 
 def create_registration(
@@ -243,6 +283,170 @@ def create_registration(
     )
 
 
+def create_batch_registration(
+    client: DynamoClient,
+    *,
+    core_table_name: str,
+    event_id: str,
+    entries: tuple[BatchRegistrationEntry, ...],
+    caller_id: str,
+    idempotency_key: str,
+    payload_digest: str,
+    now_epoch: int | None = None,
+    owner_type: str = "account",
+    guest_credential_secret: bytes | None = None,
+) -> BatchRegistrationResult:
+    """Reserve several individual entries under one payable order."""
+
+    if not 2 <= len(entries) <= 15:
+        raise ValueError("batch checkout must contain between 2 and 15 entries")
+    now = int(time.time()) if now_epoch is None else now_epoch
+    lookup = _get(client, core_table_name, event_lookup_key(event_id))
+    if lookup is None:
+        raise RegistrationUnavailable("event is not available")
+    org_id = _required_text(lookup, "organizationId" if "organizationId" in lookup else "orgId")
+
+    parent_key, _ = command_key(org_id, caller_id, idempotency_key)
+    existing = _get(client, core_table_name, parent_key)
+    if existing is not None:
+        if _required_text(existing, "payloadDigest") != payload_digest:
+            raise IdempotencyConflict("idempotency key was reused with a different request")
+        if _optional_text(existing, "resultType", "") != "registration_batch":
+            raise IdempotencyConflict("idempotency key belongs to a different registration request")
+        return _replay_batch_result(
+            client,
+            core_table_name=core_table_name,
+            command=existing,
+            idempotency_key=idempotency_key,
+            guest_credential_secret=guest_credential_secret,
+            owner_type=owner_type,
+            now_epoch=now,
+        )
+
+    event = _get_required(client, core_table_name, event_meta_key(org_id, event_id))
+    event_inventory = _get_required(client, core_table_name, event_inventory_key(org_id, event_id))
+    if _required_text(event, "status") != "published" or not _required_bool(event, "registrationOpen"):
+        raise RegistrationUnavailable("registration is closed")
+    if now < _required_number(event, "registrationStartEpoch") or now >= _required_number(event, "registrationEndEpoch"):
+        raise RegistrationUnavailable("registration is outside its allowed window")
+
+    ticket_records: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    reservations = []
+    for entry in entries:
+        if not entry.participants or entry.participants[0] != entry.participant:
+            raise ValueError("participant must be the primary participant snapshot")
+        if entry.ticket_id not in ticket_records:
+            ticket_records[entry.ticket_id] = (
+                _get_required(client, core_table_name, ticket_meta_key(org_id, event_id, entry.ticket_id)),
+                _get_required(client, core_table_name, ticket_inventory_key(org_id, event_id, entry.ticket_id)),
+            )
+        ticket, ticket_inventory = ticket_records[entry.ticket_id]
+        _validate_ticket(ticket)
+        currency = _required_text(ticket, "currency")
+        if currency != "INR":
+            raise RegistrationUnavailable("ticket currency is not supported")
+        reservations.append(prepare_registration(RegistrationRequest(
+            event_id=event_id,
+            ticket_id=entry.ticket_id,
+            participant_count=len(entry.participants),
+            pricing=OrderPricingInput(
+                ticket_subtotal_paise=_required_number(ticket, "unitPricePaise"),
+                addons_subtotal_paise=entry.addons_subtotal_paise,
+                sportpass_fee_paise=_optional_number(event, "sportpassFeePaise", 0),
+                fee_bearer=_optional_text(event, "feeBearer", "participant"),
+                currency=currency,
+                policy_id=_required_text(event, "pricingPolicyId"),
+                policy_version=_required_number(event, "pricingPolicyVersion"),
+            ),
+            inventory=_inventory_state(ticket_inventory),
+            idempotency_key=f"{idempotency_key}:entry:{len(reservations)}",
+            now_epoch=now,
+            hold_expires_at_epoch=_required_number(event, "holdDurationSeconds") + now,
+        )))
+
+    registration_ids: list[str] = []
+    values: list[RegistrationTransactionInput] = []
+    order_id = uuid.uuid4().hex
+    for index, (entry, reservation) in enumerate(zip(entries, reservations)):
+        registration_id = uuid.uuid4().hex
+        registration_ids.append(registration_id)
+        guest_credentials = None
+        child_key = f"{idempotency_key}:entry:{index}"
+        if owner_type == "guest":
+            guest_credentials = derive_guest_credentials(
+                secret=guest_credential_secret or b"",
+                registration_id=registration_id,
+                idempotency_key=child_key,
+                now_epoch=now,
+            )
+        ticket, ticket_inventory = ticket_records[entry.ticket_id]
+        values.append(RegistrationTransactionInput(
+            org_id=org_id,
+            event_id=event_id,
+            event_name=_required_text(event, "name"),
+            ticket_id=entry.ticket_id,
+            registration_id=registration_id,
+            registration_reference=compact_registration_reference(registration_id),
+            order_id=order_id,
+            command_id=uuid.uuid4().hex,
+            outbox_id=uuid.uuid4().hex,
+            caller_id=caller_id,
+            idempotency_key=child_key,
+            payload_digest=canonical_payload_digest(
+                event_id=event_id,
+                ticket_id=entry.ticket_id,
+                participant=entry.participant,
+                participants=entry.participants,
+                addons_subtotal_paise=entry.addons_subtotal_paise,
+            ),
+            event_meta_version=_required_number(event, "version"),
+            ticket_meta_version=_required_number(ticket, "version"),
+            event_inventory_version=_required_number(event_inventory, "version"),
+            ticket_inventory_version=_required_number(ticket_inventory, "version"),
+            event_inventory=_inventory_state(event_inventory),
+            ticket_inventory=_inventory_state(ticket_inventory),
+            reservation=reservation,
+            participant=entry.participant,
+            participants=entry.participants,
+            now_epoch=now,
+            refund_policy_enabled=_optional_bool(event, "refundPolicyEnabled", False),
+            refund_policy_type=_optional_text(event, "refundPolicyType", "") or None,
+            refund_cutoff_at_epoch=_optional_number_or_none(event, "refundCutoffAtEpoch"),
+            refund_percentage=_optional_number_or_none(event, "refundPercentage"),
+            platform_fee_refundable=_optional_bool(event, "platformFeeRefundable", False),
+            owner_type=owner_type,
+            confirmation_token_hash=guest_credentials.confirmation_token_hash if guest_credentials else None,
+            confirmation_token_expires_at_epoch=guest_credentials.expires_at_epoch if guest_credentials else None,
+            claim_code_hash=guest_credentials.claim_code_hash if guest_credentials else None,
+            claim_code_expires_at_epoch=guest_credentials.expires_at_epoch if guest_credentials else None,
+        ))
+
+    transaction = build_batch_registration_transaction(
+        tuple(values),
+        parent_idempotency_key=idempotency_key,
+        parent_payload_digest=payload_digest,
+        parent_command_id=uuid.uuid4().hex,
+    )
+    client.transact_write_items(TransactItems=_replace_table_name(transaction.transact_items, core_table_name))
+    total = sum(reservation.pricing.participant_payable_paise for reservation in reservations)
+    results = tuple(RegistrationResult(
+        registration_id=value.registration_id,
+        order_id=order_id,
+        participant_payable_paise=reservation.pricing.participant_payable_paise,
+        currency=reservation.pricing.currency,
+        registration_reference=value.registration_reference,
+        status="confirmed" if total == 0 else "pending_payment",
+        confirmation_token=(derive_guest_credentials(secret=guest_credential_secret or b"", registration_id=value.registration_id, idempotency_key=f"{idempotency_key}:entry:{index}", now_epoch=now).confirmation_token if owner_type == "guest" else None),
+        claim_code=(derive_guest_credentials(secret=guest_credential_secret or b"", registration_id=value.registration_id, idempotency_key=f"{idempotency_key}:entry:{index}", now_epoch=now).claim_code if owner_type == "guest" else None),
+    ) for index, (value, reservation) in enumerate(zip(values, reservations)))
+    return BatchRegistrationResult(
+        registrations=results,
+        order_id=order_id,
+        participant_payable_paise=total,
+        currency=results[0].currency,
+    )
+
+
 def canonical_payload_digest(
     *,
     event_id: str,
@@ -276,6 +480,66 @@ def canonical_payload_digest(
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _replay_batch_result(
+    client: DynamoClient,
+    *,
+    core_table_name: str,
+    command: dict[str, Any],
+    idempotency_key: str,
+    guest_credential_secret: bytes | None,
+    owner_type: str,
+    now_epoch: int,
+) -> BatchRegistrationResult:
+    raw_ids = _optional_text(command, "resultIdsJson", "[]")
+    try:
+        registration_ids = json.loads(raw_ids)
+    except json.JSONDecodeError as error:
+        raise RegistrationUnavailable("saved registration result is incomplete") from error
+    if not isinstance(registration_ids, list) or not registration_ids or not all(isinstance(item, str) for item in registration_ids):
+        raise RegistrationUnavailable("saved registration result is incomplete")
+    order_id = _required_text(command, "resultOrderId")
+    currency = _required_text(command, "currency")
+    results: list[RegistrationResult] = []
+    for index, registration_id in enumerate(registration_ids):
+        lookup = _get(client, core_table_name, registration_lookup_key(registration_id))
+        if lookup is None:
+            raise RegistrationUnavailable("saved registration result is incomplete")
+        org_id = _required_text(lookup, "orgId")
+        registration = _get(client, core_table_name, {
+            "PK": f"ORG#{org_id}#REG#{registration_id}",
+            "SK": "META",
+        })
+        if registration is None:
+            raise RegistrationUnavailable("saved registration result is incomplete")
+        token = claim = None
+        if owner_type == "guest":
+            credentials = derive_guest_credentials(
+                secret=guest_credential_secret or b"",
+                registration_id=registration_id,
+                idempotency_key=f"{idempotency_key}:entry:{index}",
+                now_epoch=now_epoch,
+            )
+            token, claim = credentials.confirmation_token, credentials.claim_code
+        results.append(RegistrationResult(
+            registration_id=registration_id,
+            order_id=order_id,
+            participant_payable_paise=_optional_number(registration, "participantPayablePaise", _number(command, "participantPayablePaise") // len(registration_ids)),
+            currency=currency,
+            registration_reference=_optional_text(registration, "registrationReference", registration_id),
+            reused_idempotent_result=True,
+            status=_optional_text(registration, "status", _optional_text(command, "resultStatus", "pending_payment")),
+            confirmation_token=token,
+            claim_code=claim,
+        ))
+    return BatchRegistrationResult(
+        registrations=tuple(results),
+        order_id=order_id,
+        participant_payable_paise=_number(command, "participantPayablePaise"),
+        currency=currency,
+        reused_idempotent_result=True,
+    )
 
 
 def _get(client: DynamoClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:

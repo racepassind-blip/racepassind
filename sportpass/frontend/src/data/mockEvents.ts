@@ -17,6 +17,8 @@ export interface TicketTier {
   categoryName?: string | null;
   ageMin?: number | null;
   ageMax?: number | null;
+  /** Organizer-configured quantity limit for one participant/checkout. */
+  maxPerUser?: number | null;
 }
 
 export type ParticipantFieldType = "text" | "email" | "phone" | "date" | "select" | "number" | "dropdown" | "yes_no";

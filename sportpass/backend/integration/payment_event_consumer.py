@@ -384,6 +384,19 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
     event_id = _text(order, "eventId")
     ticket_id = _text(order, "ticketId")
     registration_id = _text(order, "registrationId")
+    registration_ids = _json_string_list(order, "registrationIdsJson") or [registration_id]
+    if len(registration_ids) > 1:
+        _apply_batch_capture(
+            client,
+            table_name=table_name,
+            message=message,
+            order=order,
+            org_id=org_id,
+            event_id=event_id,
+            registration_ids=registration_ids,
+            amount=amount,
+        )
+        return
     event_inventory = _get(client, table_name, event_inventory_key(org_id, event_id))
     ticket_inventory = _get(client, table_name, ticket_inventory_key(org_id, event_id, ticket_id))
     registration = _get(client, table_name, registration_meta_key(org_id, registration_id))
@@ -448,6 +461,98 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
             _receipt_put(table_name, message, "processed"),
         ],
     )
+
+
+def _apply_batch_capture(
+    client: Any,
+    *,
+    table_name: str,
+    message: dict[str, Any],
+    order: dict[str, Any],
+    org_id: str,
+    event_id: str,
+    registration_ids: list[str],
+    amount: int,
+) -> None:
+    ticket_quantities = _json_string_int_map(order, "ticketQuantitiesJson")
+    event_inventory = _get(client, table_name, event_inventory_key(org_id, event_id))
+    if event_inventory is None:
+        raise RuntimeError("payment event product records are not available yet")
+    registrations: list[dict[str, Any]] = []
+    ticket_inventories: dict[str, dict[str, Any]] = {}
+    computed_ticket_quantities: dict[str, int] = {}
+    for registration_id in registration_ids:
+        registration = _get(client, table_name, registration_meta_key(org_id, registration_id))
+        if registration is None:
+            raise RuntimeError("payment event registration records are not available yet")
+        registrations.append(registration)
+        child_ticket_id = _text(registration, "ticketId")
+        if child_ticket_id not in ticket_inventories:
+            inventory = _get(client, table_name, ticket_inventory_key(org_id, event_id, child_ticket_id))
+            if inventory is None:
+                raise RuntimeError("payment event ticket inventory is not available yet")
+            ticket_inventories[child_ticket_id] = inventory
+        computed_ticket_quantities[child_ticket_id] = computed_ticket_quantities.get(child_ticket_id, 0) + 1
+    if ticket_quantities and ticket_quantities != computed_ticket_quantities:
+        raise PaymentEventReview("batch ticket quantities do not match registrations")
+    ticket_quantities = computed_ticket_quantities
+    participant_count = _number(order, "participantCount")
+    actions: list[dict[str, Any]] = [
+        _update_order(
+            table_name,
+            order,
+            message,
+            status="confirmed",
+            payment_status="captured",
+            extra={
+                "providerOrderId": _text(message, "provider_order_id"),
+                "providerPaymentId": _text(message, "provider_payment_id"),
+                "capturedPaise": amount,
+            },
+            remove=(
+                "paymentAttemptStatus",
+                "paymentAttemptFailureCode",
+                "paymentAttemptFailedAtEpoch",
+                "paymentAttemptProviderPaymentId",
+            ),
+        ),
+    ]
+    for registration in registrations:
+        actions.append({
+            "Update": {
+                "TableName": table_name,
+                "Key": registration_meta_key(org_id, _text(registration, "registrationId")),
+                "UpdateExpression": "SET #status = :confirmed, paymentStatus = :captured, #version = #version + :one",
+                "ConditionExpression": "#version = :version AND #status = :pending",
+                "ExpressionAttributeNames": {"#status": "status", "#version": "version"},
+                "ExpressionAttributeValues": {
+                    ":confirmed": {"S": "confirmed"},
+                    ":captured": {"S": "captured"},
+                    ":version": {"N": str(_number(registration, "version"))},
+                    ":pending": {"S": "pending_payment"},
+                    ":one": {"N": "1"},
+                },
+            }
+        })
+    actions.append(_inventory_update(table_name, event_inventory_key(org_id, event_id), event_inventory, quantity=participant_count))
+    for child_ticket_id, inventory in ticket_inventories.items():
+        quantity = ticket_quantities.get(child_ticket_id, 1)
+        actions.append(_inventory_update(table_name, ticket_inventory_key(org_id, event_id, child_ticket_id), inventory, quantity=quantity))
+    for registration in registrations:
+        registration_id = _text(registration, "registrationId")
+        ticket_put = build_ticket_intent(
+            registration_reference=_optional_text(registration, "registrationReference"),
+            org_id=org_id,
+            event_id=event_id,
+            registration_id=registration_id,
+            order_id=_text(message, "product_order_id"),
+            outbox_id=f"ticket-{registration_id}",
+            now_epoch=int(time.time()),
+        )
+        ticket_put["Put"]["TableName"] = table_name
+        actions.append(ticket_put)
+    actions.append(_receipt_put(table_name, message, "processed"))
+    _transact(client, actions)
 
 
 def _apply_capture_review(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
@@ -666,20 +771,47 @@ def _update_order(
     }
 
 
-def _inventory_update(table_name: str, key: dict[str, str], item: dict[str, Any]) -> dict[str, Any]:
+def _inventory_update(table_name: str, key: dict[str, str], item: dict[str, Any], quantity: int = 1) -> dict[str, Any]:
     return {
         "Update": {
             "TableName": table_name,
             "Key": key,
-            "UpdateExpression": "SET #held = #held - :one, #confirmed = #confirmed + :one, #version = #version + :one",
-            "ConditionExpression": "#version = :version AND #held >= :one",
+            "UpdateExpression": "SET #held = #held - :quantity, #confirmed = #confirmed + :quantity, #version = #version + :one",
+            "ConditionExpression": "#version = :version AND #held >= :quantity",
             "ExpressionAttributeNames": {"#held": "held", "#confirmed": "confirmed", "#version": "version"},
             "ExpressionAttributeValues": {
                 ":one": {"N": "1"},
+                ":quantity": {"N": str(quantity)},
                 ":version": {"N": str(_number(item, "version"))},
             },
         }
     }
+
+
+def _json_string_list(item: dict[str, Any], name: str) -> list[str] | None:
+    raw = _optional_text(item, name)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise PaymentEventReview("batch order metadata is invalid") from error
+    if not isinstance(value, list) or not all(isinstance(entry, str) and entry for entry in value):
+        raise PaymentEventReview("batch order metadata is invalid")
+    return value
+
+
+def _json_string_int_map(item: dict[str, Any], name: str) -> dict[str, int]:
+    raw = _optional_text(item, name)
+    if raw is None:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise PaymentEventReview("batch order metadata is invalid") from error
+    if not isinstance(value, dict) or any(not isinstance(key, str) or not isinstance(number, int) or number < 1 for key, number in value.items()):
+        raise PaymentEventReview("batch order metadata is invalid")
+    return value
 
 
 def _receipt_put(table_name: str, message: dict[str, Any], status: str) -> dict[str, Any]:

@@ -26,6 +26,7 @@ import type { CommunicationEvent } from "@/lib/eventCommunication";
 import { cn } from "@/lib/utils";
 import { formatBirthDateRange } from "@/lib/age-categories";
 import { useAuth } from "@/contexts/AuthContext";
+import { MAX_TICKETS_PER_TRANSACTION } from "@/lib/registration-limits";
 
 const AI_REWRITE_STAGES = [
   "Connecting to SportPass AI…",
@@ -261,7 +262,7 @@ function parseDistanceString(raw: string): { value: string; unit: "KM" | "M" } {
   return { value: trimmed, unit: "KM" };
 }
 
-const newTicket = (): TicketForm => ({ id: crypto.randomUUID(), persisted: false, name: "", description: "", price: "", quantity: "", saleStart: null, saleEnd: null, maxPerUser: 1 });
+const newTicket = (): TicketForm => ({ id: crypto.randomUUID(), persisted: false, name: "", description: "", price: "", quantity: "", saleStart: null, saleEnd: null, maxPerUser: MAX_TICKETS_PER_TRANSACTION });
 const newCategory = (): CategoryForm => ({ id: crypto.randomUUID(), persisted: false, name: "", distance: "", distanceValue: "", distanceUnit: "KM", description: "", ageMin: null, ageMax: null, gender: null, entryType: "singles", participantsPerEntry: 1, teamSizeMin: null, teamSizeMax: null, tickets: [newTicket()] });
 
 const OrganizerEventCreate = () => {
@@ -694,7 +695,7 @@ const OrganizerEventCreate = () => {
             quantity: String(ticket.quantityTotal),
             saleStart: ticket.saleStart,
             saleEnd: ticket.saleEnd,
-            maxPerUser: ticket.maxPerUser ?? 1,
+            maxPerUser: ticket.maxPerUser ?? MAX_TICKETS_PER_TRANSACTION,
           })),
           };
         }));
@@ -742,7 +743,7 @@ const OrganizerEventCreate = () => {
     if (categories.length > 1) setCategories((current) => current.filter((category) => category.id !== id));
   };
 
-  const updateTicket = (categoryId: string, ticketId: string, field: "name" | "description" | "price" | "quantity", value: string) => {
+  const updateTicket = (categoryId: string, ticketId: string, field: "name" | "description" | "price" | "quantity" | "maxPerUser", value: string | number) => {
     if (field === "price" && !paidPricingAvailable && Number(value) > 0) {
       toast.error("Enable a payment method before setting a ticket price.");
       return;
@@ -1675,6 +1676,7 @@ const OrganizerEventCreate = () => {
                   <div className="space-y-1"><Label className="text-xs">Name *</Label><Input value={ticket.name} onChange={(e) => updateTicket(category.id, ticket.id, "name", e.target.value)} placeholder="Early Bird" /></div>
                   <div className="space-y-1"><Label className="text-xs">Price (₹; 0 = free) *</Label><Input type="number" min="0" step="0.01" value={ticket.price} onChange={(e) => updateTicket(category.id, ticket.id, "price", e.target.value)} placeholder="0 for free" disabled={!paidPricingAvailable} /><p className="text-xs text-muted-foreground">{paidPricingAvailable ? "" : "Payment approval required for paid tickets."}</p></div>
                   <div className="space-y-1"><Label className="text-xs">Places *</Label><Input type="number" min="1" value={ticket.quantity} onChange={(e) => updateTicket(category.id, ticket.id, "quantity", e.target.value)} placeholder="100" /></div>
+                  <div className="space-y-1"><Label className="text-xs">Maximum tickets per participant</Label><Input type="number" min="1" max={MAX_TICKETS_PER_TRANSACTION} value={ticket.maxPerUser} onChange={(e) => updateTicket(category.id, ticket.id, "maxPerUser", Math.max(1, Math.min(MAX_TICKETS_PER_TRANSACTION, Number(e.target.value) || MAX_TICKETS_PER_TRANSACTION)))} /><p className="text-xs text-muted-foreground">Defaults to {MAX_TICKETS_PER_TRANSACTION}; lower it for one-ticket-per-person events.</p></div>
                   <div className="space-y-1 sm:col-span-3"><Label className="text-xs">What this ticket includes (optional)</Label><Input value={ticket.description} onChange={(e) => updateTicket(category.id, ticket.id, "description", e.target.value)} placeholder="Example: Registration, timing chip, breakfast and finisher medal" /><p className="text-xs text-muted-foreground">Use this for items every participant automatically receives. Do not create a paid add-on for an included item.</p></div>
                 </div>
               </div>)}

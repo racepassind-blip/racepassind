@@ -731,7 +731,13 @@ delivery after a stream, consumer, or dead-letter failure without contacting
 Cashfree again; Core remains idempotent and opens tickets only after its own
 authoritative transaction succeeds.
 
-The V2 event flow enforces one ticket per checkout until an atomic batch order
-and payment-allocation contract exists. After authoritative confirmation, the
-completed browser checkout session is cleared so a later visit to the event
-cannot reuse the prior booking or skip the participant form.
+The V2 event flow supports a bounded batch checkout of up to 15 individual
+entries. Each entry retains its own participant snapshot, registration reference
+and ticket, while one atomic Core order owns the aggregate payment and inventory
+reservation. Organizer `max_per_user` is preserved as the per-ticket checkout
+limit; when it is absent the bounded platform maximum applies. Batch capture and
+hold expiry settle every child registration atomically. Individual cancellation
+of a shared batch order is rejected until a batch refund policy is implemented.
+After authoritative confirmation, the completed browser checkout session is
+cleared so a later visit to the event cannot reuse the prior booking or skip the
+participant form.

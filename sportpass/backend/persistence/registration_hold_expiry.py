@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Protocol
 
@@ -52,6 +53,20 @@ def expire_registration_hold(
     registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
     if order is None or registration is None:
         return {"expired": False, "state": "missing"}
+
+    registration_ids = _json_string_list(job, "registrationIdsJson") or _json_string_list(order, "registrationIdsJson")
+    if registration_ids and len(registration_ids) > 1:
+        return _expire_batch_hold(
+            client,
+            core_table_name=core_table_name,
+            job=job,
+            order=order,
+            primary_registration=registration,
+            registration_ids=registration_ids,
+            org_id=org_id,
+            event_id=event_id,
+            now=now,
+        )
 
     # A capture, manual resolution, or prior cancellation has already settled
     # this reservation.  Only acknowledge the expiry job; never release stock
@@ -116,24 +131,82 @@ def _release_event_inventory(
     }
 
 
-def _release_ticket_inventory(table_name: str, item: dict[str, Any], now_epoch: int) -> dict[str, Any]:
+def _release_ticket_inventory(table_name: str, item: dict[str, Any], now_epoch: int, quantity: int = 1) -> dict[str, Any]:
     return {
         "Update": {
             "TableName": table_name,
             "Key": _raw_key(item),
             "UpdateExpression": (
-                "SET #available = #available + :one, #held = #held - :one, "
+                "SET #available = #available + :quantity, #held = #held - :quantity, "
                 "#version = #version + :one, updatedAtEpoch = :now"
             ),
-            "ConditionExpression": "#version = :version AND #held >= :one",
+            "ConditionExpression": "#version = :version AND #held >= :quantity",
             "ExpressionAttributeNames": {"#available": "available", "#held": "held", "#version": "version"},
             "ExpressionAttributeValues": {
                 ":version": {"N": str(_number(item, "version"))},
                 ":one": {"N": "1"},
+                ":quantity": {"N": str(quantity)},
                 ":now": {"N": str(now_epoch)},
             },
         }
     }
+
+
+def _expire_batch_hold(
+    client: RegistrationHoldExpiryClient,
+    *,
+    core_table_name: str,
+    job: dict[str, Any],
+    order: dict[str, Any],
+    primary_registration: dict[str, Any],
+    registration_ids: list[str],
+    org_id: str,
+    event_id: str,
+    now: int,
+) -> dict[str, Any]:
+    if (
+        _optional_text(order, "paymentStatus") != "pending"
+        or _optional_text(order, "status") != "awaiting_payment"
+    ):
+        return _complete_job(client, core_table_name, job, now, "already_settled")
+    registrations = [primary_registration]
+    for registration_id in registration_ids[1:]:
+        registration = _get(client, core_table_name, registration_meta_key(org_id, registration_id))
+        if registration is None:
+            return {"expired": False, "state": "missing"}
+        registrations.append(registration)
+    if any(_optional_text(item, "status") != "pending_payment" for item in registrations):
+        return _complete_job(client, core_table_name, job, now, "already_settled")
+    order_hold_expires_at = _optional_number(order, "holdExpiresAtEpoch")
+    participant_count = _optional_number(order, "participantCount") or sum(_optional_number(item, "participantCount") or 0 for item in registrations)
+    if order_hold_expires_at is None or order_hold_expires_at > now:
+        return {"expired": False, "state": "fresh"}
+    event_inventory = _get(client, core_table_name, event_inventory_key(org_id, event_id))
+    if event_inventory is None:
+        return {"expired": False, "state": "missing_inventory"}
+    ticket_quantities = _json_string_int_map(order, "ticketQuantitiesJson")
+    if not ticket_quantities:
+        for item in registrations:
+            ticket_id = _optional_text(item, "ticketId")
+            if ticket_id:
+                ticket_quantities[ticket_id] = ticket_quantities.get(ticket_id, 0) + 1
+    ticket_inventories: dict[str, dict[str, Any]] = {}
+    for ticket_id in ticket_quantities:
+        inventory = _get(client, core_table_name, ticket_inventory_key(org_id, event_id, ticket_id))
+        if inventory is None:
+            return {"expired": False, "state": "missing_inventory"}
+        ticket_inventories[ticket_id] = inventory
+    try:
+        actions: list[dict[str, Any]] = [_release_event_inventory(core_table_name, event_inventory, participant_count, now)]
+        actions.extend(_release_ticket_inventory(core_table_name, inventory, now, quantity=ticket_quantities[ticket_id]) for ticket_id, inventory in ticket_inventories.items())
+        actions.extend(_expire_registration(core_table_name, item, now) for item in registrations)
+        actions.extend([_expire_order(core_table_name, order, now), _complete_job_action(core_table_name, job, now, "expired")])
+        client.transact_write_items(TransactItems=actions)
+    except Exception as error:
+        if _is_conditional_failure(error):
+            return {"expired": False, "state": "raced"}
+        raise
+    return {"expired": True, "state": "expired", "registrationId": registration_ids[0], "registrationIds": registration_ids}
 
 
 def _expire_registration(table_name: str, registration: dict[str, Any], now_epoch: int) -> dict[str, Any]:
@@ -264,6 +337,28 @@ def _optional_number(item: dict[str, Any], name: str) -> int | None:
 def _optional_text(item: dict[str, Any], name: str) -> str | None:
     value = item.get(name)
     return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
+
+
+def _json_string_list(item: dict[str, Any], name: str) -> list[str] | None:
+    raw = _optional_text(item, name)
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, list) and all(isinstance(entry, str) and entry for entry in value) else None
+
+
+def _json_string_int_map(item: dict[str, Any], name: str) -> dict[str, int]:
+    raw = _optional_text(item, name)
+    if raw is None:
+        return {}
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) and all(isinstance(key, str) and isinstance(number, int) and number > 0 for key, number in value.items()) else {}
 
 
 def _is_conditional_failure(error: Exception) -> bool:

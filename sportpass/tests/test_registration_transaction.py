@@ -10,6 +10,7 @@ from backend.domain.registration import RegistrationRequest, prepare_registratio
 from backend.persistence.registration_transaction import (
     ParticipantSnapshot,
     RegistrationTransactionInput,
+    build_batch_registration_transaction,
     build_registration_transaction,
 )
 
@@ -219,3 +220,30 @@ def test_group_registration_writes_all_participant_snapshots_and_counts_inventor
     )
     assert registration_item["participantCount"] == {"N": "2"}
     assert transaction.transact_items[2]["Update"]["ExpressionAttributeValues"][":participants"] == {"N": "2"}
+
+
+def test_batch_registration_shares_order_and_aggregates_inventory() -> None:
+    first = _transaction_input()
+    second = replace(
+        first,
+        registration_id="registration-2",
+        command_id="command-2",
+        outbox_id="outbox-2",
+    )
+    transaction = build_batch_registration_transaction(
+        (first, second),
+        parent_idempotency_key="checkout-batch-123456",
+        parent_payload_digest="batch-digest",
+        parent_command_id="parent-command",
+    )
+    event_update = next(action["Update"] for action in transaction.transact_items if action.get("Update", {}).get("Key", {}).get("SK") == {"S": "INVENTORY#EVENT"})
+    ticket_update = next(action["Update"] for action in transaction.transact_items if action.get("Update", {}).get("Key", {}).get("SK") == {"S": "INVENTORY#TICKET#ticket-1"})
+    order = next(action["Put"]["Item"] for action in transaction.transact_items if action.get("Put", {}).get("Item", {}).get("entityType") == {"S": "ORDER"})
+    registrations = [action["Put"]["Item"] for action in transaction.transact_items if action.get("Put", {}).get("Item", {}).get("entityType") == {"S": "REGISTRATION"}]
+
+    assert event_update["ExpressionAttributeValues"][":participants"] == {"N": "2"}
+    assert ticket_update["ExpressionAttributeValues"][":entries"] == {"N": "2"}
+    assert order["batchSize"] == {"N": "2"}
+    assert order["participantPayablePaise"] == {"N": "104000"}
+    assert len(registrations) == 2
+    assert all(item["status"] == {"S": "pending_payment"} for item in registrations)

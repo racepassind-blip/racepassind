@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -107,7 +108,7 @@ def get_guest_status(
         now_epoch=now_epoch,
     )
     canonical_id = _text(lookup, "registrationId")
-    return {
+    response = {
         "registrationId": canonical_id,
         "registrationReference": _optional_text(registration, "registrationReference") or _optional_text(lookup, "registrationReference") or display_registration_reference(canonical_id),
         "orderId": _text(lookup, "orderId"),
@@ -132,6 +133,41 @@ def get_guest_status(
         "refundStatus": _optional_text(order, "refundStatus"),
         "refundedPaise": _number_optional(order, "refundedPaise", 0),
     }
+    child_statuses = _batch_child_statuses(client, core_table_name, order, _text(lookup, "participantId"))
+    if child_statuses:
+        response["registrations"] = child_statuses
+    return response
+
+
+def _batch_child_statuses(client: GuestRegistrationClient, table: str, order: dict[str, Any], guest_owner: str) -> list[dict[str, Any]]:
+    raw = _optional_text(order, "registrationIdsJson")
+    if raw is None:
+        return []
+    try:
+        ids = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RegistrationUnavailable("registration is not available") from error
+    if not isinstance(ids, list) or not all(isinstance(item, str) and item for item in ids):
+        raise RegistrationUnavailable("registration is not available")
+    result = []
+    for registration_id in ids:
+        lookup = _get(client, table, registration_lookup_key(registration_id))
+        if lookup is None or _text(lookup, "ownerType") != "guest" or _text(lookup, "participantId") != guest_owner:
+            raise RegistrationUnavailable("registration is not available")
+        org_id = _text(lookup, "orgId")
+        registration = _get(client, table, registration_meta_key(org_id, registration_id))
+        if registration is None:
+            raise RegistrationUnavailable("registration is not available")
+        result.append({
+            "registrationId": registration_id,
+            "registrationReference": _optional_text(registration, "registrationReference") or _optional_text(lookup, "registrationReference") or display_registration_reference(registration_id),
+            "status": _text(registration, "status"),
+            "paymentStatus": _text(order, "paymentStatus"),
+            "participantPayablePaise": _number_optional(registration, "participantPayablePaise", _number(order, "participantPayablePaise")),
+            "eventId": _text(registration, "eventId"),
+            "ticketId": _text(registration, "ticketId"),
+        })
+    return result
 
 
 def claim_guest_registration(

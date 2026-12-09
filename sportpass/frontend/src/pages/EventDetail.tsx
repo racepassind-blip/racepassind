@@ -114,15 +114,18 @@ const EventDetail = () => {
   }
 
   const registrationClosed = event.registrationStatus === "closed";
-  const v2SingleTicketCheckout = Boolean(import.meta.env.VITE_API_BASE_URL);
-  const maxTicketsPerTransaction = v2SingleTicketCheckout ? 1 : MAX_TICKETS_PER_TRANSACTION;
+  const maxTicketsPerTransaction = MAX_TICKETS_PER_TRANSACTION;
   const eventEnded = Boolean(event.eventEnded) || hasEventEnded(event.date, event.endDate);
   const registrationUnavailable = eventEnded || registrationClosed;
   const allTiersSoldOut = event.tiers.length > 0 && event.tiers.every((tier) => tier.available <= 0);
   const waitlistAvailable = event.waitlistEnabled && event.waitlistOpen && !registrationUnavailable;
   // Team categories: only one team entry can be registered at a time.
-  const tierMaxQty = (tier?: { entryType?: string; available: number }) =>
-    tier?.entryType === "team" || v2SingleTicketCheckout ? Math.min(tier?.available ?? 0, 1) : Math.min(tier?.available ?? 0, 10);
+  const tierMaxQty = (tier?: { entryType?: string; available: number; maxPerUser?: number | null }) => {
+    const configuredLimit = tier?.maxPerUser && tier.maxPerUser > 0 ? tier.maxPerUser : maxTicketsPerTransaction;
+    return tier?.entryType === "team"
+      ? Math.min(tier?.available ?? 0, configuredLimit, 1)
+      : Math.min(tier?.available ?? 0, configuredLimit, maxTicketsPerTransaction);
+  };
   const updateQty = (tierId: string, delta: number) => {
     if (registrationUnavailable) return;
     setQuantities((prev) => {
@@ -381,8 +384,7 @@ const EventDetail = () => {
 
               <div className="space-y-4 p-4 sm:p-5">
                 <AgeCategoryHelper eventDate={event.date} categories={event.tiers.map((tier) => ({ name: tier.categoryName ?? tier.name, categoryId: tier.categoryId, ageMin: tier.ageMin, ageMax: tier.ageMax }))} />
-                {v2SingleTicketCheckout && <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950" role="status">One ticket per checkout. Complete this booking, then start another registration for an additional participant.</p>}
-                {!v2SingleTicketCheckout && totalTickets >= maxTicketsPerTransaction && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {maxTicketsPerTransaction} tickets reached for this transaction.</p>}
+                {totalTickets >= maxTicketsPerTransaction && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {maxTicketsPerTransaction} tickets reached for this checkout.</p>}
                 <div className="event-ticket-list space-y-3">
                   {event.tiers.map((tier) => {
                     const qty = quantities[tier.id] || 0;

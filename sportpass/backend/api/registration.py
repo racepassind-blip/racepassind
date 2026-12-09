@@ -15,8 +15,10 @@ from typing import Any
 from backend.domain.errors import DomainError, IdempotencyConflict, RegistrationUnavailable
 from backend.api.auth import require_authenticated
 from backend.persistence.registration_service import (
+    BatchRegistrationEntry,
     ParticipantSnapshot,
     canonical_payload_digest,
+    create_batch_registration,
     create_registration,
 )
 from backend.persistence.participant_registration_service import list_participant_registrations
@@ -118,6 +120,27 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 },
                 request_id,
             )
+
+        if route == "POST /guest/events/{eventId}/registrations/batch":
+            import boto3
+
+            body = _json_body(event)
+            event_id = _path_value(event, "eventId")
+            client = boto3.client("dynamodb")
+            entries, payload_digest = _batch_registration_payload(client, event_id=event_id, body=body)
+            idempotency_key = _header(event, "idempotency-key")
+            result = create_batch_registration(
+                client,
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                event_id=event_id,
+                entries=entries,
+                caller_id=guest_owner_id(idempotency_key),
+                idempotency_key=idempotency_key,
+                payload_digest=payload_digest,
+                owner_type="guest",
+                guest_credential_secret=_required_environment("GUEST_CREDENTIAL_KEY").encode("utf-8"),
+            )
+            return _response(200 if result.reused_idempotent_result else 201, _batch_registration_response(result), request_id)
 
         if route == "POST /guest/registrations/{registrationId}/status":
             import boto3
@@ -403,6 +426,19 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         event_id = _path_value(event, "eventId")
         body = _json_body(event)
         dynamodb = boto3.client("dynamodb")
+        if route == "POST /events/{eventId}/registrations/batch":
+            entries, payload_digest = _batch_registration_payload(dynamodb, event_id=event_id, body=body)
+            idempotency_key = _header(event, "idempotency-key")
+            result = create_batch_registration(
+                dynamodb,
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                event_id=event_id,
+                entries=entries,
+                caller_id=caller_id,
+                idempotency_key=idempotency_key,
+                payload_digest=payload_digest,
+            )
+            return _response(200 if result.reused_idempotent_result else 201, _batch_registration_response(result), request_id)
         if "participants" in body:
             ticket_id, participant_snapshots, addons_subtotal_paise = _registration_group_payload(
                 dynamodb,
@@ -568,6 +604,101 @@ def _registration_group_payload(
     return ticket_id, tuple(snapshots), addons_subtotal_paise
 
 
+def _batch_registration_payload(
+    client: Any,
+    *,
+    event_id: str,
+    body: dict[str, Any],
+) -> tuple[tuple[BatchRegistrationEntry, ...], str]:
+    if set(body) != {"entries"} or not isinstance(body.get("entries"), list):
+        raise ValueError("body must contain only entries")
+    raw_entries = body["entries"]
+    if not 2 <= len(raw_entries) <= 15:
+        raise ValueError("entries must contain between 2 and 15 tickets")
+    entries: list[BatchRegistrationEntry] = []
+    ticket_counts: dict[str, int] = {}
+    child_digests: list[str] = []
+    for raw_entry in raw_entries:
+        if not isinstance(raw_entry, dict):
+            raise ValueError("entries must contain objects")
+        ticket_id, snapshots, addons_subtotal = _registration_group_payload(
+            client,
+            core_table_name=_required_environment("CORE_TABLE_NAME"),
+            event_id=event_id,
+            body=raw_entry,
+        )
+        ticket_counts[ticket_id] = ticket_counts.get(ticket_id, 0) + 1
+        entries.append(BatchRegistrationEntry(
+            ticket_id=ticket_id,
+            participant=snapshots[0],
+            participants=snapshots,
+            addons_subtotal_paise=addons_subtotal,
+        ))
+        child_digests.append(canonical_payload_digest(
+            event_id=event_id,
+            ticket_id=ticket_id,
+            participant=snapshots[0],
+            participants=snapshots,
+            addons_subtotal_paise=addons_subtotal,
+        ))
+
+    # max_per_user is an organizer-owned ticket setting. It limits the number
+    # of that ticket in this checkout; an absent setting leaves the bounded
+    # platform maximum (15) in effect.
+    event_lookup = _get(client, _required_environment("CORE_TABLE_NAME"), event_lookup_key(event_id))
+    organization_id = _optional_text(event_lookup, "organizationId")
+    event_item = _get(client, _required_environment("CORE_TABLE_NAME"), event_meta_key(organization_id, event_id)) if organization_id else None
+    compatibility = _compatibility(event_item) if event_item else {}
+    configured_limits: dict[str, int] = {}
+    for category in compatibility.get("categories", []) if isinstance(compatibility.get("categories"), list) else []:
+        if not isinstance(category, dict):
+            continue
+        tickets = category.get("tickets") if isinstance(category.get("tickets"), list) else []
+        for ticket in tickets:
+            if not isinstance(ticket, dict) or not isinstance(ticket.get("id"), str):
+                continue
+            raw_limit = ticket.get("max_per_user", ticket.get("maxPerUser"))
+            if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and raw_limit >= 1:
+                configured_limits[ticket["id"]] = raw_limit
+    for ticket_id, quantity in ticket_counts.items():
+        limit = configured_limits.get(ticket_id)
+        if limit is not None and quantity > limit:
+            raise ValueError(f"This entry allows a maximum of {limit} ticket(s) per checkout")
+
+    payload_digest = hashlib.sha256(json.dumps([event_id, child_digests], separators=(",", ":")).encode("utf-8")).hexdigest()
+    return tuple(entries), payload_digest
+
+
+def _batch_registration_response(result: Any) -> dict[str, Any]:
+    children = []
+    for child in result.registrations:
+        children.append({
+            "registrationId": child.registration_id,
+            "registrationReference": child.registration_reference,
+            "orderId": child.order_id,
+            "status": child.status,
+            "paymentStatus": "free" if child.status == "confirmed" else "pending",
+            "participantPayablePaise": child.participant_payable_paise,
+            "currency": child.currency,
+            "confirmationToken": child.confirmation_token,
+            "claimCode": child.claim_code,
+        })
+    primary = result.registrations[0]
+    payment_status = "free" if result.participant_payable_paise == 0 else "pending"
+    return {
+        "registrationId": primary.registration_id,
+        "registrationReference": primary.registration_reference,
+        "orderId": result.order_id,
+        "status": primary.status,
+        "paymentStatus": payment_status,
+        "participantPayablePaise": result.participant_payable_paise,
+        "currency": result.currency,
+        "confirmationToken": primary.confirmation_token,
+        "claimCode": primary.claim_code,
+        "registrations": children,
+    }
+
+
 def _provider_error_code(error: BaseException) -> str | None:
     """Return an SDK error code without exposing provider error details."""
 
@@ -677,6 +808,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /waitlist/offer"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/events/") and path.endswith("/registrations"):
         return "POST /guest/events/{eventId}/registrations"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/events/") and path.endswith("/registrations/batch"):
+        return "POST /guest/events/{eventId}/registrations/batch"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/status"):
         return "POST /guest/registrations/{registrationId}/status"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/resume"):
@@ -707,6 +840,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /registrations/claim"
     if method == "POST" and isinstance(path, str) and path.startswith("/events/") and path.endswith("/registrations"):
         return "POST /events/{eventId}/registrations"
+    if method == "POST" and isinstance(path, str) and path.startswith("/events/") and path.endswith("/registrations/batch"):
+        return "POST /events/{eventId}/registrations/batch"
     raise ValueError("request route is not supported")
 
 

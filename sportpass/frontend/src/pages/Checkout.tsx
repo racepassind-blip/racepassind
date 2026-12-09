@@ -81,6 +81,7 @@ type RegistrationResponse = {
     amountPaise: number;
   } | null;
   paymentCollectionMethod?: "DIRECT_UPI" | "CASHFREE_MANAGED";
+  participants?: Array<{ index?: number; participant: { name: string; email?: string | null; phone?: string | null } }>;
   v2RegistrationId?: string;
   v2RegistrationMode?: RegistrationMode;
   registrations?: RegistrationResponse[];
@@ -106,10 +107,20 @@ type V2RegistrationStatus = {
   reconcileQueued?: boolean;
   reconcileState?: "queued" | "cooldown" | "limited" | "not_ready" | "terminal" | string;
   reconcileAfterSeconds?: number;
+  participantPayablePaise?: number;
+  registrations?: Array<{
+    registrationId: string;
+    registrationReference?: string;
+    status: string;
+    paymentStatus: string;
+    participantPayablePaise?: number;
+    eventId?: string;
+    ticketId?: string;
+  }>;
 };
 
 const isV2Api = Boolean(import.meta.env.VITE_API_BASE_URL);
-const maxTicketsPerTransaction = isV2Api ? 1 : MAX_TICKETS_PER_TRANSACTION;
+const maxTicketsPerTransaction = MAX_TICKETS_PER_TRANSACTION;
 const V2_SESSION_POLL_ATTEMPTS = 6;
 // Check quickly while the payment worker is likely to be finishing, then back
 // off so a slow provider does not turn the checkout page into a tight loop.
@@ -1010,7 +1021,7 @@ const Checkout = () => {
   if (eventEnded && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Event ended</h1><p className="mt-3 text-muted-foreground">This event has finished, so new registrations are no longer accepted.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
   if (event.registrationStatus === "closed" && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Registration is closed</h1><p className="mt-3 text-muted-foreground">The organizer is not accepting new responses for {event.title}.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
 
-  if (cart.reduce((sum, line) => sum + line.quantity, 0) > maxTicketsPerTransaction) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">One ticket per checkout</h1><p className="mt-3 text-muted-foreground">Complete this booking first, then return to the event to register another participant.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Change ticket selection</Button></div></Layout>;
+  if (cart.reduce((sum, line) => sum + line.quantity, 0) > maxTicketsPerTransaction) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Checkout limit reached</h1><p className="mt-3 text-muted-foreground">You can register up to {maxTicketsPerTransaction} tickets in one checkout.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Change ticket selection</Button></div></Layout>;
 
   const createRegistration = async () => {
     setValidationAttempted(true);
@@ -1042,18 +1053,6 @@ const Checkout = () => {
       const idempotencyKey = registrationRequestKeyRef.current ?? crypto.randomUUID();
       registrationRequestKeyRef.current = idempotencyKey;
       if (isV2Api) {
-        if (entryGroups.length !== 1) {
-          throw new Error("Please complete one event entry at a time.");
-        }
-        const group = entryGroups[0];
-        const rider = group[0];
-        const fullName = String(rider.responses.full_name ?? rider.responses.name ?? "").trim();
-        const email = String(rider.responses.email ?? "").trim().toLowerCase();
-        const phone = String(rider.responses.phone ?? "").replace(/\D/g, "");
-        const dateOfBirth = String(rider.responses.date_of_birth ?? "").trim();
-        if (!fullName || !email || !/^\d{10}$/.test(phone)) {
-          throw new Error("Registration requires a full name, email, and 10-digit phone number.");
-        }
         const v2Result = await apiRequest<{
           registrationId: string;
           registrationReference?: string;
@@ -1063,43 +1062,66 @@ const Checkout = () => {
           paymentStatus: string;
           participantPayablePaise: number;
           currency: string;
-        }>(`${isParticipant && user ? "/events" : "/guest/events"}/${encodeURIComponent(eventId)}/registrations`, {
+          registrations?: Array<{
+            registrationId: string;
+            registrationReference?: string;
+            confirmationToken?: string | null;
+            claimCode?: string | null;
+            status: string;
+            paymentStatus: string;
+            participantPayablePaise: number;
+            currency: string;
+          }>;
+        }>(`${isParticipant && user ? "/events" : "/guest/events"}/${encodeURIComponent(eventId)}/registrations/batch`, {
           method: "POST",
           headers: { "Idempotency-Key": idempotencyKey },
           body: JSON.stringify({
-            ticketId: rider.ticketId,
-            participants: group.map(({ responses }, memberIndex) => ({
-              responses: {
-                ...responses,
-                ...(memberIndex === 0 ? { full_name: fullName, email, phone, ...(dateOfBirth ? { date_of_birth: dateOfBirth } : {}) } : {}),
-                ...(memberIndex === 0 && waiverEnabled ? { waiver_accepted: true } : {}),
-              },
-            })),
-            selections: rider.selections,
+            entries: entryGroups.map((group) => {
+              const primary = group[0];
+              return {
+                ticketId: primary.ticketId,
+                participants: group.map(({ responses }, memberIndex) => ({
+                  responses: {
+                    ...responses,
+                    ...(memberIndex === 0 && waiverEnabled ? { waiver_accepted: true } : {}),
+                  },
+                })),
+                selections: primary.selections,
+              };
+            }),
           }),
         });
-        const tier = tierById.get(rider.ticketId);
-        const child: RegistrationResponse = {
-          registrationReference: v2Result.registrationReference ?? v2Result.registrationId,
-          confirmationToken: v2Result.confirmationToken ?? "",
-          claimCode: v2Result.claimCode ?? null,
-          amountPaise: v2Result.participantPayablePaise,
-          participantTotalPaise: v2Result.participantPayablePaise,
-          status: v2Result.status,
-          paymentStatus: v2Result.paymentStatus === "free" ? "not_required" : v2Result.paymentStatus,
-          participant: { name: fullName, email, phone },
-          ticket: null,
-          event: { id: event.id, name: event.title, date: event.date, location: event.location },
-          paymentSettings: null,
-          paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined,
-          v2RegistrationId: v2Result.registrationId,
-          v2RegistrationMode: isParticipant && user ? "account" : "guest",
-        };
-        const mapped: BatchRegistrationResponse = { ...child, registrations: [child] };
+        const childResults = v2Result.registrations?.length ? v2Result.registrations : [v2Result];
+        const children: RegistrationResponse[] = entryGroups.map((group, index) => {
+          const primary = group[0];
+          const riderName = String(primary.responses.full_name ?? primary.responses.name ?? "").trim();
+          const riderEmail = String(primary.responses.email ?? "").trim().toLowerCase();
+          const riderPhone = String(primary.responses.phone ?? "").replace(/\D/g, "");
+          const childResult = childResults[index] ?? v2Result;
+          const tier = tierById.get(primary.ticketId);
+          return {
+            registrationReference: childResult.registrationReference ?? childResult.registrationId,
+            confirmationToken: childResult.confirmationToken ?? "",
+            claimCode: childResult.claimCode ?? null,
+            amountPaise: childResult.participantPayablePaise,
+            participantTotalPaise: childResult.participantPayablePaise,
+            status: childResult.status,
+            paymentStatus: childResult.paymentStatus === "free" ? "not_required" : childResult.paymentStatus,
+            participant: { name: riderName, email: riderEmail, phone: riderPhone },
+            participants: group.map(({ responses }) => ({ participant: { name: String(responses.full_name ?? responses.name ?? "").trim(), email: typeof responses.email === "string" ? responses.email : null, phone: typeof responses.phone === "string" ? responses.phone : null } })),
+            ticket: tier ? { name: tier.name, category: tier.categoryName ?? null } : null,
+            event: { id: event.id, name: event.title, date: event.date, location: event.location },
+            paymentSettings: null,
+            paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined,
+            v2RegistrationId: childResult.registrationId,
+            v2RegistrationMode: isParticipant && user ? "account" : "guest",
+          };
+        });
+        const mapped: BatchRegistrationResponse = { ...children[0], registrations: children, participantTotalPaise: v2Result.participantPayablePaise, amountPaise: v2Result.participantPayablePaise, paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined, v2RegistrationId: v2Result.registrationId };
         registrationRequestKeyRef.current = null;
         sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify(mapped));
         if (v2Result.participantPayablePaise > 0) rememberCashfreeCheckout(eventId, mapped);
-        if (child.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, child.confirmationToken);
+        if (mapped.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, mapped.confirmationToken);
         setRegistration(mapped);
         if (v2Result.participantPayablePaise === 0) {
           toast.success("Registration confirmed.");
@@ -1386,11 +1408,21 @@ const Checkout = () => {
           toast.error("Payment is not confirmed yet. Do not pay again.");
           return;
         }
-        const child = registration.registrations[0] ?? registration;
-        const confirmed = { ...child, status: "confirmed", paymentStatus: "paid", v2RegistrationId: registration.v2RegistrationId };
-        sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify({ ...registration, ...confirmed, registrations: [confirmed] }));
+        const freshChildren = fresh.registrations?.length ? fresh.registrations : [{ registrationId: fresh.registrationId, registrationReference: fresh.registrationReference, status: fresh.status, paymentStatus: fresh.paymentStatus }];
+        const confirmedChildren = registration.registrations.map((child, index) => {
+          const status = freshChildren[index];
+          return {
+            ...child,
+            status: status?.status ?? "confirmed",
+            paymentStatus: status?.paymentStatus === "free" ? "not_required" : status?.paymentStatus === "captured" ? "paid" : child.paymentStatus,
+            v2RegistrationId: status?.registrationId ?? child.v2RegistrationId,
+            registrationReference: status?.registrationReference ?? child.registrationReference,
+          };
+        });
+        const confirmed = { ...registration, ...confirmedChildren[0], registrations: confirmedChildren, participantTotalPaise: registration.participantTotalPaise ?? fresh.participantPayablePaise, amountPaise: registration.amountPaise ?? fresh.participantPayablePaise };
+        sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify(confirmed));
         if (eventId) clearCashfreeCheckout(eventId);
-        navigate("/confirmation", { state: { ...registration, ...confirmed, registrations: [confirmed] } });
+        navigate("/confirmation", { state: confirmed });
         return;
       }
       const fresh = await apiRequest<BatchRegistrationResponse>("/registrations/confirmation", {

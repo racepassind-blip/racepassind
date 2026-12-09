@@ -159,45 +159,54 @@ const Confirmation = () => {
             return;
           }
           const status = token
-            ? await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
+            ? await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string; registrations?: Array<{ registrationId: string; registrationReference?: string; status: string; paymentStatus: string }> }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/status`, {
               method: "POST",
               signal: controller.signal,
               body: JSON.stringify({ confirmationToken: token }),
             })
-            : await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
-          let ticket: ConfirmationRegistration["ticket"] = null;
-          try {
-            const access = token
-              ? await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/guest/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, {
-                method: "POST",
-                signal: controller.signal,
-                body: JSON.stringify({ confirmationToken: token }),
-              })
-              : await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}/ticket`, { signal: controller.signal });
-            const qrDataUrl = access.qrDataUrl ?? access.qrUrl;
-            if (qrDataUrl) {
-              ticket = {
-                version: 1,
-                format: "png",
-                qrDataUrl,
-                name: initialState.ticket?.name ?? null,
-                category: initialState.ticket?.category ?? null,
-              };
+            : await apiRequest<{ status: string; paymentStatus: string; registrationReference?: string; registrations?: Array<{ registrationId: string; registrationReference?: string; status: string; paymentStatus: string }> }>(`/registrations/${encodeURIComponent(initialState.v2RegistrationId)}`, { signal: controller.signal });
+          const currentChildren = initialState.registrations?.length ? initialState.registrations : [initialState];
+          const childStatuses = status.registrations?.length ? status.registrations : [{ registrationId: initialState.v2RegistrationId, registrationReference: status.registrationReference, status: status.status, paymentStatus: status.paymentStatus }];
+          const updatedChildren: ConfirmationRegistration[] = [];
+          let missingTicket = false;
+          for (const child of currentChildren) {
+            const childStatus = childStatuses.find((entry) => entry.registrationId === child.v2RegistrationId) ?? childStatuses[updatedChildren.length];
+            let ticket: ConfirmationRegistration["ticket"] = null;
+            const childToken = child.confirmationToken || token;
+            try {
+              const access = childToken
+                ? await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/guest/registrations/${encodeURIComponent(child.v2RegistrationId ?? initialState.v2RegistrationId)}/ticket`, {
+                  method: "POST",
+                  signal: controller.signal,
+                  body: JSON.stringify({ confirmationToken: childToken }),
+                })
+                : await apiRequest<{ qrDataUrl?: string; qrUrl?: string; status?: string }>(`/registrations/${encodeURIComponent(child.v2RegistrationId ?? initialState.v2RegistrationId)}/ticket`, { signal: controller.signal });
+              const qrDataUrl = access.qrDataUrl ?? access.qrUrl;
+              if (qrDataUrl) ticket = { version: 1, format: "png", qrDataUrl, name: child.ticket?.name ?? null, category: child.ticket?.category ?? null };
+            } catch (ticketError) {
+              if (!isTicketNotReadyError(ticketError) && !isConfirmationReadRetryableError(ticketError)) throw ticketError;
             }
-          } catch (ticketError) {
-            // Ticket issuance is asynchronous. A confirmed registration can
-            // briefly return 422 while the worker is still generating its PDF;
-            // keep the confirmed state visible and let the retry loop fetch it.
-            if (!isTicketNotReadyError(ticketError) && !isConfirmationReadRetryableError(ticketError)) throw ticketError;
+            const childConfirmed = childStatus?.status === "confirmed" || childStatus?.status === "checked_in";
+            if (!ticket && childConfirmed) missingTicket = true;
+            updatedChildren.push({
+              ...child,
+              v2RegistrationId: childStatus?.registrationId ?? child.v2RegistrationId,
+              registrationReference: childStatus?.registrationReference ?? child.registrationReference,
+              status: childStatus?.status ?? child.status,
+              paymentStatus: childStatus?.paymentStatus === "free" ? "not_required" : childStatus?.paymentStatus ?? child.paymentStatus,
+              ticket: ticket ?? (child.ticket?.qrDataUrl ? child.ticket : null),
+            });
           }
+          const primaryChild = updatedChildren[0] ?? initialState;
           setConfirmation((current) => current ? {
             ...current,
-            registrationReference: status.registrationReference ?? current.registrationReference,
+            ...primaryChild,
+            registrationReference: status.registrationReference ?? primaryChild.registrationReference ?? current.registrationReference,
             status: status.status,
             paymentStatus: status.paymentStatus === "free" ? "not_required" : status.paymentStatus,
-            ticket: ticket ?? (current.ticket?.qrDataUrl ? current.ticket : null),
+            registrations: updatedChildren,
           } : current);
-          if (!ticket && status.status === "confirmed" && !controller.signal.aborted) {
+          if (missingTicket && status.status === "confirmed" && !controller.signal.aborted) {
             if (ticketAttempts++ < 40) {
               retryTimer = setTimeout(() => void loadConfirmation(), ticketAttempts < 6 ? 2000 : 10000);
             } else {

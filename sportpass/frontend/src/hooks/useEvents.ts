@@ -23,7 +23,7 @@ type V2PublicEvent = {
     bannerUrl?: string | null;
     whatsappGroupUrl?: string | null;
     rules?: string[];
-    categories?: Array<{ name?: string; distance?: string | null; description?: string | null; tickets?: Array<{ id?: string; name?: string; description?: string; price_rupees?: number; quantity?: number }> }>;
+    categories?: Array<{ name?: string; distance?: string | null; description?: string | null; tickets?: Array<{ id?: string; name?: string; description?: string; price_rupees?: number; quantity?: number; max_per_user?: number | null; maxPerUser?: number | null }> }>;
     fieldConfig?: EventFieldConfig;
     addonConfig?: EventAddonConfig;
     waiver?: SportEvent["waiver"];
@@ -109,6 +109,9 @@ function compatibilityCategories(
         categoryName: typeof categoryRecord.name === "string" ? categoryRecord.name : fallbackName,
         ageMin,
         ageMax,
+        maxPerUser: typeof record.maxPerUser === "number"
+          ? record.maxPerUser
+          : typeof record.max_per_user === "number" ? record.max_per_user : null,
       };
     });
     return {
@@ -136,6 +139,7 @@ function compatibilityCategories(
         categoryName: typeof categoryRecord.name === "string" ? categoryRecord.name : fallbackName,
         ageMin: null,
         ageMax: null,
+        maxPerUser: null,
       }],
     };
   });

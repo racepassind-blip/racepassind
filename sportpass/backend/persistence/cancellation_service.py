@@ -101,6 +101,10 @@ def cancel_registration(
     ticket_id = _required_text(registration, "ticketId")
     order_id = _required_text(registration, "orderId")
     order = _get_required(client, core_table_name, order_meta_key(org_id, order_id))
+    if _optional_text(order, "registrationIdsJson"):
+        raise CancellationUnavailable(
+            "individual cancellation is not available for a multi-entry order; contact the organizer for batch refund assistance"
+        )
     if (
         _required_text(order, "registrationId") != registration_id
         or _required_text(order, "eventId") != event_id

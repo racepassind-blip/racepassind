@@ -205,11 +205,16 @@ the original event was lost or dead-lettered. The replay carries only the
 persisted, provider-verified capture evidence, never a browser assertion or a
 new provider charge, and Core processes it idempotently.
 
-The current V2/Core registration contract intentionally accepts one ticket per
-checkout. The event page and checkout enforce that limit instead of exposing a
-quantity control that the backend cannot safely settle. A future multi-ticket
-flow must introduce an atomic batch order and payment allocation before the
-limit is raised.
+The V2/Core registration contract supports a bounded batch of up to 15
+individual entries. The batch transaction creates one child registration per
+ticket, aggregates event and per-ticket inventory holds, and writes one order,
+payment-session outbox and hold-expiry job. Provider capture confirms every
+child and creates one ticket intent per child only after the authoritative
+amount is verified. The browser preserves each participant's form data and
+credential. Organizer `max_per_user` remains authoritative when configured;
+otherwise the platform batch bound applies. Partial cancellation/refund of a
+shared batch order is deliberately rejected until its accounting contract is
+implemented.
 
 ## Sources
 

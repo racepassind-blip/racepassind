@@ -216,7 +216,8 @@ def transfer_registration(
 
 def _registration_response(registration: dict[str, Any], order: dict[str, Any], status: str, payment_status: str) -> dict[str, Any]:
     registration_id = _text(registration, "registrationId")
-    return {"id": registration_id, "registrationReference": _optional_text(registration, "registrationReference") or display_registration_reference(registration_id), "status": status, "paymentStatus": payment_status, "amountPaise": _number(order, "participantPayablePaise", 0), "event": {"id": _text(registration, "eventId"), "name": _text(order, "eventName")}}
+    amount = _number(registration, "participantPayablePaise", _number(order, "participantPayablePaise", 0))
+    return {"id": registration_id, "registrationReference": _optional_text(registration, "registrationReference") or display_registration_reference(registration_id), "status": status, "paymentStatus": payment_status, "amountPaise": amount, "event": {"id": _text(registration, "eventId"), "name": _text(order, "eventName")}}
 
 
 def _typed_key(key: dict[str, str]) -> dict[str, dict[str, str]]:

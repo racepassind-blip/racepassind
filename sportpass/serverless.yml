@@ -882,6 +882,9 @@ functions:
           path: /guest/events/{eventId}/registrations
       - httpApi:
           method: POST
+          path: /guest/events/{eventId}/registrations/batch
+      - httpApi:
+          method: POST
           path: /guest/registrations/{registrationId}/status
       - httpApi:
           method: POST
@@ -903,6 +906,11 @@ functions:
       - httpApi:
           method: POST
           path: /events/{eventId}/registrations
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /events/{eventId}/registrations/batch
           authorizer:
             name: sportpassJwt
   cancellationApi:

@@ -9,6 +9,7 @@ another checkout changes the same inventory between the read and the commit.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from copy import deepcopy
 import hashlib
 import json
 from typing import Any
@@ -110,6 +111,227 @@ class RegistrationTransaction:
     """Low-level request passed to a DynamoDB client adapter."""
 
     transact_items: tuple[dict[str, Any], ...]
+
+
+def build_batch_registration_transaction(
+    values: tuple[RegistrationTransactionInput, ...],
+    *,
+    parent_idempotency_key: str,
+    parent_payload_digest: str,
+    parent_command_id: str,
+) -> RegistrationTransaction:
+    """Build one atomic order for several individual event entries.
+
+    Each entry still gets its own registration, participant snapshot, reference
+    and eventual ticket.  The order and payment hold are shared, while the
+    event/ticket inventory updates are aggregated so the reservation cannot be
+    partially committed.
+    """
+
+    if not 2 <= len(values) <= 15:
+        raise InvalidRegistrationCommand("batch registration must contain between 2 and 15 entries")
+    if len({value.org_id for value in values}) != 1 or len({value.event_id for value in values}) != 1:
+        raise InvalidRegistrationCommand("batch entries must belong to one event")
+    if len({value.order_id for value in values}) != 1:
+        raise InvalidRegistrationCommand("batch entries must share one order")
+
+    child_transactions = [build_registration_transaction(value) for value in values]
+    aggregate_participants = sum(value.reservation.participant_count for value in values)
+    aggregate_pricing = {
+        field: sum(getattr(value.reservation.pricing, field) for value in values)
+        for field in (
+            "participant_payable_paise",
+            "organizer_entitlement_paise",
+            "ticket_subtotal_paise",
+            "addons_subtotal_paise",
+            "discount_paise",
+            "sportpass_fee_paise",
+        )
+    }
+    paid_checkout = aggregate_pricing["participant_payable_paise"] > 0
+    registration_ids = [value.registration_id for value in values]
+    registration_references = [value.registration_reference or compact_registration_reference(value.registration_id) for value in values]
+    ticket_quantities: dict[str, int] = {}
+    for value in values:
+        ticket_quantities[value.ticket_id] = ticket_quantities.get(value.ticket_id, 0) + 1
+
+    actions: list[dict[str, Any]] = []
+    seen_conditions: set[tuple[str, str]] = set()
+    seen_event_update = False
+    seen_ticket_updates: set[str] = set()
+    order_action: dict[str, Any] | None = None
+    paid_outbox: dict[str, Any] | None = None
+    paid_hold: dict[str, Any] | None = None
+
+    for index, transaction in enumerate(child_transactions):
+        for original in transaction.transact_items:
+            action = deepcopy(original)
+            action_name, payload = next(iter(action.items()))
+            if action_name == "ConditionCheck":
+                key = payload.get("Key", {})
+                logical_key = tuple(sorted((name, value.get("S")) for name, value in key.items() if isinstance(value, dict)))
+                if logical_key in seen_conditions:
+                    continue
+                seen_conditions.add(logical_key)
+                actions.append(action)
+                continue
+            if action_name == "Update":
+                key = payload.get("Key", {})
+                sort_key = key.get("SK", {}).get("S") if isinstance(key.get("SK"), dict) else None
+                if sort_key == "INVENTORY#EVENT":
+                    if seen_event_update:
+                        continue
+                    seen_event_update = True
+                    payload["ExpressionAttributeValues"][":participants"] = {"N": str(aggregate_participants)}
+                    actions.append(action)
+                    continue
+                if isinstance(sort_key, str) and sort_key.startswith("INVENTORY#TICKET#"):
+                    ticket_id = values[index].ticket_id
+                    if ticket_id in seen_ticket_updates:
+                        continue
+                    seen_ticket_updates.add(ticket_id)
+                    quantity = ticket_quantities[ticket_id]
+                    expression = payload["UpdateExpression"]
+                    expression = expression.replace("#available = #available - :one", "#available = #available - :entries")
+                    expression = expression.replace("#held = #held + :one", "#held = #held + :entries")
+                    expression = expression.replace("#confirmed = #confirmed + :one", "#confirmed = #confirmed + :entries")
+                    expression = expression.replace("#available >= :one", "#available >= :entries")
+                    payload["UpdateExpression"] = expression
+                    payload["ExpressionAttributeValues"][":entries"] = {"N": str(quantity)}
+                    actions.append(action)
+                    continue
+                actions.append(action)
+                continue
+            if action_name != "Put":
+                actions.append(action)
+                continue
+
+            item = payload.get("Item", {})
+            entity_type = item.get("entityType", {}).get("S") if isinstance(item.get("entityType"), dict) else None
+            if entity_type == "ORDER":
+                if order_action is None:
+                    order_action = action
+                continue
+            if entity_type == "JOB_INTENT":
+                job_type = item.get("jobType", {}).get("S") if isinstance(item.get("jobType"), dict) else None
+                if job_type == "CREATE_PAYMENT_SESSION":
+                    paid_outbox = action
+                    continue
+                if job_type == "EXPIRE_REGISTRATION_HOLD":
+                    paid_hold = action
+                    continue
+            if entity_type == "TICKET_INTENT" and paid_checkout:
+                # Free child builders create a ticket immediately. In a mixed
+                # batch every entry must wait for the shared payment capture.
+                continue
+            actions.append(action)
+
+    if order_action is None:
+        raise InvalidRegistrationCommand("batch transaction is missing its order")
+    order_item = order_action["Put"]["Item"]
+    primary = values[0]
+    order_item.update({
+        "registrationId": _s(primary.registration_id),
+        "registrationReference": _s(registration_references[0]),
+        "ticketId": _s(primary.ticket_id),
+        "status": _s("awaiting_payment" if paid_checkout else "confirmed"),
+        "paymentStatus": _s("pending" if paid_checkout else "free"),
+        "participantPayablePaise": _n(aggregate_pricing["participant_payable_paise"]),
+        "organizerEntitlementPaise": _n(aggregate_pricing["organizer_entitlement_paise"]),
+        "ticketSubtotalPaise": _n(aggregate_pricing["ticket_subtotal_paise"]),
+        "addonsSubtotalPaise": _n(aggregate_pricing["addons_subtotal_paise"]),
+        "discountPaise": _n(aggregate_pricing["discount_paise"]),
+        "sportpassFeePaise": _n(aggregate_pricing["sportpass_fee_paise"]),
+        "batchSize": _n(len(values)),
+        "participantCount": _n(aggregate_participants),
+        "registrationIdsJson": _s(json.dumps(registration_ids, separators=(",", ":"))),
+        "registrationReferencesJson": _s(json.dumps(registration_references, separators=(",", ":"))),
+        "ticketQuantitiesJson": _s(json.dumps(ticket_quantities, separators=(",", ":"), sort_keys=True)),
+    })
+    # A free first entry can be the template even when another entry is paid.
+    # Add the payment-session fields required by the publisher in that case.
+    if paid_checkout:
+        payment_outbox_id = (
+            paid_outbox["Put"]["Item"].get("outboxId", {}).get("S")
+            if paid_outbox is not None
+            else primary.outbox_id
+        )
+        order_item.setdefault("paymentSessionStatus", _s("pending"))
+        order_item.setdefault("paymentSessionAttemptId", _s(payment_outbox_id or primary.outbox_id))
+        order_item.setdefault("paymentSessionPendingSinceEpoch", _n(primary.now_epoch))
+        order_item.setdefault("paymentSessionUpdatedAtEpoch", _n(primary.now_epoch))
+    else:
+        for field in ("paymentSessionStatus", "paymentSessionAttemptId", "paymentSessionPendingSinceEpoch", "paymentSessionUpdatedAtEpoch"):
+            order_item.pop(field, None)
+    actions.append(order_action)
+
+    # Registration items retain each child amount and are all pending until a
+    # shared capture confirms the order.
+    for action in actions:
+        if action.get("Put", {}).get("Item", {}).get("entityType", {}).get("S") != "REGISTRATION":
+            continue
+        registration_id = action["Put"]["Item"].get("registrationId", {}).get("S")
+        child = next((value for value in values if value.registration_id == registration_id), None)
+        if child is None:
+            continue
+        action["Put"]["Item"]["participantPayablePaise"] = _n(child.reservation.pricing.participant_payable_paise)
+        action["Put"]["Item"]["currency"] = _s(child.reservation.pricing.currency)
+        if paid_checkout:
+            action["Put"]["Item"]["status"] = _s("pending_payment")
+            action["Put"]["Item"]["paymentStatus"] = _s("pending")
+
+    if paid_checkout:
+        if paid_outbox is None or paid_hold is None:
+            raise InvalidRegistrationCommand("paid batch transaction is missing payment jobs")
+        outbox_item = paid_outbox["Put"]["Item"]
+        outbox_item.update({
+            "registrationId": _s(primary.registration_id),
+            "ticketId": _s(primary.ticket_id),
+            "registrationIdsJson": _s(json.dumps(registration_ids, separators=(",", ":"))),
+            "ticketQuantitiesJson": _s(json.dumps(ticket_quantities, separators=(",", ":"), sort_keys=True)),
+            "participantCount": _n(aggregate_participants),
+        })
+        hold_item = paid_hold["Put"]["Item"]
+        hold_item.update({
+            "registrationId": _s(primary.registration_id),
+            "ticketId": _s(primary.ticket_id),
+            "participantCount": _n(aggregate_participants),
+            "registrationIdsJson": _s(json.dumps(registration_ids, separators=(",", ":"))),
+            "ticketQuantitiesJson": _s(json.dumps(ticket_quantities, separators=(",", ":"), sort_keys=True)),
+        })
+        actions.extend([paid_outbox, paid_hold])
+    else:
+        # The individual free ticket intents were retained above.
+        pass
+
+    parent_key, parent_hash = command_key(primary.org_id, primary.caller_id, parent_idempotency_key)
+    parent_item = {
+        **_item_key(parent_key),
+        "entityType": _s("COMMAND"),
+        "schemaVersion": _n(1),
+        "callerId": _s(primary.caller_id),
+        "payloadDigest": _s(parent_payload_digest),
+        "idempotencyKeyHash": _s(parent_hash),
+        "commandId": _s(parent_command_id),
+        "flow": _s("registration.create"),
+        "status": _s("completed"),
+        "resultType": _s("registration_batch"),
+        "resultId": _s(primary.registration_id),
+        "resultOrderId": _s(primary.order_id),
+        "resultRegistrationReference": _s(registration_references[0]),
+        "resultIdsJson": _s(json.dumps(registration_ids, separators=(",", ":"))),
+        "resultRegistrationReferencesJson": _s(json.dumps(registration_references, separators=(",", ":"))),
+        "batchSize": _n(len(values)),
+        "participantPayablePaise": _n(aggregate_pricing["participant_payable_paise"]),
+        "currency": _s(primary.reservation.pricing.currency),
+        "resultStatus": _s("pending_payment" if paid_checkout else "confirmed"),
+        "paymentStatus": _s("pending" if paid_checkout else "free"),
+        "createdAtEpoch": _n(primary.now_epoch),
+    }
+    actions.append({"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": parent_item, "ConditionExpression": "attribute_not_exists(PK)"}})
+    if len(actions) > 100:
+        raise InvalidRegistrationCommand("batch registration exceeds the atomic transaction item limit")
+    return RegistrationTransaction(transact_items=tuple(actions))
 
 
 def build_registration_transaction(
