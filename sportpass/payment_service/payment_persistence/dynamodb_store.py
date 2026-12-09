@@ -506,6 +506,75 @@ class DynamoPaymentStore:
             raise
         return "replayed"
 
+    def replay_capture_event(
+        self,
+        payment: PaymentAggregate,
+        *,
+        replay_key: str,
+        now_epoch: int | None = None,
+    ) -> str:
+        """Re-emit a captured result without re-querying or charging Cashfree.
+
+        The payment aggregate is authoritative for the provider evidence. A
+        unique replay outbox key makes each bounded reconciliation request a
+        durable delivery attempt, while the Core consumer remains idempotent
+        for the payment/order. This repairs a published-but-lost or
+        dead-lettered capture event safely.
+        """
+
+        if (
+            payment.status != PaymentStatus.CAPTURED
+            or payment.provider_order_id is None
+            or payment.provider_payment_id is None
+        ):
+            return "not_replayable"
+        replay_digest = hashlib.sha256(replay_key.encode("utf-8")).hexdigest()
+        event_key = payment_event_outbox_key(
+            payment.payment_id,
+            f"PAYMENT_CAPTURED_REPLAY_{replay_digest}",
+        )
+        if self._get(event_key) is not None:
+            return "duplicate"
+        replayed_at = int(time.time()) if now_epoch is None else now_epoch
+        event_item = {
+            **_attribute_key(event_key),
+            "entityType": {"S": "OUTBOX"},
+            "schemaVersion": {"N": "1"},
+            "eventType": {"S": "PaymentCaptured"},
+            "status": {"S": "pending"},
+            "paymentId": {"S": payment.payment_id},
+            "productId": {"S": payment.product_id},
+            "tenantId": {"S": payment.tenant_id},
+            "productOrderId": {"S": payment.product_order_id},
+            "amountPaise": {"N": str(payment.amount_paise)},
+            "currency": {"S": payment.currency},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "providerOrderId": {"S": payment.provider_order_id},
+            "providerPaymentId": {"S": payment.provider_payment_id},
+            "capturedAtEpoch": {"N": str(payment.captured_at_epoch or replayed_at)},
+            "aggregateVersion": {"N": str(payment.version)},
+            "createdAtEpoch": {"N": str(replayed_at)},
+            "replayKey": {"S": replay_key},
+        }
+        try:
+            self._client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": self._table_name,
+                            "Item": event_item,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    }
+                ]
+            )
+        except Exception as error:
+            if _is_conditional_failure(error):
+                return "duplicate"
+            raise
+        return "replayed"
+
     def mark_checkout_failed(
         self,
         payment_id: str,

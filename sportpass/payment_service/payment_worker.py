@@ -60,6 +60,7 @@ class ReconcileJob:
     product_order_id: str
     amount_paise: int
     currency: str
+    replay_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +90,16 @@ class ReconcileWorker:
         ):
             raise PaymentMismatch("reconcile command does not match the saved payment")
         if payment.status.value == "captured":
-            return ReconcileWorkResult("already_captured")
+            # A previous capture may have been committed while its product
+            # event was lost, rejected, or moved to a dead-letter queue. A
+            # status check must repair delivery without touching the provider
+            # or creating another charge.
+            result = self._store.replay_capture_event(
+                payment,
+                replay_key=job.replay_key or f"reconcile:{job.payment_id}:{job.product_order_id}",
+                now_epoch=int(time.time()),
+            )
+            return ReconcileWorkResult(result)
         evidence = self._provider.fetch_capture(payment)
         if evidence is None:
             return ReconcileWorkResult("pending")
@@ -101,6 +111,14 @@ class ReconcileWorker:
 
 
 class ReconcileStore(PaymentStore, Protocol):
+    def replay_capture_event(
+        self,
+        payment: PaymentAggregate,
+        *,
+        replay_key: str,
+        now_epoch: int | None = None,
+    ) -> str: ...
+
     def apply_capture(self, evidence, *, now_epoch: int | None = None) -> str: ...
 
     def apply_payment_failure(self, evidence: PaymentFailureEvidence, *, now_epoch: int | None = None) -> str: ...

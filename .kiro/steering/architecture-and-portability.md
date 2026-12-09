@@ -724,3 +724,9 @@ even if requesting reconciliation fails and restart bounded polling; provider
 returns never automatically launch another checkout. Confirmation navigation still
 requires authoritative Core capture/confirmation. Local regression coverage does
 not establish deployed provider or queue health.
+
+When reconciliation finds that Payments already committed a capture, it must
+create a uniquely keyed `PaymentCaptured` replay outbox event. This repairs
+delivery after a stream, consumer, or dead-letter failure without contacting
+Cashfree again; Core remains idempotent and opens tickets only after its own
+authoritative transaction succeeds.

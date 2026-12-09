@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from payment_service.payment_domain import CheckoutSession, PaymentFailureEvidence, PaymentProvider, ProviderTemporaryError
-from payment_service.payment_domain.state_machine import PaymentAggregate
+from payment_service.payment_domain.state_machine import PaymentAggregate, PaymentStatus
 from payment_service.payment_worker import CheckoutJob, CheckoutWorker
 
 
@@ -127,3 +127,34 @@ def test_reconcile_persists_provider_failure_without_treating_it_as_capture() ->
 
     assert result.status == "PaymentFailed"
     assert store.failure.failure_code == "user_dropped"
+
+
+class CapturedReplayStore:
+    def __init__(self) -> None:
+        self.payment = replace(
+            _payment(),
+            status=PaymentStatus.CAPTURED,
+            provider_order_id="provider-order-1",
+            provider_payment_id="provider-payment-1",
+            captured_at_epoch=1_700_000_001,
+        )
+        self.replay = None
+
+    def get_payment(self, payment_id):
+        return self.payment
+
+    def replay_capture_event(self, payment, *, replay_key, now_epoch=None):
+        self.replay = (payment.payment_id, replay_key)
+        return "replayed"
+
+
+def test_reconcile_replays_capture_event_for_already_captured_payment() -> None:
+    from payment_service.payment_worker import ReconcileJob, ReconcileWorker
+
+    store = CapturedReplayStore()
+    result = ReconcileWorker(store, FakeProvider()).process(
+        ReconcileJob("payment-1", "order-1", 100, "INR", replay_key="outbox-1")
+    )
+
+    assert result.status == "replayed"
+    assert store.replay == ("payment-1", "outbox-1")

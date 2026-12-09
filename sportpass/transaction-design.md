@@ -199,6 +199,12 @@ Use provider idempotency where supported, persisted attempt IDs and conservative
 handling of ambiguous responses. Fetch current consent/erasure state before send.
 Do not blindly retry financial calls or repeated notification fan-out.
 
+Payment reconciliation is also a delivery-repair boundary: an already-captured
+Payments aggregate may emit a uniquely keyed `PaymentCaptured` replay event when
+the original event was lost or dead-lettered. The replay carries only the
+persisted, provider-verified capture evidence, never a browser assertion or a
+new provider charge, and Core processes it idempotently.
+
 ## Sources
 
 - [Transactions and idempotency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)

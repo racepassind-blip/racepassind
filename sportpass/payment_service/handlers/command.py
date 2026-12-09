@@ -338,6 +338,7 @@ def _process_reconcile_record(
             product_order_id=command.product_order_id,
             amount_paise=command.amount_paise,
             currency=command.currency,
+            replay_key=envelope.causation_id,
         )
     )
     print(json.dumps({

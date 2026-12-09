@@ -155,6 +155,32 @@ def test_store_replays_an_existing_ready_checkout_session():
     assert event["checkoutToken"] == {"S": "session-1"}
 
 
+def test_store_replays_capture_event_without_changing_payment_state():
+    item = _item() | {
+        "providerOrderId": {"S": "provider-order-1"},
+        "providerPaymentId": {"S": "provider-payment-1"},
+        "capturedAtEpoch": {"N": "1700000001"},
+        "status": {"S": "captured"},
+        "version": {"N": "2"},
+    }
+    client = FakeClient(item)
+    store = DynamoPaymentStore(client, "payments")
+    payment = store.get_payment("payment-1")
+
+    result = store.replay_capture_event(
+        payment,
+        replay_key="reconcile:payment-1:order-1",
+        now_epoch=1_700_000_020,
+    )
+
+    assert result == "replayed"
+    event = client.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert event["eventType"] == {"S": "PaymentCaptured"}
+    assert event["providerPaymentId"] == {"S": "provider-payment-1"}
+    assert event["capturedAtEpoch"] == {"N": "1700000001"}
+    assert event["aggregateVersion"] == {"N": "2"}
+
+
 def test_repeated_failure_has_one_event_per_attempt_even_when_code_changes():
     client = FakeClient(_item())
     store = DynamoPaymentStore(client, "payments")
