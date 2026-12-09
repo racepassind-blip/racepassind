@@ -613,8 +613,8 @@ def _batch_registration_payload(
     if set(body) != {"entries"} or not isinstance(body.get("entries"), list):
         raise ValueError("body must contain only entries")
     raw_entries = body["entries"]
-    if not 2 <= len(raw_entries) <= 15:
-        raise ValueError("entries must contain between 2 and 15 tickets")
+    if not 1 <= len(raw_entries) <= 15:
+        raise ValueError("entries must contain between 1 and 15 tickets")
     entries: list[BatchRegistrationEntry] = []
     ticket_counts: dict[str, int] = {}
     child_digests: list[str] = []

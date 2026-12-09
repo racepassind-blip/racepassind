@@ -247,3 +247,19 @@ def test_batch_registration_shares_order_and_aggregates_inventory() -> None:
     assert order["participantPayablePaise"] == {"N": "104000"}
     assert len(registrations) == 2
     assert all(item["status"] == {"S": "pending_payment"} for item in registrations)
+
+
+def test_batch_registration_accepts_a_single_entry() -> None:
+    transaction = build_batch_registration_transaction(
+        (_transaction_input(),),
+        parent_idempotency_key="checkout-single-123456",
+        parent_payload_digest="single-digest",
+        parent_command_id="single-parent-command",
+    )
+
+    order = next(
+        action["Put"]["Item"]
+        for action in transaction.transact_items
+        if action.get("Put", {}).get("Item", {}).get("entityType") == {"S": "ORDER"}
+    )
+    assert order["batchSize"] == {"N": "1"}

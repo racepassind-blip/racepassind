@@ -298,8 +298,8 @@ def create_batch_registration(
 ) -> BatchRegistrationResult:
     """Reserve several individual entries under one payable order."""
 
-    if not 2 <= len(entries) <= 15:
-        raise ValueError("batch checkout must contain between 2 and 15 entries")
+    if not 1 <= len(entries) <= 15:
+        raise ValueError("batch checkout must contain between 1 and 15 entries")
     now = int(time.time()) if now_epoch is None else now_epoch
     lookup = _get(client, core_table_name, event_lookup_key(event_id))
     if lookup is None:

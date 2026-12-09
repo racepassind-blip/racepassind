@@ -128,8 +128,8 @@ def build_batch_registration_transaction(
     partially committed.
     """
 
-    if not 2 <= len(values) <= 15:
-        raise InvalidRegistrationCommand("batch registration must contain between 2 and 15 entries")
+    if not 1 <= len(values) <= 15:
+        raise InvalidRegistrationCommand("batch registration must contain between 1 and 15 entries")
     if len({value.org_id for value in values}) != 1 or len({value.event_id for value in values}) != 1:
         raise InvalidRegistrationCommand("batch entries must belong to one event")
     if len({value.order_id for value in values}) != 1:
