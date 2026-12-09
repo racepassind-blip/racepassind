@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -57,6 +58,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str
                 "event": "payment_event_retry",
                 "messageId": message_id,
                 "errorType": type(error).__name__,
+                **_aws_error_details(error),
             }))
             failures.append({"itemIdentifier": message_id})
     return {"batchItemFailures": failures}
@@ -659,6 +661,52 @@ def _record_review(client: Any, record: dict[str, Any], reason: str) -> None:
         _transact(client, [_receipt_put(_required_environment("CORE_TABLE_NAME"), message, "needs_review")])
     except Exception:
         pass
+
+
+def _aws_error_details(error: Exception) -> dict[str, str]:
+    """Return bounded AWS diagnostics without logging payment payloads."""
+
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return {}
+    error_info = response.get("Error")
+    metadata = response.get("ResponseMetadata")
+    if not isinstance(error_info, dict):
+        error_info = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    details: dict[str, str] = {}
+    code = _safe_log_value(error_info.get("Code"))
+    message = _safe_log_message(error_info.get("Message"))
+    operation = _safe_log_value(
+        error_info.get("Operation")
+        or response.get("Operation")
+        or getattr(error, "operation_name", None)
+    )
+    request_id = _safe_log_value(metadata.get("RequestId"))
+    if code:
+        details["awsErrorCode"] = code
+    if message:
+        details["awsErrorMessage"] = message
+    if operation:
+        details["awsOperation"] = operation
+    if request_id:
+        details["awsRequestId"] = request_id
+    return details
+
+
+def _safe_log_value(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    value = value[:128]
+    return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else None
+
+
+def _safe_log_message(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    value = re.sub(r"\s+", " ", value).strip()[:512]
+    return value or None
 
 
 def _transact(client: Any, actions: list[dict[str, Any]]) -> None:

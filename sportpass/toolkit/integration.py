@@ -172,7 +172,7 @@ def audit_integrations(root: str | Path = ".") -> list[AuditIssue]:
     # queue action is added without its corresponding permission.
     role_checks = (
         ("backend/integration/payment_command_publisher.py", core_path, core, "PaymentCommandPublisherRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
-        ("backend/integration/payment_event_consumer.py", core_path, core, "PaymentEventConsumerRole", ("dynamodb:GetItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
+        ("backend/integration/payment_event_consumer.py", core_path, core, "PaymentEventConsumerRole", ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
         ("backend/integration/payment_session_recovery.py", core_path, core, "PaymentSessionRecoveryRole", ("dynamodb:GetItem", "dynamodb:Query", "dynamodb:TransactWriteItems")),
         ("backend/integration/notification_command_publisher.py", core_path, core, "NotificationCommandPublisherRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
         ("backend/integration/notification_result_consumer.py", core_path, core, "NotificationResultConsumerRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
