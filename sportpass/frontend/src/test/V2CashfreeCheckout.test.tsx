@@ -98,8 +98,8 @@ it("bounds pending checks, auto-resumes once, and shows recovery state", async (
   await tick(60000);
   expect(apiRequest).toHaveBeenCalledTimes(13);
   expect(apiRequest).toHaveBeenCalledWith("/registrations/registration-1/resume", { method: "POST" });
-  expect(screen.getByText(/Payment setup is taking longer than expected/)).toBeInTheDocument();
-  await click("Retry payment session");
+  expect(screen.getByText("Payment setup is taking longer")).toBeInTheDocument();
+  await click("Retry secure payment");
   const count = vi.mocked(apiRequest).mock.calls.length;
   await tick();
   expect(apiRequest).toHaveBeenCalledTimes(count + 1);

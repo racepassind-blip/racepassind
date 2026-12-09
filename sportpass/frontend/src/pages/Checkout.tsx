@@ -233,6 +233,7 @@ const Checkout = () => {
   const sessionAutoResumeRef = useRef<string | null>(null);
   const [sessionPollRun, setSessionPollRun] = useState(0);
   const [sessionPollTimedOut, setSessionPollTimedOut] = useState(false);
+  const [confirmationWaitTimedOut, setConfirmationWaitTimedOut] = useState(false);
   const [sessionRetryAfterSeconds, setSessionRetryAfterSeconds] = useState(0);
 
   useEffect(() => {
@@ -242,6 +243,15 @@ const Checkout = () => {
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [sessionRetryAfterSeconds]);
+
+  useEffect(() => {
+    if (cashfreeFlowState !== "confirming" || gatewayStatus !== "verification_pending") {
+      setConfirmationWaitTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setConfirmationWaitTimedOut(true), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [cashfreeFlowState, gatewayStatus]);
 
   useEffect(() => {
     if (!waitlistToken || !eventId) return;
@@ -420,7 +430,6 @@ const Checkout = () => {
         timer = setTimeout(poll, V2_SESSION_POLL_INTERVAL_MS);
       } else if (!cancelled) {
         if (new URLSearchParams(location.search).has("cashfree_return")) {
-          setCashfreeFlowState("idle");
           setSessionPollTimedOut(true);
           return;
         }
@@ -1220,6 +1229,7 @@ const Checkout = () => {
     try {
       if (isV2Api && registration.v2RegistrationId) {
         setCashfreeFlowState("preparing");
+        setSessionPollTimedOut(false);
         let current = await loadV2Status(registration);
         let currentStatus = v2GatewayStatus(current);
         setGatewayStatus(currentStatus);
@@ -1369,6 +1379,10 @@ const Checkout = () => {
     && cashfreeFlowState === "preparing"
     && !sessionPollTimedOut
     && ["session_pending", "awaiting"].includes(gatewayStatus || "");
+  const isConnectingRecovery = isV2CashfreeCheckout
+    && cashfreeFlowState === "idle"
+    && sessionPollTimedOut
+    && ["session_pending", "awaiting"].includes(gatewayStatus || "");
   const isConfirmingCashfree = isV2CashfreeCheckout
     && cashfreeFlowState === "confirming"
     && ["verification_pending", "successful"].includes(gatewayStatus || "");
@@ -1381,7 +1395,7 @@ const Checkout = () => {
     : currentStep === 0 ? "Confirm your ticket selection, then add the details needed for the event."
       : `Add the required details for each ${participantLabel.toLowerCase()} in this booking.`;
 
-  if (isConnectingToCashfree || isConfirmingCashfree) return <PaymentTransition confirming={isConfirmingCashfree} />;
+  if (isConnectingToCashfree || isConnectingRecovery || isConfirmingCashfree) return <PaymentTransition confirming={isConfirmingCashfree} timedOut={isConnectingRecovery || (isConfirmingCashfree && confirmationWaitTimedOut)} loading={loading} onAction={() => void (isConfirmingCashfree ? refreshCashfreeStatus() : payWithCashfree())} />;
 
   const copySportPassId = async () => {
     const reference = registration?.registrations[0]?.registrationReference ?? registration?.registrationReference;
