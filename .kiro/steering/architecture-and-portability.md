@@ -395,6 +395,12 @@ adapter, frontend config, selector entry, and contract/regression tests.
   carried across the service boundary. Old failures cannot overwrite a ready
   session or a newer retry. Malformed or inaccessible secret configuration is
   a configuration failure; transient secret-service outages remain retryable.
+  Cashfree may return to the stable frontend `/checkout` path rather than an
+  event-specific route. The frontend keeps the event-scoped saved checkout
+  pointer, resolves that return to `/checkout/<eventId>?cashfree_return=1`, and
+  then performs the normal authoritative status check. A missing browser
+  pointer shows recovery guidance and never starts a new registration or
+  payment order.
 - Payment amounts are integer paise with INR currency at the domain boundary.
   Preserve exact amount, order, provider account/environment, and payment ID
   bindings across checkout, reconciliation, and refunds.

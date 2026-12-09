@@ -63,6 +63,12 @@ these settings:
 - Node.js: 22
 - Custom domain: `dev.sportpassindia.com`
 
+Cashfree hosted-checkout returns use the stable `/checkout` path. The frontend
+uses the event-scoped session pointer saved before launch to restore the original
+checkout and verify the existing registration; it does not create a new order on
+return. Keep the provider return URL on this path even though the normal booking
+route includes an event ID.
+
 Core builds emailed ticket links from `SPORTPASS_PUBLIC_SITE_URL`; when it is
 unset, the deployed `SPORTPASS_STAGE` selects the matching SportPass site host
 (`dev.sportpassindia.com` for the cloud-dev stack and the root domain for

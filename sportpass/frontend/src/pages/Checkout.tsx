@@ -19,6 +19,7 @@ import { scrollToTop } from "@/lib/scroll";
 import { computeSportPassFeePaise, formatPaise } from "@/lib/platform-fee";
 import { launchCashfree } from "@/lib/cashfree";
 import { ageOnDate, formatBirthDateRange, matchingAgeCategories, type AgeCategoryRule } from "@/lib/age-categories";
+import { CASHFREE_RETURN_EVENT_KEY, CASHFREE_CHECKOUT_PREFIX } from "@/pages/CashfreeReturn";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
@@ -135,6 +136,11 @@ function readCart(eventId: string | undefined, tierId: string | undefined): Cart
     }
   }
   return tierId ? [{ ticketId: tierId, quantity: 1 }] : [];
+}
+
+function rememberCashfreeCheckout(eventId: string, registration: BatchRegistrationResponse): void {
+  sessionStorage.setItem(`${CASHFREE_CHECKOUT_PREFIX}${eventId}`, JSON.stringify(registration));
+  sessionStorage.setItem(CASHFREE_RETURN_EVENT_KEY, eventId);
 }
 
 /**
@@ -270,7 +276,7 @@ const Checkout = () => {
       const restored = { ...result, confirmationToken: paymentLinkToken, registrations: result.registrations?.length ? result.registrations : [result] };
       setRegistration(restored);
       if (restored.paymentCollectionMethod === "CASHFREE_MANAGED" && eventId) {
-        sessionStorage.setItem(`sportpass_cashfree_checkout_${eventId}`, JSON.stringify(restored));
+        rememberCashfreeCheckout(eventId, restored);
         setGatewayStatus("verification_pending");
       }
       setCurrentStep(2);
@@ -973,7 +979,7 @@ const Checkout = () => {
           paymentStatus: v2Result.paymentStatus === "free" ? "not_required" : v2Result.paymentStatus,
           participant: { name: fullName, email, phone },
           ticket: null,
-          event: { name: event.title, date: event.date, location: event.location },
+          event: { id: event.id, name: event.title, date: event.date, location: event.location },
           paymentSettings: null,
           paymentCollectionMethod: v2Result.participantPayablePaise > 0 ? "CASHFREE_MANAGED" : undefined,
           v2RegistrationId: v2Result.registrationId,
@@ -982,6 +988,7 @@ const Checkout = () => {
         const mapped: BatchRegistrationResponse = { ...child, registrations: [child] };
         registrationRequestKeyRef.current = null;
         sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify(mapped));
+        if (v2Result.participantPayablePaise > 0) rememberCashfreeCheckout(eventId, mapped);
         if (child.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, child.confirmationToken);
         setRegistration(mapped);
         if (v2Result.participantPayablePaise === 0) {
@@ -1049,7 +1056,7 @@ const Checkout = () => {
       setRegistration(result);
       if (waitlistToken) sessionStorage.setItem(`sportpass_waitlist_booking_${eventId}`, JSON.stringify(result));
       if (result.paymentCollectionMethod === "CASHFREE_MANAGED" && eventId) {
-        sessionStorage.setItem(`sportpass_cashfree_checkout_${eventId}`, JSON.stringify(result));
+        rememberCashfreeCheckout(eventId, result);
       }
       if (result.confirmationToken) sessionStorage.setItem(CONFIRMATION_TOKEN_KEY, result.confirmationToken);
       const allFree = result.registrations.every((child) => child.paymentStatus === "not_required");

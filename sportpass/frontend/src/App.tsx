@@ -14,6 +14,7 @@ import EventDetail from "./pages/EventDetail";
 import PublicEventResults from "./pages/PublicEventResults";
 import ResultAdapter from "./results/ResultAdapter";
 import Checkout from "./pages/Checkout";
+import CashfreeReturn from "./pages/CashfreeReturn";
 import Dashboard from "./pages/Dashboard";
 import Events from "./pages/Events";
 import DashboardUpcoming from "./pages/DashboardUpcoming";
@@ -251,6 +252,7 @@ const App = () => (
             <Route path="/event/:eventId/announcements/:announcementId" element={<PublicEventAnnouncements />} />
             <Route path="/event/:eventId/announcements" element={<PublicEventAnnouncements />} />
             <Route path="/event/:id/results" element={<ResultAdapter />} />
+            <Route path="/checkout" element={<CashfreeReturn />} />
             <Route path="/checkout/:eventId" element={<Checkout />} />
             <Route path="/checkout/:eventId/:tierId" element={<Checkout />} />
             <Route path="/confirmation" element={<Confirmation />} />

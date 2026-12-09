@@ -59,6 +59,11 @@ it must never release stock or validate a session by itself.
    attempts and ready sessions, and session events cannot reopen closed orders.
    DynamoDB request-shape tests validate numeric timestamps and typed keys
    against the SDK model; managed concurrency and IAM remain cloud gates.
+   The provider return URL is a stable frontend `/checkout` route. The browser
+   resolves it through the saved event-scoped checkout pointer, navigates to the
+   event checkout with a `cashfree_return` marker, and rechecks the existing
+   registration/order. If the pointer is unavailable, the UI gives recovery
+   guidance and does not create another registration or payment session.
 3. Payments verifies webhook raw signature and binding; durably records receipt
    before ACK. Queue processing. Webhook receipt deduplication is distinct from
    payment-effect deduplication because providers may emit several events for one
