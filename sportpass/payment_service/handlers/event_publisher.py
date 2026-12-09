@@ -69,6 +69,7 @@ def _process_record(dynamodb: Any, sqs: Any, record: dict[str, Any]) -> None:
         ("checkoutUrl", "checkout_url"),
         ("checkoutFailureCode", "failure_code"),
         ("checkoutAttemptId", "attempt_id"),
+        ("createdAtEpoch", "occurred_at_epoch"),
         ("refundId", "refund_id"),
         ("providerRefundId", "provider_refund_id"),
         ("capturedAtEpoch", "captured_at_epoch"),
@@ -81,6 +82,13 @@ def _process_record(dynamodb: Any, sqs: Any, record: dict[str, Any]) -> None:
         QueueUrl=_required_environment("PAYMENT_RESULT_QUEUE_URL"),
         MessageBody=json.dumps(message, separators=(",", ":")),
     )
+    print(json.dumps({
+        "event": "payment_result_published",
+        "eventId": event_id,
+        "eventType": event_type,
+        "correlationId": message["product_order_id"],
+        "paymentId": message["payment_id"],
+    }))
     try:
         dynamodb.update_item(
             TableName=table_name,

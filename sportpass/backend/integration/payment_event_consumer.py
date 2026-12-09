@@ -33,6 +33,15 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str
         message_id = record.get("messageId", "unknown")
         try:
             _process_record(client, record)
+            message = _message(record)
+            print(json.dumps({
+                "event": "payment_result_consumed",
+                "messageId": message_id,
+                "eventId": message.get("event_id"),
+                "eventType": message.get("event_type"),
+                "correlationId": message.get("product_order_id"),
+                "paymentId": message.get("payment_id"),
+            }))
         except PaymentEventReview as error:
             _record_review(client, record, str(error))
             print(json.dumps({"event": "payment_event_review", "messageId": message_id}))
@@ -238,7 +247,14 @@ def _merchandise_snapshot(order: dict[str, Any]) -> dict[str, Any]:
 
 
 def _apply_session(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
-    if _optional_text(order, "paymentStatus") == "captured":
+    order_attempt = _optional_text(order, "paymentSessionAttemptId")
+    message_attempt = _optional_text(message, "attempt_id")
+    if (
+        _optional_text(order, "paymentStatus") == "captured"
+        or _optional_text(order, "checkoutToken")
+        or _optional_text(order, "paymentSessionStatus") == "ready"
+        or (order_attempt is not None and message_attempt is not None and order_attempt != message_attempt)
+    ):
         _record_receipt(client, table_name, message, "duplicate")
         return
     if _optional_text(order, "status") != "awaiting_payment" or _optional_text(order, "paymentStatus") != "pending":
@@ -252,6 +268,9 @@ def _apply_session(client: Any, table_name: str, message: dict[str, Any], order:
     if checkout_url is not None:
         extra["checkoutUrl"] = checkout_url
     extra["paymentProviderEnvironment"] = _text(message, "provider_environment")
+    occurred_at = message.get("occurred_at_epoch")
+    if type(occurred_at) is int and occurred_at >= 0:
+        extra["paymentSessionUpdatedAtEpoch"] = occurred_at
     _transact(
         client,
         [
@@ -288,6 +307,9 @@ def _apply_session_failed(client: Any, table_name: str, message: dict[str, Any],
     failure_at = message.get("failure_at_epoch")
     if type(failure_at) is int and failure_at >= 0:
         extra["paymentSessionFailedAtEpoch"] = failure_at
+    occurred_at = message.get("occurred_at_epoch")
+    if type(occurred_at) is int and occurred_at >= 0:
+        extra["paymentSessionUpdatedAtEpoch"] = occurred_at
     _transact(
         client,
         [

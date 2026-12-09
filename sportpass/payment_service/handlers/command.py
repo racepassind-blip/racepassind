@@ -114,11 +114,48 @@ def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
             payment = store.get_payment(payment_id)
 
     if payment.provider_order_id is not None:
+        store.replay_checkout_session(
+            payment,
+            replay_key=envelope.causation_id,
+            now_epoch=int(time.time()),
+        )
+        print(json.dumps({
+            "event": "payment_session_ready_replay_requested",
+            "correlationId": payment.product_order_id,
+            "paymentId": payment.payment_id,
+            "causationId": envelope.causation_id,
+        }))
         return
     try:
         result = CheckoutWorker(store, _provider()).process(
-            CheckoutJob(payment_id, command.idempotency_key, payment.version)
+            CheckoutJob(payment_id, command.idempotency_key, payment.version, envelope.causation_id)
         )
+    except ProviderTemporaryError:
+        receive_count = _receive_count(record)
+        if receive_count >= _max_checkout_receives():
+            store.mark_checkout_failed(
+                payment_id,
+                expected_version=payment.version,
+                failure_code="provider_unavailable",
+                attempt_id=envelope.causation_id,
+                now_epoch=int(time.time()),
+            )
+            print(json.dumps({
+                "event": "payment_checkout_failed_after_retries",
+                "paymentId": payment_id,
+                "productOrderId": payment.product_order_id,
+                "causationId": envelope.causation_id,
+                "attempts": receive_count,
+            }))
+            return
+        print(json.dumps({
+            "event": "payment_checkout_retry",
+            "paymentId": payment_id,
+            "productOrderId": payment.product_order_id,
+            "causationId": envelope.causation_id,
+            "attempts": receive_count,
+        }))
+        raise
     except (ProviderPermanentError, PaymentMismatch) as error:
         # Permanent provider/configuration errors are durable product state,
         # not a reason to leave Core in session_pending forever.  The failure
@@ -133,6 +170,23 @@ def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
         return
     if result.status == "retry":
         raise ProviderTemporaryError("provider checkout requires queue retry")
+
+
+def _receive_count(record: dict[str, Any]) -> int:
+    attributes = record.get("attributes")
+    raw = attributes.get("ApproximateReceiveCount") if isinstance(attributes, dict) else None
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _max_checkout_receives() -> int:
+    raw = os.environ.get("PAYMENT_COMMAND_MAX_RECEIVES", "5")
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 5
 
 
 def _process_refund_record(

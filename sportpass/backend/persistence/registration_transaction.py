@@ -318,6 +318,12 @@ def build_registration_transaction(
         "refundedPaise": _n(0),
         "refundReservedPaise": _n(0),
         **_optional_string("paymentSessionStatus", None if free_checkout else "pending"),
+        # Keep the initial payment attempt identifiable so a delayed failure
+        # cannot overwrite a newer browser/server retry.  These timestamps are
+        # operational state only; the frozen order amount remains authoritative.
+        **_optional_string("paymentSessionAttemptId", None if free_checkout else values.outbox_id),
+        **_optional_number("paymentSessionPendingSinceEpoch", None if free_checkout else values.now_epoch),
+        **_optional_number("paymentSessionUpdatedAtEpoch", None if free_checkout else values.now_epoch),
         "refundPolicyEnabled": _bool(values.refund_policy_enabled),
         **_optional_string("refundPolicyType", values.refund_policy_type),
         **_optional_number("refundCutoffAtEpoch", values.refund_cutoff_at_epoch),

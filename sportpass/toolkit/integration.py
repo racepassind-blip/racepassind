@@ -173,6 +173,7 @@ def audit_integrations(root: str | Path = ".") -> list[AuditIssue]:
     role_checks = (
         ("backend/integration/payment_command_publisher.py", core_path, core, "PaymentCommandPublisherRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
         ("backend/integration/payment_event_consumer.py", core_path, core, "PaymentEventConsumerRole", ("dynamodb:GetItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
+        ("backend/integration/payment_session_recovery.py", core_path, core, "PaymentSessionRecoveryRole", ("dynamodb:GetItem", "dynamodb:Query", "dynamodb:TransactWriteItems")),
         ("backend/integration/notification_command_publisher.py", core_path, core, "NotificationCommandPublisherRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
         ("backend/integration/notification_result_consumer.py", core_path, core, "NotificationResultConsumerRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
         ("backend/integration/ticket_command_publisher.py", core_path, core, "TicketCommandPublisherRole", ("dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),

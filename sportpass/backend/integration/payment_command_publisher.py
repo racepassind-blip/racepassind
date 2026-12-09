@@ -114,6 +114,13 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
         QueueUrl=_required_environment("PAYMENT_COMMAND_QUEUE_URL"),
         MessageBody=json.dumps({"envelope": envelope, "command": command}, separators=(",", ":")),
     )
+    print(json.dumps({
+        "event": "payment_command_published",
+        "correlationId": order_id,
+        "causationId": outbox_id,
+        "tenantId": org_id,
+        "messageType": "CreatePayment",
+    }))
     try:
         client.update_item(
             TableName=table_name,

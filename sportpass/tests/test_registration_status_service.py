@@ -33,6 +33,9 @@ def test_status_read_requires_owner_and_returns_payment_session_fields():
             "paymentStatus": {"S": "pending"}, "participantPayablePaise": {"N": "52000"},
             "capturedPaise": {"N": "0"}, "currency": {"S": "INR"},
             "checkoutToken": {"S": "session-token"}, "paymentProviderEnvironment": {"S": "sandbox"},
+            "paymentSessionPendingSinceEpoch": {"N": "1700000000"},
+            "paymentSessionUpdatedAtEpoch": {"N": "1700000015"},
+            "paymentSessionRetryCount": {"N": "1"},
             "refundedPaise": {"N": "0"},
         },
     })
@@ -47,3 +50,6 @@ def test_status_read_requires_owner_and_returns_payment_session_fields():
     assert result["paymentStatus"] == "pending"
     assert result["checkoutToken"] == "session-token"
     assert result["participantPayablePaise"] == 52000
+    assert result["paymentSessionPendingSinceEpoch"] == 1700000000
+    assert result["paymentSessionUpdatedAtEpoch"] == 1700000015
+    assert result["paymentSessionRetryCount"] == 1

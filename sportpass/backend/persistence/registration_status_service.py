@@ -50,6 +50,9 @@ def get_registration_status(
         "paymentProviderEnvironment": _optional_text(order, "paymentProviderEnvironment"),
         "paymentSessionStatus": _optional_text(order, "paymentSessionStatus"),
         "paymentSessionFailureCode": _optional_text(order, "paymentSessionFailureCode"),
+        "paymentSessionPendingSinceEpoch": _number_optional(order, "paymentSessionPendingSinceEpoch", None),
+        "paymentSessionUpdatedAtEpoch": _number_optional(order, "paymentSessionUpdatedAtEpoch", None),
+        "paymentSessionRetryCount": _number_optional(order, "paymentSessionRetryCount", 0),
         "paymentId": _optional_text(order, "paymentId"),
         "refundStatus": _optional_text(order, "refundStatus"),
         "refundedPaise": _number_optional(order, "refundedPaise", 0),
@@ -81,16 +84,17 @@ def _optional_text(item: dict[str, Any], name: str) -> str | None:
 
 
 def _number(item: dict[str, Any], name: str) -> int:
-    return _number_optional(item, name, None)
-
-
-def _number_optional(item: dict[str, Any], name: str, default: int | None) -> int:
     value = item.get(name)
-    if value is None and default is not None:
-        return default
     if not isinstance(value, dict) or not isinstance(value.get("N"), str):
         raise RegistrationUnavailable(f"registration record is missing {name}")
     try:
         return int(value["N"])
     except ValueError as error:
         raise RegistrationUnavailable(f"registration record has invalid {name}") from error
+
+
+def _number_optional(item: dict[str, Any], name: str, default: int | None) -> int | None:
+    value = item.get(name)
+    if value is None:
+        return default
+    return _number(item, name)

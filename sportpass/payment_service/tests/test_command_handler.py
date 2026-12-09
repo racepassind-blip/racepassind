@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 
 from payment_service.handlers import command as command_handler
-from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderRefundStatus, RefundEvidence
+import pytest
+
+from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderTemporaryError, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_persistence.dynamodb_store import StoredRefund
 
 
@@ -105,6 +107,27 @@ class CheckoutFailureStore:
         self.attempt_id = attempt_id
 
 
+class ReadyReplayStore(CheckoutFailureStore):
+    def get_payment(self, payment_id):
+        return PaymentAggregate(
+            payment_id=payment_id,
+            product_id="sportpass",
+            tenant_id="org-1",
+            product_order_id="order-1",
+            amount_paise=10_000,
+            currency="INR",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            merchant_reference="sportpass-payment-1",
+            provider_order_id="provider-order-1",
+            checkout_token="session-1",
+        )
+
+    def replay_checkout_session(self, payment, *, replay_key, now_epoch):
+        self.replay = (payment.payment_id, replay_key)
+        return "replayed"
+
+
 def test_command_handler_durably_records_permanent_checkout_provider_failure(monkeypatch) -> None:
     store = CheckoutFailureStore()
     monkeypatch.setattr(
@@ -145,6 +168,63 @@ def test_command_handler_durably_records_permanent_checkout_provider_failure(mon
 
     assert store.failure == ("payment-1", 1, "provider_configuration")
     assert store.attempt_id == "outbox-1"
+
+
+def _checkout_body() -> dict[str, object]:
+    digest = "checkout-digest-1"
+    return {
+        "envelope": {
+            "schema_version": 1, "message_id": "checkout-message-1", "product_id": "sportpass",
+            "tenant_id": "org-1", "correlation_id": "order-1", "causation_id": "outbox-1",
+            "occurred_at_epoch": 1_700_000_000, "idempotency_key": "payment-order-123", "payload_digest": digest,
+        },
+        "command": {
+            "product_order_id": "order-1", "amount_paise": 10_000, "currency": "INR",
+            "merchant_account_id": "account", "provider_environment": "sandbox",
+            "idempotency_key": "payment-order-123", "payload_digest": digest,
+            "customer_id": "registration-1", "customer_phone": "9876543210",
+            "customer_email": "runner@example.com", "customer_name": "Runner",
+            "return_url": "https://sportpass.example/payment-return",
+        },
+    }
+
+
+def test_command_handler_replays_ready_session_for_duplicate_command(monkeypatch) -> None:
+    store = ReadyReplayStore()
+    command_handler._process_record(store, {"body": json.dumps(_checkout_body())})
+    assert store.replay == ("payment-1", "outbox-1")
+
+
+def test_temporary_provider_failure_becomes_durable_after_queue_limit(monkeypatch) -> None:
+    store = CheckoutFailureStore()
+    monkeypatch.setattr(
+        command_handler,
+        "_provider",
+        lambda: (_ for _ in ()).throw(ProviderTemporaryError("secret service unavailable")),
+    )
+
+    command_handler._process_record(
+        store,
+        {"body": json.dumps(_checkout_body()), "attributes": {"ApproximateReceiveCount": "5"}},
+    )
+
+    assert store.failure == ("payment-1", 1, "provider_unavailable")
+
+
+def test_temporary_provider_failure_is_retried_before_queue_limit(monkeypatch) -> None:
+    store = CheckoutFailureStore()
+    monkeypatch.setattr(
+        command_handler,
+        "_provider",
+        lambda: (_ for _ in ()).throw(ProviderTemporaryError("secret service unavailable")),
+    )
+
+    with pytest.raises(ProviderTemporaryError):
+        command_handler._process_record(
+            store,
+            {"body": json.dumps(_checkout_body()), "attributes": {"ApproximateReceiveCount": "4"}},
+        )
+    assert store.failure is None
 
 
 def test_command_handler_accepts_provider_neutral_request_refund(monkeypatch) -> None:

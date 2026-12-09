@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from backend.domain.errors import RegistrationUnavailable
-from backend.persistence.payment_session_service import queue_payment_session_retry
+from backend.persistence.payment_session_service import recover_stale_payment_session, queue_payment_session_retry
 
 
 def _s(value: str) -> dict[str, str]:
@@ -110,3 +110,47 @@ def test_retry_enforces_cooldown_and_window_limit() -> None:
     )
     assert result["retryState"] == "limited"
     assert limited.transactions == []
+
+
+def test_stale_outbox_job_is_recovered_server_side() -> None:
+    client = _client()
+    result = recover_stale_payment_session(
+        client,
+        core_table_name="core",
+        job={
+            "jobType": _s("CREATE_PAYMENT_SESSION"),
+            "status": _s("dispatched"),
+            "createdAtEpoch": _n(1_700_000_000),
+            "registrationId": _s("registration-1"),
+        },
+        now_epoch=1_700_000_031,
+    )
+
+    assert result["retryQueued"] is True
+    assert result["registrationId"] == "registration-1"
+    assert len(client.transactions) == 1
+
+
+def test_fresh_or_unrelated_outbox_job_is_not_requeued() -> None:
+    client = _client()
+    fresh = recover_stale_payment_session(
+        client,
+        core_table_name="core",
+        job={
+            "jobType": _s("CREATE_PAYMENT_SESSION"),
+            "status": _s("pending"),
+            "createdAtEpoch": _n(1_700_000_010),
+            "registrationId": _s("registration-1"),
+        },
+        now_epoch=1_700_000_031,
+    )
+    ignored = recover_stale_payment_session(
+        client,
+        core_table_name="core",
+        job={"jobType": _s("REQUEST_REFUND"), "status": _s("pending")},
+        now_epoch=1_700_000_031,
+    )
+
+    assert fresh["retryState"] == "fresh"
+    assert ignored["retryState"] == "ignored"
+    assert client.transactions == []

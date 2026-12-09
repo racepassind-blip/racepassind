@@ -30,8 +30,8 @@ class FakeStore:
         assert payment_id == self.payment.payment_id
         return self.payment
 
-    def save_checkout_session(self, payment_id: str, expected_version: int, payment: PaymentAggregate, now_epoch=None) -> None:
-        self.saved = (payment_id, expected_version, payment)
+    def save_checkout_session(self, payment_id: str, expected_version: int, payment: PaymentAggregate, now_epoch=None, attempt_id=None) -> None:
+        self.saved = (payment_id, expected_version, payment, attempt_id)
         self.payment = payment
 
 
@@ -71,6 +71,7 @@ def test_worker_saves_bound_checkout_response_once() -> None:
     assert replay.status == "already_ready"
     assert provider.keys == ["checkout-key-123456"]
     assert store.saved[1] == 1
+    assert store.saved[3] is None
 
 
 def test_provider_timeout_requests_retry_with_same_key() -> None:

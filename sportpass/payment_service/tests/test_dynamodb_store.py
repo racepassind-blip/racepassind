@@ -100,6 +100,18 @@ def test_store_reads_payment_and_writes_conditional_checkout_update():
     assert transaction[2]["Put"]["Item"]["eventType"] == {"S": "PaymentSessionReady"}
 
 
+def test_store_carries_checkout_attempt_id_on_ready_event():
+    client = FakeClient(_item())
+    store = DynamoPaymentStore(client, "payments")
+    updated = PaymentAggregate(
+        payment_id="payment-1", product_id="sportpass", tenant_id="org-1", product_order_id="order-1",
+        amount_paise=100, currency="INR", merchant_account_id="account", provider_environment="sandbox",
+        merchant_reference="sportpass-payment-1", provider_order_id="provider-order-1", checkout_token="session-1",
+    )
+    store.save_checkout_session("payment-1", 1, updated, attempt_id="attempt-1")
+    assert client.transactions[0]["TransactItems"][2]["Put"]["Item"]["checkoutAttemptId"] == {"S": "attempt-1"}
+
+
 def test_store_persists_sanitized_checkout_failure_and_event():
     client = FakeClient(_item())
     store = DynamoPaymentStore(client, "payments")
@@ -118,6 +130,29 @@ def test_store_persists_sanitized_checkout_failure_and_event():
     assert payment_update["ExpressionAttributeValues"][":failureCode"] == {"S": "provider_configuration"}
     assert transaction[2]["Put"]["Item"]["eventType"] == {"S": "PaymentSessionFailed"}
     assert transaction[2]["Put"]["Item"]["checkoutFailureAtEpoch"] == {"N": "1700000010"}
+
+
+def test_store_accepts_provider_unavailable_failure_code():
+    client = FakeClient(_item())
+    result = DynamoPaymentStore(client, "payments").mark_checkout_failed(
+        "payment-1",
+        expected_version=1,
+        failure_code="provider_unavailable",
+        attempt_id="retry-1",
+        now_epoch=1_700_000_010,
+    )
+    assert result == "failed"
+    assert client.transactions[0]["TransactItems"][0]["Update"]["ExpressionAttributeValues"][":failureCode"] == {"S": "provider_unavailable"}
+
+
+def test_store_replays_an_existing_ready_checkout_session():
+    client = FakeClient(_item() | {"providerOrderId": {"S": "provider-order-1"}, "checkoutToken": {"S": "session-1"}})
+    payment = DynamoPaymentStore(client, "payments").get_payment("payment-1")
+    result = DynamoPaymentStore(client, "payments").replay_checkout_session(payment, replay_key="outbox-1", now_epoch=1_700_000_020)
+    assert result == "replayed"
+    event = client.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert event["eventType"] == {"S": "PaymentSessionReady"}
+    assert event["checkoutToken"] == {"S": "session-1"}
 
 
 def test_repeated_failure_has_one_event_per_attempt_even_when_code_changes():

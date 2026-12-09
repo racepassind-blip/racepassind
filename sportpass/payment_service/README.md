@@ -28,9 +28,13 @@ retained only as an explicitly enabled future automatic mode.
 `payment_worker.CheckoutWorker` executes the provider call after the transaction,
 conditioned on the saved payment version. It reuses the same provider key after
 temporary errors and returns an existing checkout without calling the provider
-again. The DynamoDB store and command SQS event-source handler are connected for
-both CreatePayment and RequestRefund; provider reconciliation and operational
-tooling remain.
+again. A duplicate CreatePayment command with an existing ready session emits a
+deduplicated `PaymentSessionReady` replay event so a lost result delivery can be
+repaired. After the queue's bounded temporary-error retries, Payments records a
+sanitized `provider_unavailable` failure event instead of leaving Core pending
+forever. The DynamoDB store and command SQS event-source handler are connected
+for both CreatePayment and RequestRefund; provider reconciliation and
+operational tooling remain.
 
 The SQS `commandWorker` and `DynamoPaymentStore` are now connected. Malformed
 commands leave the retry loop, unexpected storage/provider failures request a
@@ -42,6 +46,12 @@ fixed-egress deployment. The `webhookIngress` API verifies Cashfree's
 raw-body signature and queues only normalized capture/refund evidence; it never
 stores or logs the raw payload. A hashed provider event receipt is persisted
 before the 200 response so queue-send retries remain safe.
+
+Core owns a scheduled stale-session recovery worker that scans the sharded
+payment outbox and reconstructs the same idempotent command from the frozen
+order. Both Core and Payments expose CloudWatch queue-age and DLQ alarms for
+the payment command/result path; deployments must connect those alarms to the
+environment's alert destination.
 
 This is the independent Serverless Framework deployment for payment
 intents, provider verification, manual refund evidence and reconciliation used by SportPass

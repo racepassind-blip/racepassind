@@ -21,6 +21,7 @@ from backend.reference_ids import resolve_registration_lookup
 RETRY_COOLDOWN_SECONDS = 15
 RETRY_WINDOW_SECONDS = 10 * 60
 MAX_RETRIES_PER_WINDOW = 5
+STALE_SESSION_SECONDS = 30
 
 
 class PaymentSessionClient(Protocol):
@@ -94,6 +95,7 @@ def queue_payment_session_retry(
                         "SET paymentSessionStatus = :pendingSession, "
                         "paymentSessionAttemptId = :attemptId, "
                         "paymentSessionRetryAtEpoch = :now, "
+                        "paymentSessionUpdatedAtEpoch = :now, "
                         "paymentSessionRetryWindowStartEpoch = :windowStarted, "
                         "paymentSessionRetryCount = :retryCount, "
                         "updatedAtEpoch = :now, version = version + :one "
@@ -161,6 +163,55 @@ def queue_payment_session_retry(
     }
 
 
+def recover_stale_payment_session(
+    client: PaymentSessionClient,
+    *,
+    core_table_name: str,
+    job: dict[str, Any],
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    """Reconstruct a bounded retry for a Core payment job older than the SLA.
+
+    Stream delivery and SQS are at-least-once.  A stale job is therefore safe to
+    replay using the same order idempotency key, while the Core order condition
+    prevents a retry after a session has become ready or payment has captured.
+    """
+
+    if _optional_text(job, "jobType") != "CREATE_PAYMENT_SESSION":
+        return {"retryQueued": False, "retryState": "ignored"}
+    if _optional_text(job, "status") not in {"pending", "dispatched"}:
+        return {"retryQueued": False, "retryState": "ignored"}
+    created_at = _optional_number(job, "createdAtEpoch")
+    now = int(time.time()) if now_epoch is None else now_epoch
+    if created_at is None or now - created_at < STALE_SESSION_SECONDS:
+        return {"retryQueued": False, "retryState": "fresh"}
+
+    registration_id = _optional_text(job, "registrationId")
+    if not registration_id:
+        return {"retryQueued": False, "retryState": "invalid"}
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        return {"retryQueued": False, "retryState": "missing"}
+    _, lookup = resolved
+    owner_type = _optional_text(lookup, "ownerType")
+    owner_id = _optional_text(lookup, "participantId")
+    if owner_type not in {"account", "guest"} or not owner_id:
+        return {"retryQueued": False, "retryState": "invalid"}
+    try:
+        return queue_payment_session_retry(
+            client,
+            core_table_name=core_table_name,
+            registration_id=registration_id,
+            owner_type=owner_type,
+            owner_id=owner_id,
+            now_epoch=now,
+        )
+    except Exception as error:
+        if _is_conditional_failure(error):
+            return {"retryQueued": False, "retryState": "raced"}
+        raise
+
+
 def _payment_work_partition(outbox_id: str, now_epoch: int) -> str:
     # Keep this aligned with registration_transaction.py.  It is a stream
     # routing/index value, not payment data and is never used to set the amount.
@@ -175,6 +226,11 @@ def _get(client: PaymentSessionClient, table_name: str, key: dict[str, str]) -> 
     response = client.get_item(TableName=table_name, Key=_typed_key(key), ConsistentRead=True)
     item = response.get("Item") if isinstance(response, dict) else None
     return item if isinstance(item, dict) else None
+
+
+def _is_conditional_failure(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    return isinstance(response, dict) and response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
 
 
 def _typed_key(key: dict[str, str]) -> dict[str, dict[str, str]]:

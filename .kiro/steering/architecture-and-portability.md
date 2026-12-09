@@ -382,8 +382,15 @@ adapter, frontend config, selector entry, and contract/regression tests.
   Core payment job after a 15-second per-order cooldown, capped at five manual
   retries per ten minutes. Requeue reconstruction uses the canonical frozen
   order amount and stable payment idempotency key, so it cannot create a second
-  payment order. Permanent provider/configuration errors publish a sanitized
-  session-failed event; they do not release inventory or imply a failed capture.
+  payment order. The browser polls for a bounded 30-second preparation window,
+  performs at most one automatic safe resume, and then shows an actionable
+  recovery state. A scheduled Core worker also requeues stale payment-session
+  outbox jobs, so closing the browser does not stop recovery. Payments replays
+  a ready-session result when a duplicate command finds an existing provider
+  session, repairing a missed result delivery without creating another provider
+  order. Permanent provider/configuration errors and exhausted temporary
+  provider failures publish a sanitized session-failed event; they do not
+  release inventory or imply a failed capture.
   Failure events are deduplicated per session attempt, with the Core job ID
   carried across the service boundary. Old failures cannot overwrite a ready
   session or a newer retry. Malformed or inaccessible secret configuration is
@@ -447,10 +454,11 @@ an order. Verified late payments for cancelled orders require payment review.
   `RESEND_FROM_EMAIL` are configured; Gmail remains an explicit fallback for
   deployments that have not migrated. Provider credentials, tokens, cookies,
   payment references, and participant payloads must never be logged.
-- Background work is currently lightweight/in-process (including Cashfree
-  recovery and selected email work). Do not make correctness depend on an
-  in-memory queue; use persisted state and idempotent recovery when adding
-  asynchronous work.
+- Background work may be lightweight/in-process for selected non-critical work,
+  but Cashfree payment-session recovery is persisted and scheduled through the
+  Core outbox/WorkIndex path. Do not make correctness depend on an in-memory
+  queue; use persisted state and idempotent recovery when adding asynchronous
+  work.
 - Organizer and participant support includes WhatsApp CTAs and prefilled
   event/registration messages. Phone normalization and message construction
   remain boundary concerns; WhatsApp is a support/communication channel, not an

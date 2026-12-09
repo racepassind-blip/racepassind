@@ -348,6 +348,7 @@ class DynamoPaymentStore:
         expected_version: int,
         payment: PaymentAggregate,
         now_epoch: int | None = None,
+        attempt_id: str | None = None,
     ) -> None:
         if payment.provider_order_id is None:
             raise PaymentStateConflict("checkout session is missing provider order ID")
@@ -407,6 +408,8 @@ class DynamoPaymentStore:
         }
         if payment.checkout_url is not None:
             event_item["checkoutUrl"] = {"S": payment.checkout_url}
+        if attempt_id:
+            event_item["checkoutAttemptId"] = {"S": attempt_id}
         self._client.transact_write_items(
             TransactItems=[
                 {
@@ -450,6 +453,58 @@ class DynamoPaymentStore:
             ]
         )
 
+    def replay_checkout_session(
+        self,
+        payment: PaymentAggregate,
+        *,
+        replay_key: str,
+        now_epoch: int | None = None,
+    ) -> str:
+        """Re-emit a ready result when a duplicate command repairs delivery."""
+
+        if payment.provider_order_id is None or payment.checkout_token is None:
+            return "not_ready"
+        replay_digest = hashlib.sha256(replay_key.encode("utf-8")).hexdigest()
+        event_key = payment_event_outbox_key(payment.payment_id, f"PAYMENT_SESSION_READY_REPLAY_{replay_digest}")
+        event_item = {
+            **_attribute_key(event_key),
+            "entityType": {"S": "OUTBOX"},
+            "schemaVersion": {"N": "1"},
+            "eventType": {"S": "PaymentSessionReady"},
+            "status": {"S": "pending"},
+            "paymentId": {"S": payment.payment_id},
+            "productId": {"S": payment.product_id},
+            "tenantId": {"S": payment.tenant_id},
+            "productOrderId": {"S": payment.product_order_id},
+            "providerOrderId": {"S": payment.provider_order_id},
+            "checkoutToken": {"S": payment.checkout_token},
+            "amountPaise": {"N": str(payment.amount_paise)},
+            "currency": {"S": payment.currency},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "checkoutAttemptId": {"S": replay_key},
+            "createdAtEpoch": {"N": str(int(time.time()) if now_epoch is None else now_epoch)},
+        }
+        if payment.checkout_url is not None:
+            event_item["checkoutUrl"] = {"S": payment.checkout_url}
+        try:
+            self._client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": self._table_name,
+                            "Item": event_item,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    }
+                ]
+            )
+        except Exception as error:
+            if _is_conditional_failure(error):
+                return "duplicate"
+            raise
+        return "replayed"
+
     def mark_checkout_failed(
         self,
         payment_id: str,
@@ -464,7 +519,7 @@ class DynamoPaymentStore:
         payment = self.get_payment(payment_id)
         if payment.provider_order_id is not None or payment.checkout_status == "ready":
             return "already_ready"
-        safe_code = failure_code if failure_code in {"provider_configuration", "provider_rejected"} else "provider_rejected"
+        safe_code = failure_code if failure_code in {"provider_configuration", "provider_rejected", "provider_unavailable"} else "provider_rejected"
         event_key = payment_event_outbox_key(
             payment.payment_id, "PAYMENT_SESSION_FAILED_" + hashlib.sha256(attempt_id.encode()).hexdigest()
         )

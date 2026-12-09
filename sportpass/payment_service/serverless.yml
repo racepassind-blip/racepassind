@@ -350,6 +350,43 @@ resources:
               - Arn
           maxReceiveCount: 5
 
+    PaymentCommandQueueAgeAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-command-age
+        AlarmDescription: Payment commands are waiting longer than the handoff SLA.
+        Namespace: AWS/SQS
+        MetricName: ApproximateAgeOfOldestMessage
+        Dimensions:
+          - Name: QueueName
+            Value: ${self:service}-${self:provider.stage}-commands
+        Statistic: Maximum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 30
+        ComparisonOperator: GreaterThanThreshold
+        TreatMissingData: notBreaching
+
+    PaymentCommandDLQAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-command-dlq
+        AlarmDescription: Payment commands have reached the payment service dead-letter queue.
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value:
+              Fn::GetAtt:
+                - PaymentCommandDLQ
+                - QueueName
+        Statistic: Maximum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+
     PaymentWebhookDLQ:
       Type: AWS::SQS::Queue
       Properties:

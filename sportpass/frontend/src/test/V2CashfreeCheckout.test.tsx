@@ -89,13 +89,14 @@ it.each([false, true])("resumes a failed session and restarts bounded polling (g
   expect(launchCashfree).toHaveBeenCalledTimes(1);
 });
 
-it("stops after twelve pending checks and can restart through manual resume", async () => {
+it("bounds pending checks, auto-resumes once, and shows recovery state", async () => {
   save();
   render(<Checkout />);
-  await tick(120000);
-  expect(apiRequest).toHaveBeenCalledTimes(12);
-  expect(screen.getByText(/Automatic checks have paused/)).toBeInTheDocument();
-  await click("Check payment session");
+  await tick(60000);
+  expect(apiRequest).toHaveBeenCalledTimes(13);
+  expect(apiRequest).toHaveBeenCalledWith("/registrations/registration-1/resume", { method: "POST" });
+  expect(screen.getByText(/Payment setup is taking longer than expected/)).toBeInTheDocument();
+  await click("Retry payment session");
   const count = vi.mocked(apiRequest).mock.calls.length;
   await tick();
   expect(apiRequest).toHaveBeenCalledTimes(count + 1);

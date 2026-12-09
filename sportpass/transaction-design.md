@@ -47,6 +47,12 @@ it must never release stock or validate a session by itself.
    keeps the `payment-{orderId}` idempotency key, enforces a 15-second per-order
    cooldown and at most five retries per ten minutes, and never releases held
    inventory. Durable session state is `pending`, `ready`, or `failed`.
+   The checkout UI polls for 30 seconds, performs one automatic safe resume,
+   and then shows a bounded recovery state. A scheduled Core worker recovers
+   stale outbox jobs even when the browser is closed. If a duplicate command
+   finds an existing provider session, Payments re-emits a ready result; if
+   temporary provider failures exhaust queue retries, Payments emits the
+   sanitized `provider_unavailable` failure result.
    Each retry stores its Core outbox ID as the session attempt ID. Payments
    emits a distinct durable failure event for each attempt while preserving
    the original payment idempotency key. Core ignores failures for superseded

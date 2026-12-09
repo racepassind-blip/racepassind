@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import time
 from typing import Protocol
 
@@ -34,6 +35,7 @@ class PaymentStore(Protocol):
         expected_version: int,
         payment: PaymentAggregate,
         now_epoch: int | None = None,
+        attempt_id: str | None = None,
     ) -> None: ...
 
 
@@ -42,6 +44,7 @@ class CheckoutJob:
     payment_id: str
     idempotency_key: str
     expected_version: int
+    attempt_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,12 @@ class CheckoutWorker:
         if payment.provider_order_id is not None:
             return CheckoutWorkResult("already_ready", payment)
 
+        print(json.dumps({
+            "event": "payment_provider_checkout_start",
+            "correlationId": payment.product_order_id,
+            "paymentId": payment.payment_id,
+        }))
+
         try:
             session = self._provider.create_checkout(
                 payment,
@@ -78,7 +87,13 @@ class CheckoutWorker:
             expected_version=job.expected_version,
             payment=updated,
             now_epoch=int(time.time()),
+            attempt_id=job.attempt_id,
         )
+        print(json.dumps({
+            "event": "payment_provider_checkout_ready",
+            "correlationId": payment.product_order_id,
+            "paymentId": payment.payment_id,
+        }))
         return CheckoutWorkResult("ready", updated)
 
 

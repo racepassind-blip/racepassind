@@ -123,6 +123,9 @@ def get_guest_status(
         "paymentProviderEnvironment": _optional_text(order, "paymentProviderEnvironment"),
         "paymentSessionStatus": _optional_text(order, "paymentSessionStatus"),
         "paymentSessionFailureCode": _optional_text(order, "paymentSessionFailureCode"),
+        "paymentSessionPendingSinceEpoch": _number_optional(order, "paymentSessionPendingSinceEpoch", None),
+        "paymentSessionUpdatedAtEpoch": _number_optional(order, "paymentSessionUpdatedAtEpoch", None),
+        "paymentSessionRetryCount": _number_optional(order, "paymentSessionRetryCount", 0),
         "paymentId": _optional_text(order, "paymentId"),
         "refundStatus": _optional_text(order, "refundStatus"),
         "refundedPaise": _number_optional(order, "refundedPaise", 0),
@@ -222,7 +225,7 @@ def _number(item: dict[str, Any], name: str) -> int:
         raise RegistrationUnavailable("registration record is incomplete") from error
 
 
-def _number_optional(item: dict[str, Any], name: str, default: int) -> int:
+def _number_optional(item: dict[str, Any], name: str, default: int | None) -> int | None:
     value = item.get(name)
     if value is None:
         return default

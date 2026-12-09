@@ -152,6 +152,28 @@ def test_session_failure_keeps_order_pending_without_inventory_release(monkeypat
     assert len(client.transactions[0]) == 2
 
 
+def test_session_failure_records_result_time_without_releasing_inventory():
+    order = {
+        "PK": _s("ORG#org-1#ORDER#order-1"), "SK": _s("META"),
+        "status": _s("awaiting_payment"), "paymentStatus": _s("pending"),
+        "paymentId": _s("pay-1"), "version": _n(2),
+    }
+    client = _Dynamo([order])
+    _apply_session_failed(
+        client,
+        "CoreTable",
+        {
+            "tenant_id": "org-1", "event_id": "payment-event-failed-2", "event_type": "PaymentSessionFailed",
+            "product_order_id": "order-1", "payment_id": "pay-1", "attempt_id": "attempt-1",
+            "failure_code": "provider_unavailable", "failure_at_epoch": 1_700_000_010,
+            "occurred_at_epoch": 1_700_000_011,
+        },
+        order,
+    )
+    update = client.transactions[0][0]["Update"]
+    assert update["ExpressionAttributeValues"][":paymentSessionUpdatedAtEpoch"] == {"N": "1700000011"}
+
+
 @pytest.mark.parametrize("extra", [
     {"checkoutToken": _s("ready-token")},
     {"paymentSessionStatus": _s("ready")},
@@ -181,3 +203,23 @@ def test_session_ready_after_capture_is_a_safe_duplicate():
     client = _Dynamo([])
     _apply_session(client, "CoreTable", {"tenant_id": "org-1", "event_id": "ready", "event_type": "PaymentSessionReady", "payment_id": "pay-1"}, {"paymentStatus": _s("captured")})
     assert len(client.transactions[0]) == 1
+
+
+def test_stale_ready_session_cannot_overwrite_newer_attempt():
+    order = {
+        "PK": _s("ORG#org-1#ORDER#order-1"), "SK": _s("META"),
+        "status": _s("awaiting_payment"), "paymentStatus": _s("pending"),
+        "paymentSessionAttemptId": _s("new-attempt"), "version": _n(2),
+    }
+    client = _Dynamo([order])
+    _apply_session(
+        client,
+        "CoreTable",
+        {
+            "tenant_id": "org-1", "event_id": "old-ready", "event_type": "PaymentSessionReady",
+            "product_order_id": "order-1", "payment_id": "pay-1", "attempt_id": "old-attempt",
+        },
+        order,
+    )
+    assert len(client.transactions[0]) == 1
+    assert client.transactions[0][0]["Put"]["Item"]["status"] == _s("duplicate")

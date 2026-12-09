@@ -158,6 +158,7 @@ package:
     - backend/persistence/*.py
     - backend/integration/__init__.py
     - backend/integration/payment_command_publisher.py
+    - backend/integration/payment_session_recovery.py
     - backend/integration/notification_intent.py
     - backend/integration/notification_command_publisher.py
     - backend/integration/notification_result_consumer.py
@@ -1314,6 +1315,17 @@ functions:
               - Arn
           batchSize: 5
           functionResponseType: ReportBatchItemFailures
+  paymentSessionRecovery:
+    handler: backend.integration.payment_session_recovery.handler
+    role:
+      Fn::GetAtt:
+        - PaymentSessionRecoveryRole
+        - Arn
+    timeout: 30
+    events:
+      - schedule:
+          rate: rate(1 minute)
+          enabled: true
   notificationCommandPublisher:
     handler: backend.integration.notification_command_publisher.handler
     role:
@@ -2562,6 +2574,49 @@ resources:
                     - logs:PutLogEvents
                   Resource: '*'
 
+    PaymentSessionRecoveryRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service:
+                  - lambda.amazonaws.com
+              Action:
+                - sts:AssumeRole
+        Policies:
+          - PolicyName: payment-session-recovery-data
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:Query
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt:
+                        - CoreTable
+                        - Arn
+                    - Fn::Join:
+                        - ''
+                        - - Fn::GetAtt:
+                              - CoreTable
+                              - Arn
+                          - /index/WorkIndex
+          - PolicyName: payment-session-recovery-logs
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - logs:CreateLogGroup
+                    - logs:CreateLogStream
+                    - logs:PutLogEvents
+                  Resource: '*'
+
     NotificationCommandPublisherRole:
       Type: AWS::IAM::Role
       Properties:
@@ -2956,6 +3011,43 @@ resources:
               - PaymentEventsDLQ
               - Arn
           maxReceiveCount: 5
+
+    PaymentEventsQueueAgeAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-payment-events-age
+        AlarmDescription: Payment result messages are waiting longer than the handoff SLA.
+        Namespace: AWS/SQS
+        MetricName: ApproximateAgeOfOldestMessage
+        Dimensions:
+          - Name: QueueName
+            Value: ${self:service}-${self:provider.stage}-payment-events
+        Statistic: Maximum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 30
+        ComparisonOperator: GreaterThanThreshold
+        TreatMissingData: notBreaching
+
+    PaymentEventsDLQAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: ${self:service}-${self:provider.stage}-payment-events-dlq
+        AlarmDescription: Payment result messages have reached the Core dead-letter queue.
+        Namespace: AWS/SQS
+        MetricName: ApproximateNumberOfMessagesVisible
+        Dimensions:
+          - Name: QueueName
+            Value:
+              Fn::GetAtt:
+                - PaymentEventsDLQ
+                - QueueName
+        Statistic: Maximum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
 
     TicketBucket:
       Type: AWS::S3::Bucket
