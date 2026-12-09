@@ -2,12 +2,16 @@
 
 Status: implementation started with a dependency-free Python health handler,
 pricing/inventory/registration domain contracts, a tested DynamoDB transaction
-adapter, and Serverless Framework v4 configuration for the three tables. No AWS
-resources are deployed. The separate Payments deployment now has provider-neutral
+adapter, and Serverless Framework v4 configuration for the three tables. Dev-stage
+resources are defined in the three service stacks; managed state is not verified
+in this local review. The separate Payments deployment now has provider-neutral
 contracts, a Cashfree checkout adapter, checkout worker, signed webhook ingress,
 receipt persistence, capture/refund webhook consumers and the initial
-SportPass↔Payments command/result bridge. The Payments deployment supports
-durable RequestRefund reservation/submission and failure release, while SportPass
+SportPass↔Payments command/result bridge. The Payments deployment defaults to
+manual Cashfree refund evidence: Core queues a `manual_required` task, an admin
+completes the Dashboard refund, and Payments records the provider Refund ID
+atomically. The guarded durable RequestRefund reservation/submission path
+remains available only by explicit configuration, while SportPass
 now has the participant cancellation/refund producer path and a Cognito-backed
 HTTP API JWT authorizer scaffold; privileged admin helpers require an MFA claim.
 The frontend now contains a dependency-light React/Cognito signup, email
@@ -46,10 +50,18 @@ fetching participant snapshots through private keys and showing payment/check-in
 state in the workspace without placing PII in the event GSI projection.
 See `infra/README.md` and `payment_service/README.md` for current limits.
 
-Confirmed launch priorities: basic event registration, participant/organizer/admin
-login, payment processing, cancellation and refunds must all work end to end.
-Financial correctness and recovery are release blockers. See the confirmed
-mandatory scope in [launch requirements](launch-requirements.md).
+The V2 product scope is the complete SportPass platform: event registration,
+payments, notifications, participant and organizer access, admin login and
+operations, tickets, cancellations and refunds, check-in, merchandise, and the
+remaining documented product capabilities. Delivery can still be staged, but
+the feature boundaries must preserve the full SportPass behavior. Financial
+correctness, privacy, authorization, and recovery are release blockers. See the
+confirmed mandatory scope in [launch requirements](launch-requirements.md).
+
+The initial scale target is an event of approximately 1,500 participants.
+Serverless is suitable for that size, but release verification must separately
+test the peak burst: simultaneous registration, last-seat contention, payment
+polling, ticket generation, notifications, and event-day check-ins.
 
 This folder separates the essential event business from optional product features.
 The intended direction is AWS Lambda + DynamoDB on-demand, with S3, queued jobs,
@@ -79,6 +91,11 @@ The user confirmed full parity as the final destination: migrate all current
 implemented product capabilities and persistent business records. P0/P1/P2 are
 delivery order, not permanent exclusions. Files move to S3; their metadata and
 ownership remain in DynamoDB. Prototype-only surfaces remain separately scoped.
+
+The FFS India workflow is a separate V1 project and is intentionally outside
+the current SportPass V2 serverless rebuild. Do not migrate, remove, or treat
+its demo pages as V2 launch scope. Revisit the migration only after the FFS
+order is confirmed.
 
 ## Priority definitions
 
@@ -115,6 +132,7 @@ supersedes earlier single-stack service ownership and platform-wide Lambda/table
 counts in this document. Payment provider state and notification delivery state
 belong to their respective services; SportPass retains product policy, inventory,
 accounting and scoped projections. Cross-service effects use durable commands,
-events and reconciliation, never a shared database transaction. This is a
-planning amendment; the separate service stacks are not implemented yet.
+events and reconciliation, never a shared database transaction. The separate
+service stacks are implemented in the repository; managed deployment and
+end-to-end cloud verification remain release gates.
 

@@ -86,20 +86,20 @@ export function CashfreePaymentReviews({ reloadKey }: { reloadKey: number }) {
         <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-semibold">{item.eventName}</h3><p className="text-sm text-muted-foreground">{item.organizerName}</p></div>
           <div className="text-right"><p className="font-semibold">{money(item.amountPaise)}</p><p className="text-xs">{item.environment === "sandbox" ? "Sandbox · " : ""}{item.status.replaceAll("_", " ")}</p></div></div>
         <p className="break-all font-mono text-xs text-muted-foreground">Cashfree order: {item.providerOrderId}<br />SportPass order: {item.orderId}</p>
-        {item.resolution && <div className="rounded bg-muted/30 p-3 text-sm"><p>{item.resolution.action === "FULFILL" ? "Booking confirmed" : "Full refund authorized"} by {item.resolution.initiatedBy}</p>
+        {item.resolution && <div className="rounded bg-muted/30 p-3 text-sm"><p>{item.resolution.action === "FULFILL" ? "Booking confirmed" : "Full refund queued for manual processing"} by {item.resolution.initiatedBy}</p>
           <p className="text-muted-foreground">{item.resolution.reason}</p>
           {item.resolution.providerRefundId && <p className="break-all text-xs">Refund: {item.resolution.providerRefundId} · {item.resolution.providerStatus || "Awaiting provider response"}</p>}</div>}
         {!item.resolution && selection?.item.id !== item.id && <div className="flex flex-wrap gap-2">
           {item.kind !== "merchandise" && <Button variant="outline" disabled={busy} onClick={() => { setSelection({ item, action: "FULFILL" }); setReason(""); }}>Review booking confirmation</Button>}
           <Button variant="outline" disabled={busy} onClick={() => { setSelection({ item, action: "REFUND" }); setReason(""); }}>Review full refund</Button></div>}
         {selection?.item.id === item.id && <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-slate-950">
-          <p className="text-sm">{selection.action === "REFUND" ? `This initiates a full refund of ${money(item.amountPaise)} through Cashfree and cancels the unconfirmed paid entries. It cannot be switched to ticket confirmation afterward.` : "This confirms the original booking and queues ticket emails only if the event and reserved tickets remain valid. No additional charge is made."}</p>
+          <p className="text-sm">{selection.action === "REFUND" ? `This creates a manual refund task for ${money(item.amountPaise)} and cancels the unconfirmed paid entries. An admin must initiate the successful refund in the Cashfree Dashboard and record its Refund ID.` : "This confirms the original booking and queues ticket emails only if the event and reserved tickets remain valid. No additional charge is made."}</p>
           <label className="block text-sm font-medium" htmlFor={`reason-${item.id}`}>Reason for this decision</label>
           <Input id={`reason-${item.id}`} value={reason} maxLength={1000} disabled={busy} onChange={e => setReason(e.target.value)} />
-          <div className="flex flex-wrap gap-2"><Button disabled={busy || reason.trim().length < 5} onClick={() => void submit(item, selection.action)}>{busy ? "Processing…" : selection.action === "REFUND" ? `Confirm full refund ${money(item.amountPaise)}` : "Confirm booking and issue tickets"}</Button>
+          <div className="flex flex-wrap gap-2"><Button disabled={busy || reason.trim().length < 5} onClick={() => void submit(item, selection.action)}>{busy ? "Processing…" : selection.action === "REFUND" ? `Queue manual refund ${money(item.amountPaise)}` : "Confirm booking and issue tickets"}</Button>
             <Button variant="outline" disabled={busy} onClick={() => setSelection(null)}>Cancel</Button></div>
         </div>}
-        {item.resolution?.action === "REFUND" && item.status !== "REFUNDED" && <Button variant="outline" disabled={busy} onClick={() => void submit(item)}>{busy ? "Checking…" : "Resume / check refund"}</Button>}
+        {item.resolution?.action === "REFUND" && item.status !== "REFUNDED" && <p className="text-xs text-muted-foreground">Complete the provider refund in Cashfree Dashboard, then record the successful Refund ID from the Refunds queue.</p>}
         <details><summary className="cursor-pointer text-sm font-medium">Payment and resolution history</summary><div className="mt-3"><PaymentAuditHistory items={item.history} /></div></details>
       </article>)}
     </>}

@@ -1,0 +1,210 @@
+"""Recoverable Core-side queueing for registration payment sessions.
+
+The browser can safely ask Core to resume the original payment command.  Core
+rebuilds only a ``JOB_INTENT`` from canonical order data; the existing stream
+publisher then uses the stable ``payment-{orderId}`` key and never creates a
+second payment order.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any, Protocol
+
+from backend.domain.errors import RegistrationUnavailable
+
+from .keys import order_meta_key, registration_lookup_key, registration_meta_key
+from backend.reference_ids import resolve_registration_lookup
+
+
+RETRY_COOLDOWN_SECONDS = 15
+RETRY_WINDOW_SECONDS = 10 * 60
+MAX_RETRIES_PER_WINDOW = 5
+
+
+class PaymentSessionClient(Protocol):
+    def get_item(self, **kwargs: Any) -> dict[str, Any]: ...
+    def transact_write_items(self, **kwargs: Any) -> dict[str, Any]: ...
+
+
+def queue_payment_session_retry(
+    client: PaymentSessionClient,
+    *,
+    core_table_name: str,
+    registration_id: str,
+    owner_type: str,
+    owner_id: str,
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    """Queue one safe retry or return the current cooldown/terminal state."""
+
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        raise RegistrationUnavailable("registration is not available")
+    canonical_id, lookup = resolved
+    if _text(lookup, "ownerType") != owner_type or _text(lookup, "participantId") != owner_id:
+        raise RegistrationUnavailable("registration is not available")
+    org_id = _text(lookup, "orgId")
+    order_id = _text(lookup, "orderId")
+    registration = _get(client, core_table_name, registration_meta_key(org_id, canonical_id))
+    order = _get(client, core_table_name, order_meta_key(org_id, order_id))
+    if registration is None or order is None:
+        raise RegistrationUnavailable("registration is not available")
+
+    checkout_token = _optional_text(order, "checkoutToken")
+    if checkout_token:
+        return {"retryQueued": False, "retryState": "ready", "retryAfterSeconds": 0}
+    if _optional_text(order, "paymentStatus") != "pending" or _number(order, "participantPayablePaise") <= 0:
+        return {"retryQueued": False, "retryState": "terminal", "retryAfterSeconds": 0}
+    if _optional_text(order, "status") != "awaiting_payment":
+        return {"retryQueued": False, "retryState": "terminal", "retryAfterSeconds": 0}
+
+    now = int(time.time()) if now_epoch is None else now_epoch
+    last_retry = _optional_number(order, "paymentSessionRetryAtEpoch")
+    if last_retry is not None and now < last_retry + RETRY_COOLDOWN_SECONDS:
+        return {
+            "retryQueued": False,
+            "retryState": "cooldown",
+            "retryAfterSeconds": last_retry + RETRY_COOLDOWN_SECONDS - now,
+        }
+
+    window_started = _optional_number(order, "paymentSessionRetryWindowStartEpoch")
+    retry_count = _optional_number(order, "paymentSessionRetryCount") or 0
+    if window_started is None or now - window_started >= RETRY_WINDOW_SECONDS:
+        window_started = now
+        retry_count = 0
+    if retry_count >= MAX_RETRIES_PER_WINDOW:
+        return {
+            "retryQueued": False,
+            "retryState": "limited",
+            "retryAfterSeconds": max(1, window_started + RETRY_WINDOW_SECONDS - now),
+        }
+
+    outbox_id = f"payment-session-retry-{order_id}-{uuid.uuid4().hex}"
+    outbox_key = {"PK": f"ORG#{org_id}#OUTBOX#{outbox_id}", "SK": "META"}
+    next_count = retry_count + 1
+    client.transact_write_items(
+        TransactItems=[
+            {
+                "Update": {
+                    "TableName": core_table_name,
+                    "Key": _typed_key(order_meta_key(org_id, order_id)),
+                    "UpdateExpression": (
+                        "SET paymentSessionStatus = :pendingSession, "
+                        "paymentSessionAttemptId = :attemptId, "
+                        "paymentSessionRetryAtEpoch = :now, "
+                        "paymentSessionRetryWindowStartEpoch = :windowStarted, "
+                        "paymentSessionRetryCount = :retryCount, "
+                        "updatedAtEpoch = :now, version = version + :one "
+                        "REMOVE paymentSessionFailureCode, paymentSessionFailedAtEpoch"
+                    ),
+                    "ConditionExpression": (
+                        "#status = :awaiting AND #paymentStatus = :pending AND version = :version "
+                        "AND attribute_not_exists(checkoutToken) "
+                        "AND (attribute_not_exists(paymentSessionRetryAtEpoch) "
+                        "OR paymentSessionRetryAtEpoch <= :eligibleAt) "
+                        "AND (attribute_not_exists(paymentSessionStatus) "
+                        "OR paymentSessionStatus IN (:pendingSession, :failedSession))"
+                    ),
+                    "ExpressionAttributeNames": {
+                        "#status": "status",
+                        "#paymentStatus": "paymentStatus",
+                    },
+                    "ExpressionAttributeValues": {
+                        ":pendingSession": {"S": "pending"},
+                        ":attemptId": {"S": outbox_id},
+                        ":failedSession": {"S": "failed"},
+                        ":awaiting": {"S": "awaiting_payment"},
+                        ":pending": {"S": "pending"},
+                        ":version": {"N": str(_number(order, "version"))},
+                        ":eligibleAt": {"N": str(now - RETRY_COOLDOWN_SECONDS)},
+                        ":now": {"N": str(now)},
+                        ":windowStarted": {"N": str(window_started)},
+                        ":retryCount": {"N": str(next_count)},
+                        ":one": {"N": "1"},
+                    },
+                }
+            },
+            {
+                "Put": {
+                    "TableName": core_table_name,
+                    "Item": {
+                        **_typed_key(outbox_key),
+                        "entityType": {"S": "JOB_INTENT"},
+                        "schemaVersion": {"N": "1"},
+                        "jobType": {"S": "CREATE_PAYMENT_SESSION"},
+                        "aggregateType": {"S": "ORDER"},
+                        "aggregateId": {"S": order_id},
+                        "outboxId": {"S": outbox_id},
+                        "orgId": {"S": org_id},
+                        "eventId": {"S": _text(order, "eventId")},
+                        "registrationId": {"S": canonical_id},
+                        "ticketId": {"S": _text(order, "ticketId")},
+                        "status": {"S": "pending"},
+                        "attempts": {"N": "0"},
+                        "availableAtEpoch": {"N": str(now)},
+                        "createdAtEpoch": {"N": str(now)},
+                        "G3PK": {"S": _payment_work_partition(outbox_id, now)},
+                        "G3SK": {"S": f"{now}#{outbox_id}"},
+                    },
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
+        ]
+    )
+    return {
+        "retryQueued": True,
+        "retryState": "queued",
+        "retryAfterSeconds": RETRY_COOLDOWN_SECONDS,
+        "registrationId": canonical_id,
+    }
+
+
+def _payment_work_partition(outbox_id: str, now_epoch: int) -> str:
+    # Keep this aligned with registration_transaction.py.  It is a stream
+    # routing/index value, not payment data and is never used to set the amount.
+    import hashlib
+
+    bucket = now_epoch // 60
+    shard = int(hashlib.sha256(outbox_id.encode("utf-8")).hexdigest()[:2], 16) % 16
+    return f"WORK#PAYMENT#{bucket}#{shard:02d}"
+
+
+def _get(client: PaymentSessionClient, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
+    response = client.get_item(TableName=table_name, Key=_typed_key(key), ConsistentRead=True)
+    item = response.get("Item") if isinstance(response, dict) else None
+    return item if isinstance(item, dict) else None
+
+
+def _typed_key(key: dict[str, str]) -> dict[str, dict[str, str]]:
+    return {name: {"S": value} for name, value in key.items()}
+
+
+def _text(item: dict[str, Any], name: str) -> str:
+    value = _optional_text(item, name)
+    if value is None:
+        raise RegistrationUnavailable("registration record is incomplete")
+    return value
+
+
+def _optional_text(item: dict[str, Any], name: str) -> str | None:
+    value = item.get(name)
+    return value.get("S") if isinstance(value, dict) and isinstance(value.get("S"), str) and value["S"] else None
+
+
+def _number(item: dict[str, Any], name: str) -> int:
+    value = _optional_number(item, name)
+    if value is None:
+        raise RegistrationUnavailable("registration record is incomplete")
+    return value
+
+
+def _optional_number(item: dict[str, Any], name: str) -> int | None:
+    value = item.get(name)
+    if value is None:
+        return None
+    try:
+        return int(value["N"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise RegistrationUnavailable("registration record is incomplete") from error

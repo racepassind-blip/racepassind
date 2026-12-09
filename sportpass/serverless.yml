@@ -878,6 +878,9 @@ functions:
           path: /guest/registrations/{registrationId}/status
       - httpApi:
           method: POST
+          path: /guest/registrations/{registrationId}/resume
+      - httpApi:
+          method: POST
           path: /guest/registrations/{registrationId}/ticket
       - httpApi:
           method: POST

@@ -94,10 +94,24 @@ jobs:
         run: pip install -r requirements.txt pytest
 
       - name: Run SportPass backend tests
-        run: pytest -q tests
+        run: pytest -q tests payment_service/tests notification_service/tests toolkit/tests
 
       - name: Compile SportPass Python sources
-        run: python -m compileall -q backend notification_service payment_service
+        run: python -m compileall -q backend notification_service payment_service toolkit
+
+      - name: Run SportPass serverless toolkit checks
+        run: |
+          PYTHONPATH=. python -m toolkit audit
+          PYTHONPATH=. python -m toolkit check-cache
+          PYTHONPATH=. python -m toolkit check-package
+          PYTHONPATH=. python -m toolkit check-routes
+          PYTHONPATH=. python -m toolkit check-quality
+          PYTHONPATH=. python -m toolkit check-privacy
+          PYTHONPATH=. python -m toolkit check-scale
+          PYTHONPATH=. python -m toolkit check-invariants
+          PYTHONPATH=. python -m toolkit check-integrations
+          PYTHONPATH=. python -m toolkit check-operations
+          PYTHONPATH=. python -m toolkit check-ops-policy
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

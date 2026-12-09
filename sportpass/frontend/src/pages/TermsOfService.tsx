@@ -181,7 +181,7 @@ const TermsOfService = () => {
               <h2 className="text-xl font-semibold mt-6">10. Cancellations and Refunds</h2>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
                 <p className="font-semibold">Refund eligibility is determined by the event organizer's published policy.</p>
-                <p className="mt-2">Participants must contact the organizer for a refund request. For an approved Cashfree Managed refund, SportPass may submit and track the refund through Cashfree; the refund is not treated as complete until the provider confirms success.</p>
+                <p className="mt-2">Participants must contact the organizer for a refund request. For an approved Cashfree Managed refund, an authorized SportPass administrator completes the provider refund in the Cashfree Dashboard and records the successful provider reference; the refund is not treated as complete until Cashfree evidence confirms success.</p>
               </div>
               <p className="mt-4">Event cancellation and refund policies are set and managed by the relevant <strong>event organizer</strong>, not SportPass India.</p>
               <p>Participants should review the refund and cancellation policy displayed for the event before completing registration.</p>

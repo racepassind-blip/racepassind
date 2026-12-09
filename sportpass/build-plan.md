@@ -25,10 +25,12 @@ Deliverables: access-pattern matrix, cross-service state transitions, representa
 transaction prototypes, and last-ticket/payment-replay/refund concurrency tests.
 The Payments deployment scaffold, provider-neutral state-machine tests, first
 Cashfree adapter, provider-order checkout wiring, webhook consumer and the first
-SportPass↔Payments command/result bridge, Payments RequestRefund
-reservation/submission, and the participant cancellation/refund producer path
-are now started; organizer/event-wide cancellation, notifications and broader
-product consumers remain.
+SportPass↔Payments command/result bridge are now started. The default refund
+path is manual Dashboard execution with durable provider-evidence recording;
+the guarded RequestRefund reservation/submission path remains a future fixed-
+egress option. The participant cancellation/refund producer path is started;
+organizer/event-wide cancellation, notifications and broader product consumers
+remain.
 
 ## 3. Build one complete vertical flow
 
@@ -55,8 +57,9 @@ settings reviewed together with service configuration.
 Complete the launch checklist, 500-person operational tests and 1,500-client
 registration burst tests. Measure idle/event
 costs, restore backups, rehearse import and reconcile financial totals. Obtain
-explicit deployment/cutover authorization. Keep v1 data and a recovery path until
-the migration is verified; do not reset real money records as demo data.
+explicit deployment/cutover authorization. Keep v1 active while V2 is built and
+until the migration is verified; preserve v1 data and a recovery path, and do not
+reset real money records as demo data.
 
 ## 6. Complete remaining parity capabilities in useful groups
 

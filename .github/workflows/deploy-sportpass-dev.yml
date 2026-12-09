@@ -58,7 +58,7 @@ jobs:
 
       - name: Run SportPass tests before deployment
         working-directory: sportpass
-        run: pytest -q tests
+        run: pytest -q tests payment_service/tests notification_service/tests toolkit/tests
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -81,6 +81,20 @@ jobs:
       - name: Verify Serverless authentication
         working-directory: sportpass
         run: npx --no-install serverless --version
+
+      - name: Run no-deploy toolkit checks
+        working-directory: sportpass
+        run: |
+          PYTHONPATH=. python -m toolkit audit
+          PYTHONPATH=. python -m toolkit check-cache
+          PYTHONPATH=. python -m toolkit check-package
+          PYTHONPATH=. python -m toolkit check-routes
+          PYTHONPATH=. python -m toolkit check-quality
+          PYTHONPATH=. python -m toolkit check-privacy
+          PYTHONPATH=. python -m toolkit check-scale
+          PYTHONPATH=. python -m toolkit check-invariants
+          PYTHONPATH=. python -m toolkit check-integrations
+          PYTHONPATH=. python -m toolkit check-operations
 
       - name: Deploy all Serverless stacks and run cloud smoke tests
         working-directory: sportpass

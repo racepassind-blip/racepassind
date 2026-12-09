@@ -1,7 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { ApiError, apiRequest, setAuthTokenProvider, setUnauthorizedHandler } from "@/lib/api";
+import { ApiError, apiRequest, setAuthRefreshProvider, setAuthTokenProvider, setUnauthorizedHandler } from "@/lib/api";
 import {
   getValidSession,
   refreshCurrentSession,
@@ -49,7 +49,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const publicQueryKeys = new Set([
-  "events", "event-search", "public-product-listings", "public-event-results",
+  "public-events", "events", "event-search", "public-product-listings", "public-event-results",
   "public-standings", "public-number-list",
 ]);
 
@@ -120,10 +120,12 @@ function LegacyCompatibleAuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setAuthTokenProvider(async () => (await getValidSession())?.idToken ?? null);
+    setAuthRefreshProvider(async () => (await refreshCurrentSession())?.idToken ?? null);
     setUnauthorizedHandler(clearSession);
     void bootstrap();
     return () => {
       setAuthTokenProvider(null);
+      setAuthRefreshProvider(null);
       setUnauthorizedHandler(null);
     };
   }, [bootstrap, clearSession]);

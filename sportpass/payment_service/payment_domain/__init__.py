@@ -4,6 +4,7 @@ from .contracts import (
     CreatePaymentCommand,
     PaymentEvent,
     PaymentEventType,
+    RecordManualRefundCommand,
     RequestRefundCommand,
     ServiceEnvelope,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "PaymentAggregate",
     "PaymentEvent",
     "PaymentEventType",
+    "RecordManualRefundCommand",
     "RequestRefundCommand",
     "PaymentMismatch",
     "PaymentStatus",

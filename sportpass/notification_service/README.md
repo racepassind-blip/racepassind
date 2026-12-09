@@ -8,11 +8,25 @@ Ticket confirmation and payment emails may carry a private PDF ticket. Core
 passes a bounded reference to the already-issued object in the encrypted ticket
 bucket; the delivery worker reads only the configured `TICKETS_BUCKET` under
 the `tickets/` prefix and attaches the PDF to the provider message. No public
-bucket or arbitrary URL fetch is used.
+bucket or arbitrary URL fetch is used. The email CTA uses a dedicated
+`/ticket/{registrationId}` frontend route with an opaque high-entropy token in
+the URL fragment. Core stores only the token hash and expiry on the issued
+ticket, exchanges the token for a five-minute S3 URL, and rejects cancelled,
+deleted, erased, expired or replaced access. The PDF remains the offline
+fallback when a link cannot be opened.
 
 ## Implemented boundary
 
 - `SendNotification` accepts a versioned, allowlisted template command.
+- Delivery policy can select email only, WhatsApp only, or both. A `both`
+  decision expands into two independent channel jobs so consent, quotas,
+  retries, cost decisions and delivery status remain separate. One channel is
+  never treated as an automatic fallback for the other unless policy explicitly
+  allows it.
+- Each channel has its own worker/process, provider adapter chain and fallback
+  rules. Email fallback stays within email providers; WhatsApp fallback stays
+  within WhatsApp providers. A fallback is attempted only after a definite
+  provider failure, never after an ambiguous provider outcome.
 - `SuppressRecipient` records tenant/product-scoped suppression hashes.
 - `CancelNotification` writes a cancellation tombstone before delivery.
 - DynamoDB job acceptance is deduplicated by product, tenant and dedupe key.
@@ -25,11 +39,33 @@ bucket or arbitrary URL fetch is used.
   required unreserved-concurrency floor; the command and delivery SQS event
   sources still cap concurrency at 2 and 5, respectively.
 - Delivery attempts use leases, bounded exponential retry, ambiguous-outcome
-  `unknown` state and result outbox events.
+  `unknown` state and result outbox events. An expired delivery lease is marked
+  `unknown` for reconciliation instead of being automatically resent, because
+  an external provider may have accepted the message before the worker failed.
+- Provider idempotency keys are stable for the channel job across retries. The
+  retry attempt number is not part of the provider key, preventing a retry from
+  being mistaken for a new email or WhatsApp message.
+- Unknown outcomes appear in the admin-only `/admin/notifications` review
+  screen. An administrator can reconcile a provider-confirmed send without
+  sending again, or explicitly queue one new send with a reason and idempotency
+  key. The original intent remains in Core for audit; automatic retries stay
+  disabled for uncertain outcomes.
 - SES and Resend are supported email adapters; Meta WhatsApp Cloud API is an
   optional adapter. Email commands may select a primary and secondary provider;
   fallback is used only after a definite failure, never after an ambiguous
   provider outcome.
+- The initial email order is AWS SES first, then Resend. Keep provider order in
+  the admin policy so it can change later for cost, deliverability, or quota
+  reasons without changing notification commands.
+- The initial WhatsApp provider is Meta WhatsApp Cloud API only. Keep the
+  WhatsApp adapter boundary ready for a later provider, but do not configure a
+  WhatsApp fallback until one is approved and tested.
+- For now, the SportPass admin chooses a separate product notification policy
+  for each notification purpose, such as registration, payment, refund, ticket,
+  or announcement. The policy input is evaluated from the purpose, recipient
+  consent and contact availability, provider readiness, and the current
+  cost/quota decision. Event-level overrides can be added later without changing
+  the channel job contract. Notifications enforces the resulting channel jobs.
 - A scheduled recovery worker requeues due jobs when stream-to-SQS publication
   or a delivery enqueue is lost.
 

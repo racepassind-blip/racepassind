@@ -174,6 +174,7 @@ interface OrganizerEventResponse {
   whatsappGroupUrl: string | null;
   maxParticipants: number;
   waitlistEnabled: boolean;
+  waitlistOfferWindow?: "30" | "60" | "until_close";
   approvalRequired?: boolean;
   allowUnder18?: boolean;
   rules: string[];
@@ -705,13 +706,13 @@ const OrganizerEventCreate = () => {
       .finally(() => setIsLoadingEvent(false));
   }, [eventId, navigate]);
 
-  const updateCategory = (id: string, field: "name" | "distanceValue" | "distanceUnit", value: string) => {
+  const updateCategory = (id: string, field: "name" | "distanceValue" | "distanceUnit" | "ageMin" | "ageMax", value: string | number | null) => {
     setCategories((current) => current.map((category) => {
       if (category.id !== id) return category;
       const updated = { ...category, [field]: value };
       // Keep the combined `distance` string in sync for the API payload
       if (field === "distanceValue" || field === "distanceUnit") {
-        const val = field === "distanceValue" ? value : updated.distanceValue;
+        const val = field === "distanceValue" ? String(value) : updated.distanceValue;
         const unit = field === "distanceUnit" ? value : updated.distanceUnit;
         updated.distance = val.trim() ? `${val.trim()} ${unit}` : "";
       }
@@ -1273,7 +1274,7 @@ const OrganizerEventCreate = () => {
       if (paymentResult) setPaymentDestinationStatus(paymentResult.paymentDestinationStatus);
       if (publish) await apiRequest(`/organizer/events/${savedEventId}/publish`, { method: "POST", body: "{}" });
       await queryClient.invalidateQueries({ queryKey: ["organizer-events"] });
-      await queryClient.invalidateQueries({ queryKey: ["events"] });
+      await queryClient.invalidateQueries({ queryKey: ["public-events"] });
       if (publish) {
         setShareEvent(communicationEvent);
         setShareDialogOpen(true);

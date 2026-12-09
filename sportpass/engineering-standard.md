@@ -278,6 +278,17 @@ Before release verify:
 Recheck changing service limits, runtime support and pricing during infrastructure
 implementation. This is use-case-specific guidance, not a claim to cover every
 possible attack or every AWS service feature.
+
+## Toolkit implementation note
+
+The repository includes a no-deploy toolkit under `toolkit/` and a project skill
+under `.cursor/skills/sportpass-serverless-toolkit/`. The toolkit provides
+explicit cache policies, sanitized ETag responses, redacted structured logs,
+bounded retry primitives, deterministic operation-based cost estimates, and
+static Serverless audits. The initial runtime integration covers only the
+sanitized public event list/detail projection; private, payment, ticket, and
+mutation routes remain `private, no-store`. Managed AWS cache behavior, IAM,
+throttling, backup/restore, and real pricing remain staging verification gates.
 # Shared-service architecture amendment
 
 The approved [shared services design](shared-services-design.md) governs the
@@ -286,6 +297,7 @@ supersedes earlier single-stack service ownership and platform-wide Lambda/table
 counts in this document. Payment provider state and notification delivery state
 belong to their respective services; SportPass retains product policy, inventory,
 accounting and scoped projections. Cross-service effects use durable commands,
-events and reconciliation, never a shared database transaction. This is a
-planning amendment; the separate service stacks are not implemented yet.
+events and reconciliation, never a shared database transaction. The separate
+service stacks are implemented in the repository, while managed deployment and
+end-to-end cloud verification remain release gates.
 

@@ -252,7 +252,7 @@ const AdminCommunication = () => {
           <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-extrabold tracking-tight">Communication settings</h1>{settings && <Badge variant={settings.enabled ? "default" : "secondary"}>{settings.enabled ? "Email enabled" : "Email paused"}</Badge>}</div>
           <p className="mt-2 max-w-3xl text-muted-foreground">Choose the V2 primary and fallback email providers, test each one independently, and configure the WhatsApp delivery details used by the shared Notifications service.</p>
         </div>
-        <Button variant="outline" onClick={() => void loadSettings()} disabled={loading} className="gap-2"><RefreshCw className="h-4 w-4" />{loading ? "Loading…" : "Refresh"}</Button>
+        <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link to="/admin/notifications">Review unknown notifications</Link></Button><Button variant="outline" onClick={() => void loadSettings()} disabled={loading} className="gap-2"><RefreshCw className="h-4 w-4" />{loading ? "Loading…" : "Refresh"}</Button></div>
       </div>
 
       {error ? <Card><CardContent className="space-y-4 p-6"><p role="alert" className="text-sm text-destructive">{error}</p><Button onClick={() => void loadSettings()}>Try again</Button></CardContent></Card> : settings && <>

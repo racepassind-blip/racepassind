@@ -4,7 +4,7 @@ Approved planning decision: three independent Serverless Framework deployments
 in this repository. This document supersedes earlier single-stack ownership and
 eight-Lambda/three-table totals. The shared Payments deployment now has a local
 contract/state-machine implementation; AWS resources and production provider
-configuration remain undeployed.
+configuration and managed deployment evidence remain outside this local review.
 
 ## Deployment and data ownership
 
@@ -15,8 +15,8 @@ configuration remain undeployed.
 | `notification_service/serverless.yml` | Email (SES or Resend)/WhatsApp adapters, versioned templates, delivery attempts/status, suppression, dispatch quotas and delivery event outbox |
 
 The latter two paths are repository-root siblings. Payments has the initial
-provider/state-machine scaffold, and `notification_service/serverless.yml` now
-has the initial delivery implementation; neither stack is deployed. Each service has its
+provider/state-machine implementation, and `notification_service/serverless.yml`
+has the initial delivery implementation. Each service has its
 own roles, tables, queues, DLQs, logs and stage configuration. SportPass retains
 Identity/Core/Operations; plan one additional on-demand table for each shared
 service, with indexes finalized from access patterns before implementation.
@@ -42,13 +42,22 @@ and canonical payload digest, scoped by product, tenant and operation. Changed
 payloads with the same key fail. Consumers persist deduplication and business
 effects together; duplicate or out-of-order events cannot regress terminal state.
 
-Payment commands: CreatePayment, RequestRefund. Status queries: GetPayment,
-GetRefund. CreatePayment carries productOrderId, integer amountPaise, currency
-and an authorized merchant binding. Payments validates these against its saved
-intent and provider evidence; SportPass remains responsible for correct pricing.
-Results include PaymentSessionReady, PaymentCaptured, PaymentFailed,
-RefundConfirmed and RefundFailed, with aggregate version, IDs, amount, currency
-and account/environment binding. Pending/ambiguous states remain queryable.
+Payment commands: CreatePayment, RequestRefund and RecordManualRefund. Status
+queries: GetPayment, GetRefund. CreatePayment carries productOrderId, integer
+amountPaise, currency and an authorized merchant binding. Payments validates
+these against its saved intent and provider evidence; SportPass remains
+responsible for correct pricing. In the deployed default, Core publishes
+RecordManualRefund only after an admin has completed the Cashfree Dashboard
+refund and supplied its successful Refund ID; Payments never calls Cashfree for
+that command. Results include PaymentSessionReady, PaymentCaptured,
+PaymentSessionFailed, RefundConfirmed and RefundFailed, with aggregate version,
+IDs, amount, currency and account/environment binding. Checkout-session failure
+codes are restricted to sanitized provider/configuration values. Core exposes
+session `pending`/`ready`/`failed` state through account and guest status reads;
+resume requests are ownership/credential checked and write a Core outbox retry
+using the canonical order amount and stable `payment-{orderId}` key. The retry
+has a 15-second order cooldown and five-attempt ten-minute window. Pending or
+ambiguous states remain queryable and never imply a completed refund.
 
 Notification commands: SendNotification, SuppressRecipient, CancelNotification.
 SendNotification carries a product-scoped template ID/version, channel, locale,
@@ -63,12 +72,34 @@ Notifications enforces current preferences, suppression and consent evidence.
 Return an accepted message ID; accepted, sent, delivered, read, failed and
 unknown are distinct channel-dependent states, not a delivery guarantee.
 
+Notification policy may choose email, WhatsApp, or both using product-admin
+settings, purpose, consent, contact availability, provider readiness and cost or
+quota rules. For the current phase, the SportPass admin owns a separate
+product-level policy for each notification purpose, such as registration,
+payment, refund, ticket and announcement; event-level overrides are a later
+extension. The public
+`SendNotification` contract remains single-channel: a `both` decision creates
+two independently idempotent commands/jobs, with separate retries, quotas,
+delivery states and failure reasons. Cross-channel fallback is never implicit.
+Each channel owns its own worker/process and provider fallback chain. A provider
+fallback stays inside that channel, requires a definite failure classification,
+and preserves the same notification intent with a provider-specific idempotency
+key; an ambiguous result must be reconciled instead of being sent to another
+provider. The initial email chain is AWS SES first and Resend second; the admin
+policy may change that order later. WhatsApp initially uses only the Meta
+WhatsApp Cloud API; a WhatsApp fallback provider requires a later approval and
+provider-acceptance test. Ambiguous provider outcomes are marked `unknown` and
+shown in the admin notification review screen; only an explicit, reasoned admin
+action can reconcile the original or queue one new send.
+
 ## End-to-end and failure boundaries
 
 1. SportPass atomically reserves stock and saves order/pricing plus payment intent
    in its outbox. Free orders bypass Payments.
 2. Payments durably accepts the command and creates/reconciles the provider order
-   using a stable merchant reference. It publishes the checkout-session result.
+   using a stable merchant reference. It publishes the checkout-session result;
+   permanent provider/configuration failures publish `PaymentSessionFailed`
+   without changing captured-payment state.
 3. Payments verifies raw webhook signature, amount, currency, merchant account,
    environment and order binding, persists receipt before ACK, then atomically
    records captured funds and an outgoing event.
@@ -82,11 +113,20 @@ unknown are distinct channel-dependent states, not a delivery guarantee.
 5. SportPass generates the private ticket and sends a notification command after
    the ticket is ready. The command carries only a bounded reference to the
    private ticket object, so Notifications can attach the PDF without owning
-   ticket truth or making the bucket public. Notifications queues email/WhatsApp
+   ticket truth or making the bucket public. Email CTAs use an opaque,
+   expiring access token in a URL fragment; the public ticket endpoint stores
+   only its hash, validates registration/ticket state, and returns a five-minute
+   presigned URL. The PDF remains the offline fallback. Notifications queues email/WhatsApp
    delivery and records provider results independently. The current implementation covers the command,
    job, attempt, suppression, cancellation, durable hourly quotas, retry/DLQ,
    result outbox and Core result reconciliation; SES/Resend provider delivery
    webhooks and bounce/complaint reconciliation remain release work.
+   For confirmation email templates (`registration.confirmed` and
+   `payment.receipt`), the Core registration projection mirrors the
+   notification intent lifecycle as `QUEUED`, `SENT`, `FAILED`, `NEEDS_REVIEW`,
+   or `SUPPRESSED`. A result consumer updates that projection only when its
+   intent ID is still current, so a resend cannot be overwritten by an older
+   result; legacy intents can be reconciled with the dev-only dry-run utility.
 6. Organizer/admin check-in validates a signed QR locator or manual registration
    ID against canonical Core records. A conditional registration-version update
    and unique checkpoint item make admission one-time and retry-safe; it does not
@@ -98,11 +138,21 @@ after commit, recover from the producer outbox. If a response is lost, retry the
 same command or query its status. Never create a replacement charge or refund
 merely because a request timed out.
 
+For a registration session that is still pending or has a permanent preparation
+failure, Core's account resume route or confirmation-token-protected guest resume
+route can create one bounded retry `JOB_INTENT`. The job publisher reconstructs
+the command from the frozen order and participant snapshot; it never accepts a
+browser-supplied amount and never creates a second payment order.
+
 SportPass approves cancellation and reserves refundable line/fee allocations.
 Payments independently enforces captured minus completed/in-flight refunds for
-the payment. Both use the same stable refund ID. Definitive rejection releases
-reservations once; uncertainty retains them until reconciliation. Refund
-confirmation updates the product journal through an idempotent consumer.
+the payment. Both use the same stable refund ID. In the deployed manual path,
+the admin completes the provider refund in Cashfree Dashboard and Payments
+records the successful provider Refund ID exactly once; uncertainty remains
+queryable until signed evidence or an explicit review resolves it. The guarded
+automatic path retains the same stable ID and reservation rules if fixed egress
+is explicitly enabled later. Refund confirmation updates the product journal
+through an idempotent consumer.
 
 Payment capture alone must not trigger a registration-confirmed notification:
 only SportPass knows whether inventory confirmation succeeded. Business state
@@ -142,7 +192,8 @@ Restore/replay procedures reconcile existing provider effects before resuming.
    builder, retry-safe checkout worker, Cashfree adapter and signed webhook
    intake are now started. The webhook consumer, receipt persistence and
    PaymentCaptured/refund outbox records, the initial cross-service command/result
-   publishers, RequestRefund reservation/submission handling and the initial
+   publishers, guarded RequestRefund reservation/submission handling, manual
+   refund-evidence recording and the initial
    participant cancellation/refund producer are now implemented; cross-stack
    authorization configuration and sandbox acceptance remain.
 3. Connect SportPass outbox to Payments, then implement sandbox capture/refund

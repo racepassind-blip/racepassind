@@ -1,16 +1,19 @@
 # SportPass — agreed product specification
 
 Status: requirements baseline from the user discussion. Implementation has begun
-with local domain contracts, a Serverless Framework resource definition and a
-tested registration transaction adapter; AWS deployment has not begun. This
-document resolves earlier conversational proposals; technical details remain
-subject to the documented validation gates.
+with local domain contracts, three Serverless Framework service definitions and
+tested registration/payment/notification adapters; managed AWS deployment and
+end-to-end cloud verification remain release gates. This document resolves
+earlier conversational proposals; technical details remain subject to the
+documented validation gates.
 
 ## 1. Workspace and product destination
 
 Build inside the existing repository at `sportpass/`. Do not initialize a
 nested Git repository or create/publish a separate repository for this phase.
-Keep existing `frontend/` and `backend/` as v1/reference until migration is approved.
+Keep existing `frontend/` and `backend/` as the active v1 product while V2 is
+built in parallel. V1 remains in use until V2 reaches full feature parity and
+receives explicit migration approval; only then should V1 be retired.
 
 Planned application directories: `frontend/`, `backend/`, `infra/`, `tests/`.
 Existing design documents stay at the SportPass root for now; do not duplicate them into
@@ -35,7 +38,7 @@ features. New product behavior must be distinguished from v1 parity.
 | PAY-01 | Free checkout and verified managed payment, plus existing manual collection modes in parity phase | Provider bindings, amounts and duplicate/late callbacks verified |
 | FEE-01 | SportPass fees, fee bearer, pricing versions and exact financial allocation | Both fee-bearer examples and partial refunds reconcile |
 | CANCEL-01 | Authorized cancellation workflow for entry and entire event | Tickets revoked, capacity released once, outstanding money tracked |
-| REFUND-01 | Authorized full/partial refunds with approval, pending, confirmed and failure/review states | In-flight plus completed refunds never exceed allowed captured amount |
+| REFUND-01 | Authorized full/partial refunds with organizer approval, manual provider execution, pending, confirmed and failure/review states | Only organizer-approved requests reach admin execution; in-flight plus completed refunds never exceed allowed captured amount; provider evidence is recorded exactly once |
 | TICKET-01 | Secure QR/PDF access, email delivery/retry/resend | Paid booking remains accessible when email fails |
 | OPS-01 | Basic check-in and organizer roster/search/export | Duplicate scans safe; cancelled entry rejected |
 | PARITY-01 | All implemented sports, announcements, results, bibs, merchandise, credits, billing, settlement and privacy workflows | Feature-by-feature parity manifest with test references |
@@ -75,8 +78,15 @@ actual settlement separately according to the real collection arrangement.
 Refunds specify registration/add-on/fee components, authorized policy exception,
 total and provider reference. Whether the SportPass fee is refundable is an
 explicit saved-policy decision. Concurrent refunds enforce component, line and
-order ceilings including in-flight amounts. Preserve off-platform manual-refund
-classification and distinguish credits, bills and payable adjustments.
+order ceilings including in-flight amounts. Cashfree refunds use the default
+manual provider path: a participant/organizer request is reviewed by the
+organizer first, then an admin executes the provider refund in Dashboard and
+records the successful Refund ID; the Payments service validates the saved
+order/amount/currency, rejects duplicate provider IDs, and emits the existing
+confirmation event exactly once. Participant, organizer and admin projections
+must expose the same lifecycle, and outcome notifications must not be treated
+as financial evidence. Preserve off-platform manual-refund classification and
+distinguish credits, bills and payable adjustments.
 
 ## 4. Dashboard parity contract
 
@@ -109,6 +119,9 @@ and Framework license eligibility are separate. No competing IaC stack owners.
 
 Intended stack: React, Python domain services on Lambda, API Gateway, DynamoDB
 on-demand, private S3/CloudFront, SQS, EventBridge Scheduler and email adapter.
+Payments will start with Cashfree. Keep the Payments provider interface and
+normalized evidence contract provider-neutral so another gateway can be added
+later without changing Core, frontend, or accounting contracts.
 Initial design: eight Lambda groups, three tables, four GSIs. Counts are validated
 engineering choices, not user-facing constraints or promises of unlimited capacity.
 
@@ -172,6 +185,8 @@ supersedes earlier single-stack service ownership and platform-wide Lambda/table
 counts in this document. Payment provider state and notification delivery state
 belong to their respective services; SportPass retains product policy, inventory,
 accounting and scoped projections. Cross-service effects use durable commands,
-events and reconciliation, never a shared database transaction. This is a
-planning amendment; the separate service stacks are not implemented yet.
+events and reconciliation, never a shared database transaction. Core, Payments,
+and Notifications now have separate service definitions and handlers; managed
+deployment, IAM, stream delivery, and provider verification remain release
+gates.
 

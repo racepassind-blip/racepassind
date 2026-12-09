@@ -69,6 +69,13 @@ def refund_key(payment_id: str, refund_id: str) -> dict[str, str]:
     }
 
 
+def provider_refund_claim_key(provider: str, provider_refund_id: str) -> dict[str, str]:
+    digest = hashlib.sha256(
+        json.dumps([provider, provider_refund_id], separators=(",", ":")).encode()
+    ).hexdigest()
+    return {"PK": f"PROVIDER_REFUND#{digest}", "SK": "CLAIM"}
+
+
 def _id(value: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", value):
         raise ValueError("identifier must be a bounded server-safe string")

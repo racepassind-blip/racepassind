@@ -30,9 +30,16 @@ delay or substitute for completing these core journeys.
   authorized and audited. Define policy, eligibility and any review step explicitly.
 - Free-entry cancellation releases capacity once. Paid-entry cancellation records
   the registration decision separately from any refund obligation and execution.
-- Refunds support the required full/partial amounts, approval, provider submission,
-  pending, confirmed and failed/review states. Retrying an uncertain provider request
-  must reconcile it before risking another transfer.
+- Refunds support the required full/partial amounts, approval, manual provider
+  execution, pending, confirmed and failed/review states. A successful Cashfree
+  Dashboard refund is recorded by its provider Refund ID; pending or uncertain
+  evidence must reconcile before the product refund is completed or another
+  transfer is arranged.
+- A participant refund request is visible to the organizer, and only an
+  organizer-approved request may reach the admin Cashfree execution step.
+  Rejections and partial approvals release the unused reservation exactly once;
+  participant and organizer outcome notifications are durable, non-financial
+  intents.
 - Concurrent partial refunds cannot exceed the verified refundable balance after
   accounting for completed and in-flight refunds. Ledger entries remain consistent.
 - Payment-versus-cancellation, refund-versus-retry and cancellation-versus-check-in
@@ -89,7 +96,12 @@ must not revoke a paid registration. A browser success page must not confirm mon
 - [ ] Organizer can search/filter registrations, inspect payment/email/check-in
   status and export an authorized roster without platform-private accounting data.
 - [ ] Cancellation/refund actions are audited, cannot exceed captured funds and
-  cannot duplicate refunds. Cancellation does not falsely imply a completed refund.
+  cannot duplicate refunds. In the default Cashfree path, Core creates a
+  `manual_required` queue item; an admin must complete the provider refund in
+  Cashfree Dashboard and record successful provider evidence before SportPass
+  marks the refund completed. Cancellation does not falsely imply a completed
+  refund. Organizer approval is a hard gate before provider execution, and
+  participant/organizer/admin views agree on the resulting status.
 - [ ] Basic QR/manual check-in accepts valid confirmed entries and detects repeats.
 - [ ] Tenant isolation, session/CSRF protections, privileged MFA, private storage,
   safe logging and privacy retention/deletion are verified.

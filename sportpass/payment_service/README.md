@@ -19,9 +19,11 @@ outbox. Due work is bucketed and sharded rather than written to one hot pending
 partition. `commandWorker` now executes `CheckoutWorker` after the intent
 transaction and atomically marks the checkout job complete while creating a
 `PaymentSessionReady` outbox event. A DynamoDB Streams publisher sends durable
-result events to the configured SportPass queue. RequestRefund uses a second
-four-write transaction to claim the refund command, reserve captured balance,
-persist the refund and enqueue provider submission work.
+result events to the configured SportPass queue. The deployed default is
+manual-refund mode: `RecordManualRefund` atomically claims the command and
+provider Refund ID, debits the captured balance once, persists the confirmed
+refund and emits `RefundConfirmed` without calling Cashfree. `RequestRefund` is
+retained only as an explicitly enabled future automatic mode.
 
 `payment_worker.CheckoutWorker` executes the provider call after the transaction,
 conditioned on the saved payment version. It reuses the same provider key after
@@ -33,15 +35,16 @@ tooling remain.
 The SQS `commandWorker` and `DynamoPaymentStore` are now connected. Malformed
 commands leave the retry loop, unexpected storage/provider failures request a
 partial-batch retry, and duplicate commands are re-read by idempotency key before
-another transaction is attempted. `RefundWorker` uses the stable refund key,
-retries ambiguous provider calls, and releases a reserved balance on a definitive
-provider rejection. The `webhookIngress` API verifies Cashfree's
+another transaction is attempted. Signed refund webhooks remain enabled and
+can confirm a local refund or place unbound evidence in `needs_review`.
+`RefundWorker` and automatic provider submission remain guarded for a future
+fixed-egress deployment. The `webhookIngress` API verifies Cashfree's
 raw-body signature and queues only normalized capture/refund evidence; it never
 stores or logs the raw payload. A hashed provider event receipt is persisted
 before the 200 response so queue-send retries remain safe.
 
 This is the independent Serverless Framework deployment for payment
-intents, provider verification, refunds and reconciliation used by SportPass
+intents, provider verification, manual refund evidence and reconciliation used by SportPass
 and future products.
 
 The current implementation contains provider-neutral contracts, pure state

@@ -1,25 +1,39 @@
 from __future__ import annotations
 
 import pytest
+from botocore.session import get_session
+from botocore.validate import validate_parameters
 
 from payment_service.payment_domain.providers import ProviderRefundStatus, RefundEvidence
-from payment_service.payment_domain.errors import InvalidPaymentCommand
-from payment_service.payment_domain.contracts import ServiceEnvelope
+from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
+from payment_service.payment_domain.contracts import RecordManualRefundCommand, ServiceEnvelope
 from payment_service.payment_domain.state_machine import CaptureEvidence
 from payment_service.payment_domain.state_machine import PaymentAggregate
 from payment_service.payment_persistence.dynamodb_store import DynamoPaymentStore
+from payment_service.payment_persistence.keys import provider_refund_claim_key
+
+_DYNAMO_MODEL = get_session().get_service_model("dynamodb")
 
 
 class FakeClient:
-    def __init__(self, item, refund_item=None):
+    def __init__(self, item, refund_item=None, claim_item=None):
         self.item = item
         self.refund_item = refund_item
+        self.claim_item = claim_item
         self.updates = []
         self.transactions = []
+        self.events = {}
 
     def get_item(self, **kwargs):
+        validate_parameters(kwargs, _DYNAMO_MODEL.operation_model("GetItem").input_shape)
         self.last_get = kwargs
-        if kwargs.get("Key", {}).get("SK") == "REFUND#refund-1":
+        key = kwargs.get("Key", {})
+        sk = key["SK"]["S"]
+        if sk.startswith("OUTBOX#"):
+            return {"Item": self.events[sk]} if sk in self.events else {}
+        if sk == "CLAIM":
+            return {"Item": self.claim_item} if self.claim_item is not None else {}
+        if sk == "REFUND#refund-1":
             return {"Item": self.refund_item} if self.refund_item is not None else {}
         return {"Item": self.item} if self.item is not None else {}
 
@@ -28,7 +42,12 @@ class FakeClient:
         return {}
 
     def transact_write_items(self, **kwargs):
+        validate_parameters(kwargs, _DYNAMO_MODEL.operation_model("TransactWriteItems").input_shape)
         self.transactions.append(kwargs)
+        for action in kwargs["TransactItems"]:
+            item = action.get("Put", {}).get("Item", {})
+            if item.get("entityType") == {"S": "OUTBOX"}:
+                self.events[item["SK"]["S"]] = item
         return {}
 
     def query(self, **kwargs):
@@ -79,6 +98,46 @@ def test_store_reads_payment_and_writes_conditional_checkout_update():
     assert transaction[0]["Update"]["ConditionExpression"].startswith("#version = :expectedVersion")
     assert transaction[0]["Update"]["ExpressionAttributeValues"][":providerOrderId"] == {"S": "provider-order-1"}
     assert transaction[2]["Put"]["Item"]["eventType"] == {"S": "PaymentSessionReady"}
+
+
+def test_store_persists_sanitized_checkout_failure_and_event():
+    client = FakeClient(_item())
+    store = DynamoPaymentStore(client, "payments")
+
+    result = store.mark_checkout_failed(
+        "payment-1",
+        expected_version=1,
+        failure_code="provider_configuration",
+        attempt_id="retry-1",
+        now_epoch=1_700_000_010,
+    )
+
+    assert result == "failed"
+    transaction = client.transactions[0]["TransactItems"]
+    payment_update = transaction[0]["Update"]
+    assert payment_update["ExpressionAttributeValues"][":failureCode"] == {"S": "provider_configuration"}
+    assert transaction[2]["Put"]["Item"]["eventType"] == {"S": "PaymentSessionFailed"}
+    assert transaction[2]["Put"]["Item"]["checkoutFailureAtEpoch"] == {"N": "1700000010"}
+
+
+def test_repeated_failure_has_one_event_per_attempt_even_when_code_changes():
+    client = FakeClient(_item())
+    store = DynamoPaymentStore(client, "payments")
+    assert store.mark_checkout_failed("payment-1", expected_version=1, failure_code="provider_configuration", attempt_id="retry-1") == "failed"
+    client.item.update({"version": {"N": "2"}, "checkoutStatus": {"S": "failed"}, "checkoutFailureCode": {"S": "provider_configuration"}})
+    assert store.mark_checkout_failed("payment-1", expected_version=2, failure_code="provider_configuration", attempt_id="retry-1") == "duplicate"
+    assert store.mark_checkout_failed("payment-1", expected_version=2, failure_code="provider_configuration", attempt_id="retry-2") == "failed"
+    client.item["version"] = {"N": "3"}
+    assert store.mark_checkout_failed("payment-1", expected_version=3, failure_code="provider_rejected", attempt_id="retry-3") == "failed"
+    assert len(client.events) == 3
+    assert {item["checkoutAttemptId"]["S"] for item in client.events.values()} == {"retry-1", "retry-2", "retry-3"}
+    assert all("attribute_not_exists(checkoutFailureCode)" not in tx["TransactItems"][0]["Update"]["ConditionExpression"] for tx in client.transactions)
+
+
+def test_delayed_failure_cannot_overwrite_ready_payment():
+    client = FakeClient(_item() | {"providerOrderId": {"S": "provider-1"}, "checkoutStatus": {"S": "ready"}})
+    assert DynamoPaymentStore(client, "payments").mark_checkout_failed("payment-1", expected_version=1, failure_code="provider_rejected", attempt_id="retry-1") == "already_ready"
+    assert client.transactions == []
 
 
 def test_store_rejects_reused_idempotency_key_with_changed_digest():
@@ -169,7 +228,7 @@ def test_store_persists_refund_evidence_and_event():
     assert result == "RefundConfirmed"
     transaction = client.transactions[0]["TransactItems"]
     assert transaction[0]["Update"]["ExpressionAttributeValues"][":status"] == {"S": "confirmed"}
-    assert transaction[1]["Put"]["Item"]["eventType"] == {"S": "RefundConfirmed"}
+    assert transaction[2]["Put"]["Item"]["eventType"] == {"S": "RefundConfirmed"}
 
 
 def test_store_releases_reserved_balance_when_provider_reports_refund_failure():
@@ -233,3 +292,143 @@ def test_store_does_not_confirm_unreserved_refund_webhook():
 
     assert result == "RefundNeedsReview"
     assert client.transactions[0]["TransactItems"][0]["Put"]["Item"]["status"] == {"S": "needs_review"}
+
+
+def test_store_debits_balance_when_confirming_an_unbound_reviewed_webhook():
+    item = _item() | {
+        "status": {"S": "captured"},
+        "providerOrderId": {"S": "provider-order-1"},
+        "refundAvailablePaise": {"N": "50"},
+    }
+    refund_item = {
+        "PK": {"S": "PAYMENT#payment-1"},
+        "SK": {"S": "REFUND#refund-1"},
+        "paymentId": {"S": "payment-1"},
+        "refundId": {"S": "refund-1"},
+        "productOrderId": {"S": "order-1"},
+        "amountPaise": {"N": "50"},
+        "currency": {"S": "INR"},
+        "status": {"S": "needs_review"},
+        "balanceReserved": {"BOOL": False},
+    }
+    client = FakeClient(item, refund_item)
+    store = DynamoPaymentStore(client, "payments")
+
+    result = store.apply_refund(
+        RefundEvidence(
+            refund_id="refund-1",
+            provider_refund_id="provider-refund-1",
+            status=ProviderRefundStatus.CONFIRMED,
+            amount_paise=50,
+            currency="INR",
+            provider_order_id="provider-order-1",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+        ),
+        now_epoch=1_700_000_002,
+    )
+
+    assert result == "RefundConfirmed"
+    assert any(
+        "refundAvailablePaise = refundAvailablePaise - :amount" in action["Update"]["UpdateExpression"]
+        for action in client.transactions[0]["TransactItems"]
+        if "Update" in action
+    )
+
+
+def _manual_envelope() -> ServiceEnvelope:
+    return ServiceEnvelope(
+        schema_version=1,
+        message_id="manual-message-1",
+        product_id="sportpass",
+        tenant_id="org-1",
+        correlation_id="order-1",
+        causation_id="manual-outbox-1",
+        occurred_at_epoch=1_700_000_000,
+        idempotency_key="manual-refund-key-1234",
+        payload_digest="manual-refund-digest-1",
+        payload={},
+    )
+
+
+def _manual_command(**overrides):
+    values = {
+        "payment_id": "payment-1",
+        "product_order_id": "order-1",
+        "refund_id": "refund-1",
+        "amount_paise": 50,
+        "currency": "INR",
+        "provider_refund_id": "cashfree-refund-1",
+        "idempotency_key": "manual-refund-key-1234",
+        "payload_digest": "manual-refund-digest-1",
+        "reason": "manual dashboard refund",
+    }
+    values.update(overrides)
+    return RecordManualRefundCommand(**values)
+
+
+def test_store_records_manual_refund_and_debits_balance_once():
+    item = _item() | {
+        "status": {"S": "captured"},
+        "providerOrderId": {"S": "provider-order-1"},
+        "refundAvailablePaise": {"N": "100"},
+    }
+    client = FakeClient(item)
+    store = DynamoPaymentStore(client, "payments")
+
+    result = store.record_manual_refund(_manual_envelope(), _manual_command(), now_epoch=1_700_000_002)
+
+    assert result == "refund-1"
+    actions = client.transactions[0]["TransactItems"]
+    assert any("refundAvailablePaise = refundAvailablePaise - :amount" in action["Update"]["UpdateExpression"] for action in actions if "Update" in action)
+    assert any(action.get("Put", {}).get("Item", {}).get("entityType") == {"S": "PROVIDER_REFUND_CLAIM"} for action in actions)
+    assert actions[-1]["Put"]["Item"]["eventType"] == {"S": "RefundConfirmed"}
+
+
+def test_store_manual_evidence_promotes_unbound_webhook_review_once():
+    item = _item() | {
+        "status": {"S": "captured"},
+        "providerOrderId": {"S": "provider-order-1"},
+        "refundAvailablePaise": {"N": "100"},
+    }
+    refund_item = {
+        "PK": {"S": "PAYMENT#payment-1"},
+        "SK": {"S": "REFUND#refund-1"},
+        "paymentId": {"S": "payment-1"},
+        "refundId": {"S": "refund-1"},
+        "productOrderId": {"S": "order-1"},
+        "amountPaise": {"N": "50"},
+        "currency": {"S": "INR"},
+        "status": {"S": "needs_review"},
+        "idempotencyKey": {"S": "webhook-evidence-key"},
+        "providerRefundId": {"S": "cashfree-refund-1"},
+    }
+    claim_key = provider_refund_claim_key("cashfree", "cashfree-refund-1")
+    claim = {
+        **{name: {"S": value} for name, value in claim_key.items()},
+        "paymentId": {"S": "payment-1"},
+        "refundId": {"S": "refund-1"},
+    }
+    client = FakeClient(item, refund_item, claim)
+    store = DynamoPaymentStore(client, "payments")
+
+    result = store.record_manual_refund(_manual_envelope(), _manual_command(), now_epoch=1_700_000_002)
+
+    assert result == "refund-1"
+    actions = client.transactions[0]["TransactItems"]
+    assert any("refundAvailablePaise = refundAvailablePaise - :amount" in action["Update"]["UpdateExpression"] for action in actions if "Update" in action)
+    assert actions[-1]["Put"]["Item"]["eventType"] == {"S": "RefundConfirmed"}
+
+
+def test_store_rejects_manual_refund_provider_id_claimed_by_another_refund():
+    item = _item() | {"status": {"S": "captured"}, "providerOrderId": {"S": "provider-order-1"}}
+    claim_key = provider_refund_claim_key("cashfree", "cashfree-refund-1")
+    claim = {
+        **{name: {"S": value} for name, value in claim_key.items()},
+        "paymentId": {"S": "payment-2"},
+        "refundId": {"S": "refund-2"},
+    }
+    store = DynamoPaymentStore(FakeClient(item, claim_item=claim), "payments")
+
+    with pytest.raises(PaymentMismatch, match="already associated"):
+        store.record_manual_refund(_manual_envelope(), _manual_command(), now_epoch=1_700_000_002)

@@ -51,6 +51,8 @@ class PaymentAggregate:
     customer_name: str | None = None
     return_url: str | None = None
     refund_available_paise: int = 0
+    checkout_status: str = "pending"
+    checkout_failure_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +110,8 @@ def apply_checkout_session(
         provider_order_id=session.provider_order_id,
         checkout_token=session.checkout_token,
         checkout_url=session.checkout_url,
+        checkout_status="ready",
+        checkout_failure_code=None,
     )
 
 

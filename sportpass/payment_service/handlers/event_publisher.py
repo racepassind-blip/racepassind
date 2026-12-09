@@ -10,6 +10,7 @@ from typing import Any
 
 EVENT_TYPES = {
     "PaymentSessionReady",
+    "PaymentSessionFailed",
     "PaymentCaptured",
     "PaymentCaptureNeedsReview",
     "RefundConfirmed",
@@ -66,9 +67,12 @@ def _process_record(dynamodb: Any, sqs: Any, record: dict[str, Any]) -> None:
         ("providerPaymentId", "provider_payment_id"),
         ("checkoutToken", "checkout_token"),
         ("checkoutUrl", "checkout_url"),
+        ("checkoutFailureCode", "failure_code"),
+        ("checkoutAttemptId", "attempt_id"),
         ("refundId", "refund_id"),
         ("providerRefundId", "provider_refund_id"),
         ("capturedAtEpoch", "captured_at_epoch"),
+        ("checkoutFailureAtEpoch", "failure_at_epoch"),
     ):
         value = _number_optional(image, source) if source.endswith("Epoch") else _text_optional(image, source)
         if value is not None:

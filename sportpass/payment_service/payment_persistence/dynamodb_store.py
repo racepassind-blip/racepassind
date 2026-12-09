@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 try:
-    from payment_service.payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_service.payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch, PaymentStateConflict
     from payment_service.payment_domain.providers import (
         ProviderRefundStatus,
@@ -21,7 +22,7 @@ try:
         apply_verified_capture,
     )
 except ModuleNotFoundError:  # Serverless packages this directory as the service root.
-    from payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_domain.errors import InvalidPaymentCommand, PaymentMismatch, PaymentStateConflict
     from payment_domain.providers import ProviderRefundStatus, ProviderTemporaryError, RefundEvidence
     from payment_domain.state_machine import CaptureEvidence, PaymentAggregate, PaymentStatus, apply_verified_capture
@@ -31,6 +32,7 @@ from .keys import (
     order_lookup_key,
     payment_event_outbox_key,
     payment_key,
+    provider_refund_claim_key,
     provider_order_gsi_key,
     refund_key,
     webhook_receipt_key,
@@ -131,6 +133,215 @@ class DynamoPaymentStore:
         self._client.transact_write_items(TransactItems=list(transaction.transact_items))
         return transaction.refund_id
 
+    def record_manual_refund(
+        self,
+        envelope: ServiceEnvelope,
+        command: RecordManualRefundCommand,
+        *,
+        now_epoch: int,
+    ) -> str:
+        """Record Dashboard evidence without making a provider request."""
+
+        if command.idempotency_key != envelope.idempotency_key:
+            raise InvalidPaymentCommand("envelope and manual refund idempotency keys differ")
+        if command.payload_digest != envelope.payload_digest:
+            raise InvalidPaymentCommand("envelope and manual refund payload digests differ")
+        payment = self.get_payment(command.payment_id)
+        if payment.product_order_id != command.product_order_id or payment.currency != command.currency:
+            raise PaymentMismatch("manual refund does not match the payment")
+        if payment.status.value != "captured":
+            raise PaymentStateConflict("manual refund requires a captured payment")
+
+        refund_key_value = refund_key(command.payment_id, command.refund_id)
+        existing = self._get(refund_key_value)
+        existing_status = _optional_text(existing, "status") if existing else None
+        existing_provider_refund_id = _optional_text(existing, "providerRefundId") if existing else None
+        provider_claim_key = provider_refund_claim_key("cashfree", command.provider_refund_id)
+        provider_claim = self._get(provider_claim_key)
+        if provider_claim is not None and (
+            _required_text(provider_claim, "paymentId") != command.payment_id
+            or _required_text(provider_claim, "refundId") != command.refund_id
+        ):
+            raise PaymentMismatch("provider refund ID is already associated with another refund")
+        if existing is not None:
+            if _required_text(existing, "productOrderId") != command.product_order_id:
+                raise PaymentMismatch("manual refund does not match the stored order")
+            if _required_number(existing, "amountPaise") != command.amount_paise or _required_text(existing, "currency") != command.currency:
+                raise PaymentMismatch("manual refund amount does not match the stored reservation")
+            if existing_provider_refund_id and existing_provider_refund_id != command.provider_refund_id:
+                raise PaymentMismatch("a different provider refund is already associated")
+            if existing_status == "confirmed":
+                if provider_claim is None:
+                    self._client.transact_write_items(
+                        TransactItems=[
+                            {
+                                "Put": {
+                                    "TableName": self._table_name,
+                                    "Item": _provider_refund_claim_item(
+                                        provider_claim_key,
+                                        command.payment_id,
+                                        command.refund_id,
+                                        command.provider_refund_id,
+                                        now_epoch,
+                                    ),
+                                    "ConditionExpression": "attribute_not_exists(PK)",
+                                }
+                            }
+                        ]
+                    )
+                return command.refund_id
+            if existing_status not in {"needs_review", "reserved", "pending"}:
+                raise PaymentStateConflict("manual refund is not awaiting evidence")
+
+        needs_balance_debit = not _refund_balance_reserved(existing)
+        command_item = {
+            **_attribute_key(command_key(envelope.product_id, envelope.tenant_id, envelope.idempotency_key)),
+            "entityType": {"S": "COMMAND"},
+            "schemaVersion": {"N": "1"},
+            "messageId": {"S": envelope.message_id},
+            "productId": {"S": envelope.product_id},
+            "tenantId": {"S": envelope.tenant_id},
+            "payloadDigest": {"S": envelope.payload_digest},
+            "resultId": {"S": command.refund_id},
+            "resultType": {"S": "manual_refund"},
+            "status": {"S": "completed"},
+            "createdAtEpoch": {"N": str(now_epoch)},
+        }
+        refund_item = {
+            **_attribute_key(refund_key_value),
+            "entityType": {"S": "REFUND"},
+            "schemaVersion": {"N": "1"},
+            "paymentId": {"S": command.payment_id},
+            "refundId": {"S": command.refund_id},
+            "productOrderId": {"S": command.product_order_id},
+            "amountPaise": {"N": str(command.amount_paise)},
+            "currency": {"S": command.currency},
+            "reason": {"S": command.reason},
+            "status": {"S": "confirmed"},
+            "balanceReserved": {"BOOL": True},
+            "providerRefundId": {"S": command.provider_refund_id},
+            "providerOrderId": {"S": payment.provider_order_id or ""},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "idempotencyKey": {"S": command.idempotency_key},
+            "manual": {"BOOL": True},
+            "createdAtEpoch": {"N": str(now_epoch)},
+        }
+        event_key = payment_event_outbox_key(payment.payment_id, f"REFUND_CONFIRMED_{command.refund_id}")
+        event_item = {
+            **_attribute_key(event_key),
+            "entityType": {"S": "OUTBOX"},
+            "schemaVersion": {"N": "1"},
+            "eventType": {"S": "RefundConfirmed"},
+            "status": {"S": "pending"},
+            "paymentId": {"S": payment.payment_id},
+            "productId": {"S": payment.product_id},
+            "tenantId": {"S": payment.tenant_id},
+            "productOrderId": {"S": payment.product_order_id},
+            "refundId": {"S": command.refund_id},
+            "amountPaise": {"N": str(command.amount_paise)},
+            "currency": {"S": command.currency},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "providerOrderId": {"S": payment.provider_order_id or ""},
+            "providerRefundId": {"S": command.provider_refund_id},
+            "createdAtEpoch": {"N": str(now_epoch)},
+        }
+        transact_items: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": command_item,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        ]
+        if provider_claim is None:
+            transact_items.append(
+                {
+                    "Put": {
+                        "TableName": self._table_name,
+                        "Item": _provider_refund_claim_item(
+                            provider_claim_key,
+                            command.payment_id,
+                            command.refund_id,
+                            command.provider_refund_id,
+                            now_epoch,
+                        ),
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                }
+            )
+        if needs_balance_debit:
+            transact_items.append(
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": _attribute_key(payment_key(payment.payment_id)),
+                        "UpdateExpression": (
+                            "SET refundAvailablePaise = refundAvailablePaise - :amount, "
+                            "version = version + :one"
+                        ),
+                        "ConditionExpression": (
+                            "#status = :captured AND version = :version "
+                            "AND refundAvailablePaise >= :amount"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":amount": {"N": str(command.amount_paise)},
+                            ":one": {"N": "1"},
+                            ":captured": {"S": "captured"},
+                            ":version": {"N": str(payment.version)},
+                        },
+                    }
+                }
+            )
+        if existing is None:
+            transact_items.append(
+                {
+                    "Put": {
+                        "TableName": self._table_name,
+                        "Item": refund_item,
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                }
+            )
+        else:
+            transact_items.append(
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": _attribute_key(refund_key_value),
+                        "UpdateExpression": (
+                            "SET #status = :confirmed, providerRefundId = :providerRefundId, "
+                            "providerOrderId = :providerOrderId, updatedAtEpoch = :now"
+                        ),
+                        "ConditionExpression": "#status IN (:needsReview, :reserved, :pending)",
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":confirmed": {"S": "confirmed"},
+                            ":providerRefundId": {"S": command.provider_refund_id},
+                            ":providerOrderId": {"S": payment.provider_order_id or ""},
+                            ":now": {"N": str(now_epoch)},
+                            ":needsReview": {"S": "needs_review"},
+                            ":reserved": {"S": "reserved"},
+                            ":pending": {"S": "pending"},
+                        },
+                    }
+                }
+            )
+        transact_items.append(
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": event_item,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        )
+        self._client.transact_write_items(TransactItems=transact_items)
+        return command.refund_id
+
     def save_checkout_session(
         self,
         payment_id: str,
@@ -154,6 +365,7 @@ class DynamoPaymentStore:
             "#g3sk": "G3SK",
             "#version": "version",
             "#status": "status",
+            "#checkoutStatus": "checkoutStatus",
         }
         payment_values = {
             ":providerOrderId": {"S": payment.provider_order_id},
@@ -163,10 +375,12 @@ class DynamoPaymentStore:
             ":one": {"N": "1"},
             ":expectedVersion": {"N": str(expected_version)},
             ":pending": {"S": PaymentStatus.PENDING.value},
+            ":ready": {"S": "ready"},
         }
         payment_sets = (
             "#providerOrderId = :providerOrderId, #checkoutToken = :checkoutToken, "
-            "#g3pk = :g3pk, #g3sk = :g3sk, #version = #version + :one"
+            "#g3pk = :g3pk, #g3sk = :g3sk, #checkoutStatus = :ready, "
+            "#version = #version + :one"
         )
         if payment.checkout_url is not None:
             payment_names["#checkoutUrl"] = "checkoutUrl"
@@ -199,7 +413,7 @@ class DynamoPaymentStore:
                     "Update": {
                         "TableName": self._table_name,
                         "Key": _attribute_key(payment_key(payment_id)),
-                        "UpdateExpression": f"SET {payment_sets}",
+                        "UpdateExpression": f"SET {payment_sets} REMOVE checkoutFailureCode, checkoutFailureAtEpoch",
                         "ConditionExpression": (
                             "#version = :expectedVersion AND #status = :pending "
                             "AND attribute_not_exists(#providerOrderId)"
@@ -235,6 +449,94 @@ class DynamoPaymentStore:
                 },
             ]
         )
+
+    def mark_checkout_failed(
+        self,
+        payment_id: str,
+        *,
+        expected_version: int,
+        failure_code: str,
+        attempt_id: str,
+        now_epoch: int | None = None,
+    ) -> str:
+        """Publish one permanent failure per Core job, not per payment lifetime."""
+
+        payment = self.get_payment(payment_id)
+        if payment.provider_order_id is not None or payment.checkout_status == "ready":
+            return "already_ready"
+        safe_code = failure_code if failure_code in {"provider_configuration", "provider_rejected"} else "provider_rejected"
+        event_key = payment_event_outbox_key(
+            payment.payment_id, "PAYMENT_SESSION_FAILED_" + hashlib.sha256(attempt_id.encode()).hexdigest()
+        )
+        if self._get(event_key) is not None:
+            return "duplicate"
+        failed_at = int(time.time()) if now_epoch is None else now_epoch
+        event_item = {
+            **_attribute_key(event_key),
+            "entityType": {"S": "OUTBOX"},
+            "schemaVersion": {"N": "1"},
+            "eventType": {"S": "PaymentSessionFailed"},
+            "status": {"S": "pending"},
+            "paymentId": {"S": payment.payment_id},
+            "productId": {"S": payment.product_id},
+            "tenantId": {"S": payment.tenant_id},
+            "productOrderId": {"S": payment.product_order_id},
+            "amountPaise": {"N": str(payment.amount_paise)},
+            "currency": {"S": payment.currency},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "checkoutFailureCode": {"S": safe_code},
+            "checkoutAttemptId": {"S": attempt_id},
+            "checkoutFailureAtEpoch": {"N": str(failed_at)},
+            "createdAtEpoch": {"N": str(failed_at)},
+        }
+        self._client.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": _attribute_key(payment_key(payment_id)),
+                        "UpdateExpression": (
+                            "SET checkoutStatus = :failed, checkoutFailureCode = :failureCode, "
+                            "checkoutFailureAtEpoch = :now, version = version + :one"
+                        ),
+                        "ConditionExpression": (
+                            "version = :expectedVersion AND #status = :pending "
+                            "AND attribute_not_exists(providerOrderId)"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":failed": {"S": "failed"},
+                            ":failureCode": {"S": safe_code},
+                            ":now": {"N": str(failed_at)},
+                            ":one": {"N": "1"},
+                            ":expectedVersion": {"N": str(expected_version)},
+                            ":pending": {"S": PaymentStatus.PENDING.value},
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": _attribute_key({"PK": f"PAYMENT#{payment_id}", "SK": "OUTBOX#CREATE_CHECKOUT"}),
+                        "UpdateExpression": (
+                            "SET #status = :failed, failureCode = :failureCode, "
+                            "failedAtEpoch = :now, attempts = attempts + :one"
+                        ),
+                        "ConditionExpression": "attribute_exists(PK)",
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":failed": {"S": "failed"},
+                            ":failureCode": {"S": safe_code},
+                            ":now": {"N": str(failed_at)},
+                            ":one": {"N": "1"},
+                        },
+                    }
+                },
+                {"Put": {"TableName": self._table_name, "Item": event_item, "ConditionExpression": "attribute_not_exists(PK)"}},
+            ]
+        )
+        return "failed"
 
     def get_payment_by_provider_order(
         self,
@@ -342,6 +644,16 @@ class DynamoPaymentStore:
         if evidence.currency != payment.currency or evidence.amount_paise > payment.amount_paise:
             raise PaymentMismatch("refund evidence does not match the payment")
         refund_item = self._get(refund_key(payment.payment_id, evidence.refund_id))
+        provider_claim_key = None
+        provider_claim = None
+        if evidence.provider_refund_id:
+            provider_claim_key = provider_refund_claim_key("cashfree", evidence.provider_refund_id)
+            provider_claim = self._get(provider_claim_key)
+            if provider_claim is not None and (
+                _required_text(provider_claim, "paymentId") != payment.payment_id
+                or _required_text(provider_claim, "refundId") != evidence.refund_id
+            ):
+                raise PaymentMismatch("provider refund ID is already associated with another refund")
         if refund_item is not None and _optional_text(refund_item, "status") in {
             "confirmed", "failed"
         }:
@@ -361,6 +673,10 @@ class DynamoPaymentStore:
             # treated as an authorized product refund. Preserve the evidence
             # for review without changing the refundable balance.
             status = "needs_review"
+        balance_reserved = _refund_balance_reserved(refund_item)
+        needs_balance_debit = status == "confirmed" and not balance_reserved
+        if needs_balance_debit:
+            balance_reserved = True
         now = int(time.time()) if now_epoch is None else now_epoch
         event_name = (
             "RefundConfirmed"
@@ -382,6 +698,7 @@ class DynamoPaymentStore:
             "status": {"S": status},
             "amountPaise": {"N": str(evidence.amount_paise)},
             "currency": {"S": evidence.currency},
+            "balanceReserved": {"BOOL": balance_reserved},
             **({"merchantAccountId": {"S": evidence.merchant_account_id}}
                if evidence.merchant_account_id else {}),
             **({"providerEnvironment": {"S": evidence.provider_environment}}
@@ -422,7 +739,8 @@ class DynamoPaymentStore:
                     "Key": _attribute_key(refund_key(payment.payment_id, evidence.refund_id)),
                     "UpdateExpression": (
                         "SET #status = :status, providerRefundId = :providerRefundId, "
-                        "amountPaise = :amountPaise, updatedAtEpoch = :updatedAt"
+                        "amountPaise = :amountPaise, balanceReserved = :balanceReserved, "
+                        "updatedAtEpoch = :updatedAt"
                     ),
                     "ConditionExpression": "#status IN (:reserved, :pending, :needsReview)",
                     "ExpressionAttributeNames": {"#status": "status"},
@@ -430,6 +748,7 @@ class DynamoPaymentStore:
                         ":status": {"S": status},
                         ":providerRefundId": {"S": evidence.provider_refund_id or ""},
                         ":amountPaise": {"N": str(evidence.amount_paise)},
+                        ":balanceReserved": {"BOOL": balance_reserved},
                         ":updatedAt": {"N": str(now)},
                         ":pending": {"S": "pending"},
                         ":needsReview": {"S": "needs_review"},
@@ -439,7 +758,31 @@ class DynamoPaymentStore:
             }
         )
         transact_items: list[dict[str, Any]] = []
-        if status == "failed" and refund_item is not None:
+        if status == "confirmed" and needs_balance_debit:
+            transact_items.append(
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": _attribute_key(payment_key(payment.payment_id)),
+                        "UpdateExpression": (
+                            "SET refundAvailablePaise = refundAvailablePaise - :amount, "
+                            "version = version + :one"
+                        ),
+                        "ConditionExpression": (
+                            "#status = :captured AND version = :version "
+                            "AND refundAvailablePaise >= :amount"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":amount": {"N": str(evidence.amount_paise)},
+                            ":one": {"N": "1"},
+                            ":captured": {"S": "captured"},
+                            ":version": {"N": str(payment.version)},
+                        },
+                    }
+                }
+            )
+        if status == "failed" and refund_item is not None and _refund_balance_reserved(refund_item):
             transact_items.append(
                 {
                     "Update": {
@@ -462,6 +805,25 @@ class DynamoPaymentStore:
         transact_items.extend(
             [
                 refund_write,
+                *(
+                    [
+                        {
+                            "Put": {
+                                "TableName": self._table_name,
+                                "Item": _provider_refund_claim_item(
+                                    provider_claim_key,
+                                    payment.payment_id,
+                                    evidence.refund_id,
+                                    evidence.provider_refund_id or "",
+                                    now,
+                                ),
+                                "ConditionExpression": "attribute_not_exists(PK)",
+                            }
+                        }
+                    ]
+                    if provider_claim_key is not None and provider_claim is None
+                    else []
+                ),
                 {
                     "Put": {
                         "TableName": self._table_name,
@@ -577,10 +939,41 @@ class DynamoPaymentStore:
     def _get(self, key: dict[str, str]) -> dict[str, Any] | None:
         response = self._client.get_item(
             TableName=self._table_name,
-            Key=key,
+            Key=_attribute_key(key),
             ConsistentRead=True,
         )
         return response.get("Item")
+
+
+def _provider_refund_claim_item(
+    key: dict[str, str],
+    payment_id: str,
+    refund_id: str,
+    provider_refund_id: str,
+    now_epoch: int,
+) -> dict[str, Any]:
+    return {
+        **_attribute_key(key),
+        "entityType": {"S": "PROVIDER_REFUND_CLAIM"},
+        "schemaVersion": {"N": "1"},
+        "provider": {"S": "cashfree"},
+        "providerRefundId": {"S": provider_refund_id},
+        "paymentId": {"S": payment_id},
+        "refundId": {"S": refund_id},
+        "createdAtEpoch": {"N": str(now_epoch)},
+    }
+
+
+def _refund_balance_reserved(item: dict[str, Any] | None) -> bool:
+    """Return whether a Payments refund item already debited availability."""
+
+    if item is None:
+        return False
+    value = item.get("balanceReserved")
+    if isinstance(value, dict) and isinstance(value.get("BOOL"), bool):
+        return value["BOOL"]
+    # Backward-compatible inference for records written before the marker.
+    return _optional_text(item, "status") in {"reserved", "pending"}
 
 
 def _payment_from_item(item: dict[str, Any]) -> PaymentAggregate:
@@ -607,6 +1000,8 @@ def _payment_from_item(item: dict[str, Any]) -> PaymentAggregate:
         customer_name=_optional_text(item, "customerName"),
         return_url=_optional_text(item, "returnUrl"),
         refund_available_paise=_optional_number(item, "refundAvailablePaise") or 0,
+        checkout_status=_optional_text(item, "checkoutStatus") or "pending",
+        checkout_failure_code=_optional_text(item, "checkoutFailureCode"),
     )
 
 

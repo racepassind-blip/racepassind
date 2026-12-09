@@ -24,9 +24,32 @@ python3 infra/cloud_preflight.py --stage dev
 ```
 
 It validates only names and safe properties; it never prints secret values.
+
+Run the no-deploy toolkit checks from the `sportpass/` directory before a
+package or infrastructure review:
+
+```text
+PYTHONPATH=. python3 -m toolkit audit
+PYTHONPATH=. python3 -m toolkit check-cache
+PYTHONPATH=. python3 -m toolkit check-package
+PYTHONPATH=. python3 -m toolkit estimate toolkit/scenarios.json --rates <dated-rates.json>
+```
+
+The public event list/detail slice uses bounded browser/edge cache headers and
+ETags. All private, payment, ticket, and mutation responses remain
+`private, no-store`; ETags reduce transfer size but do not avoid Lambda
+invocations. The estimate command reports operation-based assumptions rather
+than a guaranteed bill.
 The guarded helper also checks that the required Secrets Manager records exist.
 See `infra/dev-deploy.env.example` and `infra/cloud-dev-deployment.md` for the
 required dev inputs.
+
+For Paseo/AWS verification, use the separate read-only observer role and the
+commands in `infra/cloud-operations.md`. Its policy is committed under
+`infra/iam/`; it cannot read secret values, invoke Lambda, read DynamoDB items,
+receive SQS messages, or mutate resources. Use the separate
+`SportPassDevDeployerRole` only for explicitly authorized code-only dev Lambda
+releases; keep infrastructure and multi-stack deployment on GitHub Actions.
 
 After the preflight passes, the guarded helper deploys only the disposable dev
 stage in dependency order:
@@ -39,23 +62,23 @@ The helper requires the pinned Serverless CLI, AWS credentials, Serverless v4
 authentication, and Linux-compatible dependency packaging. It does not deploy
 staging or production.
 
-For the approved cloud-only development path, use the manually dispatched
-GitHub Actions workflow **Deploy SportPass dev to AWS**. It runs the pinned
-CLI on Ubuntu, authenticates to AWS with GitHub OIDC, loads no secret values
-from GitHub, deploys Notifications → Payments → Core, and runs read-only health
-checks. Docker Desktop is not required on the developer laptop. See
-`infra/cloud-dev-deployment.md` for the Secrets Manager contract, GitHub
-variables and OIDC role requirements. The workflow is intentionally manual
-until the first dev run is reviewed; it does not authorize staging or
-production.
+For infrastructure, IAM, API Gateway, dependency-packaging, or multi-stack
+changes, use the manually dispatched GitHub Actions workflow **Deploy SportPass
+dev to AWS**. It runs the pinned CLI on Ubuntu, authenticates to AWS with
+GitHub OIDC, loads no secret values from GitHub, deploys Notifications →
+Payments → Core, and runs read-only health checks. Docker Desktop is not
+required on the developer laptop. See `infra/cloud-dev-deployment.md` for the
+Secrets Manager contract, GitHub variables and OIDC role requirements. The
+workflow is intentionally manual until the first dev run is reviewed; it does
+not authorize staging or production.
 
-Current scaffold: a health route, JWT-protected account-registration and
-participant-cancellation routes, and a Cognito User Pool/client with participant,
-organizer and admin groups. API Gateway performs issuer/audience validation and
-handlers repeat claim, MFA and membership checks. Queues, custom domain and
-production throttling are not provisioned. The table resources are only the
-persistence contract; the health function has no table access and the
-registration role is limited to Core `GetItem` and `TransactWriteItems`.
+Current dev definition: health, account-registration, participant-cancellation,
+event, registration, ticket, check-in, admin and integration routes, plus a
+Cognito User Pool/client with participant, organizer and admin groups. API
+Gateway performs issuer/audience validation and handlers repeat claim, MFA and
+membership checks. Queues, DLQs, streams, tables and private buckets are defined
+in the three service stacks; managed deployment state, custom-domain setup and
+production throttling still require environment verification.
 CORS is restricted to the required `SPORTPASS_ALLOWED_ORIGIN` deployment
 variable; credentials are disabled and private responses are not cacheable.
 For local frontend development, use `http://localhost:5174`; staging and
@@ -102,15 +125,15 @@ until the signed Payments result consumer confirms capture; the browser only
 opens Cashfree with the provider session token and never treats a redirect as
 payment proof.
 
-The separate `notification_service/serverless.yml` deployment is now scaffolded
+The separate `notification_service/serverless.yml` deployment is now defined
 with its own on-demand table, command/delivery/result queues, DLQs, stream
 publisher, scheduled recovery worker and scoped worker roles. Core writes
 notification intents transactionally for free confirmation, paid capture receipt,
 cancellation and refund outcomes; a Core stream publisher sends versioned
 commands to Notifications. SES and Resend are supported email adapters and Meta
-WhatsApp Cloud API is optional. No stack or provider has been deployed, and
-email identity verification, WhatsApp template approval and sandbox acceptance
-remain release gates.
+WhatsApp Cloud API is optional. Email identity verification, WhatsApp template
+approval, provider credentials and sandbox acceptance remain release gates; live
+managed state was not inspected in this local review.
 
 Confirmed registrations now create an `ISSUE_TICKET` intent. The ticket worker
 renders a signed QR/PDF, stores it in the private encrypted `TicketBucket`,

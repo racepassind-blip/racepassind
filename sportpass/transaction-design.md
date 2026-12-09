@@ -41,6 +41,18 @@ it must never release stock or validate a session by itself.
 2. Payments calls the provider outside its database transaction. On ambiguous
    timeout, query the same provider order; do not create an unrelated replacement
    charge.
+   If the checkout session is still missing, an account-owned resume request or
+   confirmation-token-protected guest resume request may append a bounded Core
+   `CREATE_PAYMENT_SESSION` job. The retry reads the canonical frozen order,
+   keeps the `payment-{orderId}` idempotency key, enforces a 15-second per-order
+   cooldown and at most five retries per ten minutes, and never releases held
+   inventory. Durable session state is `pending`, `ready`, or `failed`.
+   Each retry stores its Core outbox ID as the session attempt ID. Payments
+   emits a distinct durable failure event for each attempt while preserving
+   the original payment idempotency key. Core ignores failures for superseded
+   attempts and ready sessions, and session events cannot reopen closed orders.
+   DynamoDB request-shape tests validate numeric timestamps and typed keys
+   against the SDK model; managed concurrency and IAM remain cloud gates.
 3. Payments verifies webhook raw signature and binding; durably records receipt
    before ACK. Queue processing. Webhook receipt deduplication is distinct from
    payment-effect deduplication because providers may emit several events for one
@@ -64,40 +76,61 @@ admission, release inventory once if applicable, store cancellation reason/actor
 record any refund obligation and notification intent. Registration cancellation
 and provider refund execution remain separate states.
 
-Order money summary stores captured, refunded and refund-reserved paise. Approval
-reserves amount only if `captured - refunded - refundReserved >= requested` using
-a version-checked computed balance (DynamoDB condition expressions must be built
-with supported operands, not copied from this mathematical notation). Include
-registration/line-level caps so one entry cannot consume another's refundable share.
+Organizer-approval policies create a requested refund up to the saved refundable
+amount for organizer review. Cashfree completion is admin-only; organizer
+mark-sent is restricted to Direct UPI. Core reconciles against the approved
+amount and resolves notification intents to the configured Core table.
+Manual evidence is an admin attestation after checking SUCCESS, order and amount
+in Cashfree Dashboard; it does not independently query the provider.
 
-Commit refund ID, allocation, amount and durable submission intent in SportPass.
-Payments enforces its provider-side captured/refunded ceiling and submits using
-the same provider reference on retries. On confirmed success SportPass atomically
-decreases reserved, increases refunded and appends balanced journal entries plus
-notification intent.
-On definitive rejection release reservation once. On ambiguous timeout retain the
-reservation and reconcile; releasing it could allow a second refund.
+Order money summary stores captured, refunded and refund-reserved paise. The
+cancellation transaction reserves the requested amount only if
+`captured - refunded - refundReserved >= requested` using a version-checked
+computed balance (DynamoDB condition expressions must be built with supported
+operands, not copied from this mathematical notation). Organizer approval may
+reduce that amount; the difference is released conditionally, and rejection
+releases the full reservation. Include registration/line-level caps so one
+entry cannot consume another's refundable share.
+
+Commit refund ID, allocation, amount and a durable refund job in SportPass.
+The deployed default is manual provider execution: Core marks the job
+`manual_required`, an admin completes the refund in the Cashfree Dashboard, and
+the admin records the successful Cashfree Refund ID (with optional UTR) in
+SportPass. Payments validates the saved payment/order, amount and currency,
+claims the provider Refund ID uniquely, debits its captured refundable balance
+exactly once and emits the existing `RefundConfirmed` event. Signed provider
+webhooks remain authoritative when they arrive; pending, unknown or unbound
+evidence remains `needs_review` and never completes the product refund.
+On confirmed success SportPass atomically decreases reserved, increases refunded
+and appends balanced journal entries plus notification intent. The previous
+automatic `RequestRefund` reservation/submission path remains available only as
+an explicit future configuration with fixed provider egress; it is not the
+default startup path.
 
 The initial Core vertical slice accepts participant-owned cancellation for an
 individual registration. It reads the event's saved refund policy and frozen
-order allocation (including a snapshot of the refund policy), then one transaction revokes admission, releases held or
-confirmed inventory, records the cancellation, reserves the refundable amount in
-the order summary, and writes a `REQUEST_REFUND` outbox job. The job publisher
-sends the provider-neutral `RequestRefund` command; no Lambda or Core transaction
-calls the payment provider directly. Organizer approval and event-wide
-cancellation remain separate workflows.
+order allocation (including a snapshot of the refund policy), then one
+transaction revokes admission, releases held or confirmed inventory, records
+the cancellation, reserves the refundable amount in the order summary, and
+writes a `REQUEST_REFUND` outbox job. The job publisher holds that job in
+`manual_required` mode and does not publish `RequestRefund`. The organizer then
+reviews the participant's refund request, approves/reduces it or rejects it;
+only an approved request can reach the admin's Cashfree Dashboard step. After
+an admin records successful Dashboard evidence, Core publishes the
+provider-neutral `RecordManualRefund` command; no Lambda or Core transaction
+calls Cashfree. Event-wide cancellation remains a separate workflow.
 
 The current Payments implementation represents the provider-side ceiling as
-`refundAvailablePaise` on the payment item. `RequestRefund` atomically claims the
-command, conditionally decrements that balance, writes a `reserved` refund item,
-and writes a deterministic provider-submission outbox item. `RefundWorker` then
-calls the provider outside the transaction with the same refund ID/idempotency
-key. Confirmed or pending evidence updates the refund item and emits a result
-event; definitive failure conditionally restores the balance, marks the refund
-failed, and emits `RefundFailed`. A refund webhook without a local reservation is
-retained as `needs_review` rather than authorizing a new refund.
+`refundAvailablePaise` on the payment item. `RecordManualRefund` atomically
+claims the command and unique provider Refund ID, conditionally decrements that
+balance, writes a confirmed refund item and emits the result outbox event. It
+does not call Cashfree. Signed webhook evidence is applied through the same
+idempotent store; a webhook without a local reservation is retained as
+`needs_review` rather than authorizing a new refund. The automatic
+`RequestRefund`/`RefundWorker` path remains guarded and is only enabled by an
+explicit configuration change.
 
-Proposed states: requested → approved → submitting → pending → confirmed;
+Proposed states: requested → approved → manual_required → pending → confirmed;
 alternatives rejected, definitively-failed or needs-review. Record full/partial
 amounts and fee treatment explicitly. Manual off-platform refunds retain their
 separate classification and must not inflate platform revenue/refund totals.
@@ -163,6 +196,8 @@ supersedes earlier single-stack service ownership and platform-wide Lambda/table
 counts in this document. Payment provider state and notification delivery state
 belong to their respective services; SportPass retains product policy, inventory,
 accounting and scoped projections. Cross-service effects use durable commands,
-events and reconciliation, never a shared database transaction. This is a
-planning amendment; the separate service stacks are not implemented yet.
+events and reconciliation, never a shared database transaction. The Core,
+Payments, and Notifications service definitions and handlers now implement this
+boundary as separate Serverless stacks. Managed-environment deployment,
+permissions, and end-to-end delivery still require staging verification.
 

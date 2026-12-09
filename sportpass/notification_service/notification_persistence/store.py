@@ -256,8 +256,7 @@ class NotificationStore:
                     "GSI1PK = :gsiPk, GSI1SK = :gsiSk"
                 ),
                 ConditionExpression=(
-                    "attribute_exists(PK) AND ((#status = :queued AND availableAtEpoch <= :now) "
-                    "OR (#status = :sending AND leaseUntilEpoch <= :now))"
+                    "attribute_exists(PK) AND #status = :queued AND availableAtEpoch <= :now"
                 ),
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={
@@ -422,23 +421,63 @@ class NotificationStore:
         self._finish(claim, status=status, now_epoch=now_epoch, attempt_status=attempt_status, reason=reason, event_type=event_type)
 
     def due_jobs(self, *, now_epoch: int, limit: int = 50) -> list[str]:
-        job_ids: list[str] = []
-        for status in ("queued", "sending"):
-            response = self.client.query(
-                TableName=self.table_name,
-                IndexName="StatusDueIndex",
-                KeyConditionExpression="#pk = :pk AND #sk <= :sk",
-                ExpressionAttributeNames={"#pk": "GSI1PK", "#sk": "GSI1SK"},
-                ExpressionAttributeValues={":pk": _s(f"STATUS#{status}"), ":sk": _s(f"{now_epoch:020d}#~")},
-                Limit=limit,
+        response = self.client.query(
+            TableName=self.table_name,
+            IndexName="StatusDueIndex",
+            KeyConditionExpression="#pk = :pk AND #sk <= :sk",
+            ExpressionAttributeNames={"#pk": "GSI1PK", "#sk": "GSI1SK"},
+            ExpressionAttributeValues={":pk": _s("STATUS#queued"), ":sk": _s(f"{now_epoch:020d}#~")},
+            Limit=limit,
+        )
+        jobs = response.get("Items", []) if isinstance(response, dict) else []
+        return [
+            _text(item, "jobId")
+            for item in jobs
+            if isinstance(item, dict) and _text_optional(item, "entityType") == "NOTIFICATION_JOB"
+        ][:limit]
+
+    def expired_sending_jobs(self, *, now_epoch: int, limit: int = 50) -> list[str]:
+        """Find delivery leases that need reconciliation, never automatic resend."""
+
+        response = self.client.query(
+            TableName=self.table_name,
+            IndexName="StatusDueIndex",
+            KeyConditionExpression="#pk = :pk AND #sk <= :sk",
+            ExpressionAttributeNames={"#pk": "GSI1PK", "#sk": "GSI1SK"},
+            ExpressionAttributeValues={":pk": _s("STATUS#sending"), ":sk": _s(f"{now_epoch:020d}#~")},
+            Limit=limit,
+        )
+        jobs = response.get("Items", []) if isinstance(response, dict) else []
+        return [
+            _text(item, "jobId")
+            for item in jobs
+            if isinstance(item, dict) and _text_optional(item, "entityType") == "NOTIFICATION_JOB"
+        ][:limit]
+
+    def mark_expired_sending_unknown(self, job_id: str, *, now_epoch: int) -> bool:
+        """Stop an expired lease without making another provider call."""
+
+        item = self.get_job(job_id)
+        if item is None or _text_optional(item, "status") != "sending":
+            return False
+        lease_until = _number_optional(item, "leaseUntilEpoch")
+        if lease_until is None or lease_until > now_epoch:
+            return False
+        claim = _claim_from_item(item, job_id, _number(item, "attemptCount"))
+        try:
+            self._finish(
+                claim,
+                status="unknown",
+                now_epoch=now_epoch,
+                attempt_status="unknown",
+                reason="delivery lease expired; provider outcome requires reconciliation",
+                event_type="NotificationNeedsReview",
             )
-            jobs = response.get("Items", []) if isinstance(response, dict) else []
-            job_ids.extend(
-                _text(item, "jobId")
-                for item in jobs
-                if isinstance(item, dict) and _text_optional(item, "entityType") == "NOTIFICATION_JOB"
-            )
-        return job_ids[:limit]
+        except Exception as error:
+            if not _is_transaction_conditional_failure(error):
+                raise
+            return False
+        return True
 
     def _finish(self, claim: JobClaim, *, status: str, now_epoch: int, attempt_status: str, event_type: str, provider_message_id: str | None = None, reason: str | None = None) -> None:
         event_id = f"{claim.job_id}-{claim.attempt_number:06d}-{event_type}"

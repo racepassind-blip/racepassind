@@ -375,6 +375,19 @@ adapter, frontend config, selector entry, and contract/regression tests.
   retained in bounded diagnostics; `ip_not_whitelisted` is a retryable
   deployment-configuration block and must not release a reserved refund balance.
   Never mark a payment successful from browser state alone.
+- Registration checkout sessions have durable `pending`, `ready`, and `failed`
+  states separate from captured-payment state. Account and guest status reads
+  expose the session state; the authenticated resume endpoint and the
+  confirmation-token-protected guest resume endpoint may requeue the original
+  Core payment job after a 15-second per-order cooldown, capped at five manual
+  retries per ten minutes. Requeue reconstruction uses the canonical frozen
+  order amount and stable payment idempotency key, so it cannot create a second
+  payment order. Permanent provider/configuration errors publish a sanitized
+  session-failed event; they do not release inventory or imply a failed capture.
+  Failure events are deduplicated per session attempt, with the Core job ID
+  carried across the service boundary. Old failures cannot overwrite a ready
+  session or a newer retry. Malformed or inaccessible secret configuration is
+  a configuration failure; transient secret-service outages remain retryable.
 - Payment amounts are integer paise with INR currency at the domain boundary.
   Preserve exact amount, order, provider account/environment, and payment ID
   bindings across checkout, reconciliation, and refunds.

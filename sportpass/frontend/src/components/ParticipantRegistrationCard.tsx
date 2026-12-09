@@ -110,6 +110,8 @@ function refundStatusLabel(status: string) {
   const map: Record<string, { label: string; color: string }> = {
     REQUESTED: { label: "Refund requested", color: "text-amber-700" },
     APPROVED: { label: "Refund approved", color: "text-blue-700" },
+    PROCESSING: { label: "Refund processing", color: "text-purple-700" },
+    NEEDS_REVIEW: { label: "Refund needs review", color: "text-amber-700" },
     REJECTED: { label: "Refund declined", color: "text-red-700" },
     REFUND_SENT: { label: "Refund sent", color: "text-purple-700" },
     REFUNDED: { label: "Refund confirmed", color: "text-green-700" },
@@ -143,7 +145,15 @@ export function ParticipantRegistrationCard({
   const resumePayment = async () => {
     setResuming(true);
     try {
-      const saved = await apiRequest<{ confirmationToken: string; [key: string]: unknown }>(`/registrations/${registration.id}/resume`, { method: "POST" });
+      const saved = await apiRequest<{ confirmationToken?: string; retryState?: string; retryAfterSeconds?: number; [key: string]: unknown }>(`/registrations/${registration.id}/resume`, { method: "POST" });
+      if (!saved.confirmationToken) {
+        const wait = Math.max(1, saved.retryAfterSeconds ?? 15);
+        toast(saved.retryState === "limited"
+          ? "Your registration is saved. Please wait before retrying the payment session."
+          : `Your registration is saved. The payment session will be retried in about ${wait} seconds; do not register again.`);
+        void queryClient.invalidateQueries({ queryKey: participantRegistrationsQueryKey });
+        return;
+      }
       sessionStorage.setItem(`sportpass_cashfree_checkout_${registration.event.id}`, JSON.stringify(saved));
       // `resume` rotates the bearer token. Keep the newly issued token in the
       // address bar too, so Cashfree's return URL and a page refresh continue

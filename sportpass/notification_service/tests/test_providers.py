@@ -10,7 +10,7 @@ import pytest
 
 from notification_service.notification_domain.templates import RenderedEmail
 from notification_service.notification_domain.templates import EmailAttachment
-from notification_service.handlers.delivery import _load_attachments
+from notification_service.handlers.delivery import _load_attachments, _provider_idempotency_key
 from notification_service.notification_providers import email as email_providers
 from notification_service.notification_providers.email import ResendEmailProvider, SesEmailProvider
 from notification_service.notification_domain.errors import ProviderDeliveryError
@@ -118,6 +118,13 @@ def test_resend_uses_v1_api_key_and_separate_from_address(monkeypatch):
     assert payload["attachments"][0]["filename"] == "sportpass-reg-1.pdf"
     assert base64.b64decode(payload["attachments"][0]["content"]) == b"%PDF-1.7 ticket"
     assert request.get_header("Authorization") == "Bearer re_1234567890"
+
+
+def test_provider_idempotency_key_does_not_change_between_retries():
+    first = _provider_idempotency_key("notif-job-1", "ses")
+    retry = _provider_idempotency_key("notif-job-1", "ses")
+
+    assert first == retry == "notif-job-1:ses"
 
 
 def test_ticket_attachment_is_loaded_only_from_the_configured_private_bucket(monkeypatch):

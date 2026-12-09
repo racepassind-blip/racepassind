@@ -11,6 +11,7 @@ from .errors import InvalidPaymentCommand
 
 class PaymentEventType(StrEnum):
     PAYMENT_SESSION_READY = "PaymentSessionReady"
+    PAYMENT_SESSION_FAILED = "PaymentSessionFailed"
     PAYMENT_CAPTURED = "PaymentCaptured"
     PAYMENT_FAILED = "PaymentFailed"
     REFUND_CONFIRMED = "RefundConfirmed"
@@ -127,6 +128,40 @@ class RequestRefundCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordManualRefundCommand:
+    """Record a successful provider refund initiated outside the API."""
+
+    payment_id: str
+    product_order_id: str
+    refund_id: str
+    amount_paise: int
+    currency: str
+    provider_refund_id: str
+    idempotency_key: str
+    payload_digest: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        for name in (
+            "payment_id",
+            "product_order_id",
+            "refund_id",
+            "currency",
+            "provider_refund_id",
+            "idempotency_key",
+            "payload_digest",
+            "reason",
+        ):
+            _require_text(name, getattr(self, name), 1, 512)
+        if not isinstance(self.amount_paise, int) or isinstance(self.amount_paise, bool) or self.amount_paise < 1:
+            raise InvalidPaymentCommand("amount_paise must be a positive integer")
+        if self.currency != "INR":
+            raise InvalidPaymentCommand("only INR refunds are enabled")
+        if not 16 <= len(self.idempotency_key) <= 128:
+            raise InvalidPaymentCommand("idempotency_key must contain 16 to 128 characters")
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentEvent:
     event_type: PaymentEventType
     payment_id: str
@@ -138,6 +173,8 @@ class PaymentEvent:
     merchant_account_id: str
     provider_environment: str
     provider_payment_id: str | None = None
+    failure_code: str | None = None
+    attempt_id: str | None = None
 
 
 def _require_text(name: str, value: str, minimum: int, maximum: int) -> None:

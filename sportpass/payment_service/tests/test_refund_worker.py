@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_persistence.dynamodb_store import StoredRefund
+from payment_service.payment_providers.cashfree import CashfreeIPNotWhitelistedError
 from payment_service.payment_worker import RefundJob, RefundWorker
 
 
@@ -92,6 +93,14 @@ class PermanentProvider(FakeProvider):
         raise ProviderPermanentError("refund is not eligible")
 
 
+class IPBlockedProvider(FakeProvider):
+    def create_refund(self, payment, *, refund_id, amount_paise, idempotency_key):
+        raise CashfreeIPNotWhitelistedError(
+            status_code=403,
+            provider_message="current ip is 203.0.113.10",
+        )
+
+
 def _job() -> RefundJob:
     return RefundJob("payment-1", "refund-1", 5_000, "refund-key-123456")
 
@@ -115,6 +124,16 @@ def test_refund_worker_releases_reservation_on_permanent_provider_failure() -> N
     assert result.status == "failed"
     assert store.failed[0][:2] == ("payment-1", "refund-1")
     assert store.refund.status == "failed"
+
+
+def test_refund_worker_retains_reservation_for_ip_allowlist_block() -> None:
+    store = FakeStore()
+
+    result = RefundWorker(store, IPBlockedProvider()).process(_job())
+
+    assert result.status == "retry"
+    assert store.failed == []
+    assert store.refund.status == "reserved"
 
 
 def test_refund_worker_does_not_call_provider_for_completed_refund() -> None:

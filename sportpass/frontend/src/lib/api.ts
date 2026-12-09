@@ -3,10 +3,13 @@ export { API_BASE };
 
 const API_REQUEST_TIMEOUT_MS = 15_000;
 
-export type ApiRequestOptions = RequestInit & { timeoutMs?: number };
+export type ApiCacheClass = "public" | "private" | "mutation";
+
+export type ApiRequestOptions = RequestInit & { timeoutMs?: number; cacheClass?: ApiCacheClass };
 
 let unauthorizedHandler: (() => void) | null = null;
 let authTokenProvider: (() => Promise<string | null>) | null = null;
+let authRefreshProvider: (() => Promise<string | null>) | null = null;
 let activeApiRequests = 0;
 const apiLoadingListeners = new Set<() => void>();
 
@@ -41,6 +44,7 @@ export class ApiError extends Error {
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void { unauthorizedHandler = handler; }
 export function setAuthTokenProvider(provider: (() => Promise<string | null>) | null): void { authTokenProvider = provider; }
+export function setAuthRefreshProvider(provider: (() => Promise<string | null>) | null): void { authRefreshProvider = provider; }
 // Kept as a compatibility export for the V1 confirmation page. V2 authenticates
 // with Cognito bearer tokens and does not use the legacy CSRF cookie contract.
 export async function resolveCsrfToken(): Promise<null> { return null; }
@@ -70,21 +74,30 @@ function errorMessage(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function executeRequest(path: string, options: RequestInit): Promise<Response> {
+async function executeRequest(path: string, options: RequestInit, cacheClass: ApiCacheClass = "private"): Promise<Response> {
   const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers);
   const isFormData = options.body instanceof FormData;
   if (options.body && !isFormData && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (!headers.has("X-Request-ID")) headers.set("X-Request-ID", crypto.randomUUID());
-  if (authTokenProvider && !headers.has("Authorization")) {
+  // A public projection must not vary by a bearer token. Private and mutation
+  // requests stay no-store even when a caller forgets to set a cache class.
+  if (cacheClass !== "public" && authTokenProvider && !headers.has("Authorization")) {
     const token = await authTokenProvider();
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }
-  return fetch(`${API_BASE}${path}`, { ...options, cache: "no-store", credentials: "omit", headers, method });
+  return fetch(`${API_BASE}${path}`, {
+    ...options,
+    cache: cacheClass === "public" ? "default" : "no-store",
+    credentials: "omit",
+    headers,
+    method,
+  });
 }
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { timeoutMs: timeoutOverride, ...requestOptions } = options;
+  const { timeoutMs: timeoutOverride, cacheClass = "private", ...requestOptions } = options;
+  const hasExplicitAuthorization = new Headers(requestOptions.headers).has("Authorization");
   const requestController = new AbortController();
   const externalSignal = options.signal;
   const forwardAbort = () => requestController.abort();
@@ -95,8 +108,19 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const timeoutId = setTimeout(() => requestController.abort(), timeoutOverride ?? API_REQUEST_TIMEOUT_MS);
   beginApiRequest();
   try {
-    const response = await executeRequest(path, { ...requestOptions, signal: requestController.signal });
-    const body = await readResponseBody(response);
+    let response = await executeRequest(path, { ...requestOptions, signal: requestController.signal }, cacheClass);
+    let body = await readResponseBody(response);
+    // Cognito tokens are short-lived. If a request races token expiry,
+    // refresh the session once and replay the request before treating the
+    // response as a logged-out session. JSON/FormData requests are replayable;
+    // callers that provide their own Authorization header remain untouched.
+    if (response.status === 401 && !hasExplicitAuthorization && authRefreshProvider) {
+      const refreshedToken = await authRefreshProvider();
+      if (refreshedToken) {
+        response = await executeRequest(path, { ...requestOptions, signal: requestController.signal }, cacheClass);
+        body = await readResponseBody(response);
+      }
+    }
     if (response.status === 401) unauthorizedHandler?.();
     if (!response.ok) {
       const requestId = response.headers.get("X-Request-ID");

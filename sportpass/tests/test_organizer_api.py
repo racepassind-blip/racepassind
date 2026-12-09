@@ -10,6 +10,7 @@ from backend.api.organizer import (
     _domain_error,
     _notification_action,
     _safe_error_metadata,
+    _update_refund_state,
 )
 from backend.domain.errors import RegistrationUnavailable
 
@@ -165,3 +166,26 @@ def test_resend_email_rejects_unconfirmed_registration(monkeypatch):
         )
 
     assert client.transactions == []
+
+
+def test_refund_review_can_promote_webhook_needs_review_and_releases_difference():
+    client = _NotificationClient()
+    _update_refund_state(
+        client,
+        "sportpass-dev-core",
+        {"PK": "ORG#org-1#ORDER#order-1", "SK": "REFUND#refund-1"},
+        {"PK": "ORG#org-1#ORDER#order-1", "SK": "META"},
+        next_status="approved",
+        amount_paise=800,
+        requested_amount_paise=1000,
+        comments="Approved partial refund",
+        now=1_700_000_000,
+        actor_id="organizer-1",
+    )
+
+    refund_update = client.transactions[0]["TransactItems"][0]["Update"]
+    assert ":needsReview" in refund_update["ExpressionAttributeValues"]
+    assert ":needsReview" in refund_update["ConditionExpression"]
+    order_update = client.transactions[0]["TransactItems"][1]["Update"]
+    assert "refundReservedPaise = refundReservedPaise - :release" in order_update["UpdateExpression"]
+    assert order_update["ExpressionAttributeValues"][":release"] == {"N": "200"}

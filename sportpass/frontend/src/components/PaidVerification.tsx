@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, BadgeCheck, Ban, CheckCircle2, Clock, FileCheck2, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowRight, BadgeCheck, Ban, CheckCircle2, CircleAlert, Clock, FileCheck2, ShieldCheck, XCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -46,6 +46,7 @@ interface PaidVerificationProps {
   organizationId: string;
   organizationName?: string;
   onStatusChange?: (status: string) => void;
+  onStatusDetailsChange?: (details: { status: string; rejectionReason: string | null; suspensionReason: string | null; submittedAt: string | null }) => void;
 }
 
 const PAN_PATTERN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -82,7 +83,7 @@ const emptyForm = {
   payeeName: "",
 };
 
-const PaidVerification = ({ organizationId, organizationName = "Your organization", onStatusChange }: PaidVerificationProps) => {
+const PaidVerification = ({ organizationId, organizationName = "Your organization", onStatusChange, onStatusDetailsChange }: PaidVerificationProps) => {
   const queryClient = useQueryClient();
   const [verification, setVerification] = useState<PaidVerification | null>(null);
   const [loading, setLoading] = useState(true);
@@ -111,6 +112,7 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
       // returns an object instead of the documented document array.
       setDocuments(Array.isArray(uploadedDocuments) ? uploadedDocuments : []);
       onStatusChange?.(data.paidVerificationStatus);
+      onStatusDetailsChange?.({ status: data.paidVerificationStatus, rejectionReason: data.rejectionReason ?? null, suspensionReason: data.suspensionReason ?? null, submittedAt: data.submittedAt ?? null });
       setForm({
         panNumber: data.panNumber ?? "",
         nameAsPerPan: data.nameAsPerPan ?? "",
@@ -129,6 +131,7 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
       });
     } catch (loadError) {
       onStatusChange?.("UNAVAILABLE");
+      onStatusDetailsChange?.({ status: "UNAVAILABLE", rejectionReason: null, suspensionReason: null, submittedAt: null });
       setError(loadError instanceof Error ? loadError.message : "Could not load verification status.");
     } finally {
       setLoading(false);
@@ -268,14 +271,21 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
   const meta = STATUS_META[status];
   const StatusIcon = meta.icon;
   const isEditable = status === "NOT_SUBMITTED" || status === "REJECTED" || status === "SUSPENDED";
+  const headerDescription = status === "REJECTED"
+    ? "Action needed: update the requested details below and resubmit for review."
+    : status === "SUSPENDED"
+      ? "Action needed: resolve the payment access issue below before collecting paid registrations."
+      : status === "UNDER_REVIEW"
+        ? "Your submission is with SportPass for review. No further action is needed right now."
+        : "Set up only when you want to collect paid registrations. Free events can be published without it.";
 
   return (
-    <Card id="paid-verification">
+    <Card id="paid-verification" className={status === "REJECTED" || status === "SUSPENDED" ? "border-2 border-destructive/40" : status === "UNDER_REVIEW" ? "border-amber-300" : undefined}>
       <CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <CardTitle className="flex items-center gap-2"><FileCheck2 className="h-5 w-5 text-primary" /> Payment access</CardTitle>
-            <CardDescription>Set up only when you want to collect paid registrations. Free events can be published without it.</CardDescription>
+            <CardDescription>{headerDescription}</CardDescription>
           </div>
           <Badge variant="outline" className={`w-fit gap-1.5 ${meta.className}`}><StatusIcon className="h-3.5 w-3.5" /> {meta.label}</Badge>
         </div>
@@ -316,18 +326,20 @@ const PaidVerification = ({ organizationId, organizationName = "Your organizatio
         )}
 
         {status === "REJECTED" && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-            <p className="font-semibold">Your verification was rejected.</p>
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+            <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" />
+            <div><p className="font-semibold">Action needed: your verification was rejected.</p>
             {verification?.rejectionReason && <p className="mt-1">Reason: {verification.rejectionReason}</p>}
-            <p className="mt-1">Update the details below and resubmit.</p>
+            <p className="mt-1">Update the details below and resubmit. Paid registrations remain unavailable until approval.</p></div>
           </div>
         )}
 
         {status === "SUSPENDED" && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-            <p className="font-semibold">Paid registration access is suspended.</p>
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+            <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" />
+            <div><p className="font-semibold">Action needed: paid registration access is suspended.</p>
             {verification?.suspensionReason && <p className="mt-1">Reason: {verification.suspensionReason}</p>}
-            <p className="mt-1">Review the reason, update your details below and resubmit for admin review. Paid registrations remain blocked until approval. Contact SportPass support if you need help.</p>
+            <p className="mt-1">Review the reason, update your details below and resubmit for admin review. Paid registrations remain blocked until approval. Contact SportPass support if you need help.</p></div>
           </div>
         )}
 

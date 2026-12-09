@@ -48,6 +48,7 @@ interface RefundRecord {
   organizerComments: string | null;
   status: string;
   refundUtr: string | null;
+  organizerDecision?: string | null;
   providerRefundId?: string | null;
   providerRefundStatus?: string | null;
   requestedAt: string;
@@ -68,8 +69,9 @@ interface EventOption {
 const STATUS_LABELS: Record<string, string> = {
   REQUESTED: "Requested",
   APPROVED: "Approved",
-  REJECTED: "Rejected",
+  NEEDS_REVIEW: "Needs review",
   PROCESSING: "Processing",
+  REJECTED: "Rejected",
   REFUND_SENT: "Refund sent",
   REFUNDED: "Refunded",
   FAILED: "Failed",
@@ -80,6 +82,8 @@ function statusBadge(status: string) {
   const variants: Record<string, string> = {
     REQUESTED: "bg-amber-100 text-amber-800 border-amber-200",
     APPROVED: "bg-blue-100 text-blue-800 border-blue-200",
+    NEEDS_REVIEW: "bg-amber-100 text-amber-800 border-amber-200",
+    PROCESSING: "bg-purple-100 text-purple-800 border-purple-200",
     REJECTED: "bg-red-100 text-red-800 border-red-200",
     REFUND_SENT: "bg-purple-100 text-purple-800 border-purple-200",
     REFUNDED: "bg-green-100 text-green-800 border-green-200",
@@ -219,7 +223,7 @@ function CreateRefundModal({
             participant_comments: notes.trim() || null,
           }),
         });
-        toast.success("Cashfree refund request created. Admin can now issue the provider refund.");
+        toast.success("Cashfree refund request created. An admin will complete it in Cashfree Dashboard.");
         onDone(created);
         return;
       }

@@ -101,4 +101,13 @@ class ProviderTemporaryError(Exception):
 
 
 class ProviderPermanentError(Exception):
-    """The provider rejected the request without an automatic retry."""
+    """The provider rejected the request without an automatic retry.
+
+    ``code`` is deliberately a small, sanitized vocabulary.  It is safe to
+    persist and send back across the product boundary; the exception message
+    remains an operator diagnostic only.
+    """
+
+    def __init__(self, message: str, *, code: str = "provider_rejected") -> None:
+        super().__init__(message)
+        self.code = code

@@ -52,6 +52,20 @@ BASE_URLS = {
 }
 DEFAULT_API_VERSION = "2026-01-01"
 _ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,45}$")
+IP_NOT_WHITELISTED = "ip_not_whitelisted"
+
+
+class CashfreeIPNotWhitelistedError(ProviderTemporaryError):
+    """Cashfree rejected the call because deployment egress is not allowlisted."""
+
+    def __init__(self, *, status_code: int, provider_message: str | None = None) -> None:
+        self.status_code = status_code
+        self.provider_code = IP_NOT_WHITELISTED
+        self.provider_message = provider_message
+        super().__init__(
+            "Cashfree server IP is not whitelisted; configure the payment "
+            "worker's public IPv4 address and retry."
+        )
 
 
 class CashfreeProvider:
@@ -71,11 +85,11 @@ class CashfreeProvider:
         self.webhook_url = values.get("CASHFREE_WEBHOOK_URL", "").strip()
         self._opener = opener
         if self.environment not in BASE_URLS:
-            raise ProviderPermanentError("Cashfree environment must be sandbox or production")
+            raise ProviderPermanentError("Cashfree environment must be sandbox or production", code="provider_configuration")
         if not self.client_id or not self.client_secret:
-            raise ProviderPermanentError("Cashfree credentials are not configured")
+            raise ProviderPermanentError("Cashfree credentials are not configured", code="provider_configuration")
         if not self.api_version:
-            raise ProviderPermanentError("Cashfree API version is not configured")
+            raise ProviderPermanentError("Cashfree API version is not configured", code="provider_configuration")
 
     def create_checkout(
         self,
@@ -317,9 +331,11 @@ class CashfreeProvider:
                 raw = response.read()
                 status = response.status
         except HTTPError as error:
-            if error.code == 429 or error.code >= 500:
-                raise ProviderTemporaryError("Cashfree request is retryable") from error
-            raise ProviderPermanentError("Cashfree rejected the request") from error
+            try:
+                raw = error.read()
+            except OSError:
+                raw = b""
+            _raise_cashfree_http_error(error.code, raw)
         except (OSError, URLError, TimeoutError) as error:
             raise ProviderTemporaryError("Cashfree request could not be completed") from error
         try:
@@ -329,10 +345,42 @@ class CashfreeProvider:
                 raise ProviderTemporaryError("Cashfree returned an invalid response") from error
             raise ProviderPermanentError("Cashfree returned an invalid response") from error
         if status >= 400:
-            if status == 429 or status >= 500:
-                raise ProviderTemporaryError("Cashfree request is retryable")
-            raise ProviderPermanentError("Cashfree rejected the request")
+            _raise_cashfree_http_error(status, raw)
         return decoded
+
+
+def _raise_cashfree_http_error(status: int, raw: bytes) -> None:
+    """Raise a typed, bounded provider error from an HTTP failure body."""
+    provider_code, provider_message = _provider_error_details(raw)
+    detail = f"Cashfree request failed ({status})"
+    if provider_code:
+        detail += f" [{provider_code}]"
+    if provider_code == IP_NOT_WHITELISTED:
+        raise CashfreeIPNotWhitelistedError(
+            status_code=status,
+            provider_message=provider_message,
+        )
+    if status == 429 or status >= 500:
+        raise ProviderTemporaryError(detail)
+    raise ProviderPermanentError(
+        detail,
+        code="provider_configuration" if status in {401, 403, 404} else "provider_rejected",
+    )
+
+
+def _provider_error_details(raw: bytes) -> tuple[str | None, str | None]:
+    """Extract bounded Cashfree error metadata without retaining the raw body."""
+    try:
+        body = json.loads(raw)
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+    raw_code = body.get("code") or body.get("error_code")
+    raw_message = body.get("message")
+    code = raw_code.strip()[:80] if isinstance(raw_code, str) and raw_code.strip() else None
+    message = raw_message[:512] if isinstance(raw_message, str) and raw_message else None
+    return code, message
 
 
 def _order_id(payment: PaymentAggregate) -> str:

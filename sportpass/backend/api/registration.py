@@ -24,7 +24,8 @@ from backend.persistence.keys import event_lookup_key, event_meta_key, order_met
 from backend.persistence.cancellation_service import canonical_cancellation_digest, cancel_registration
 from backend.persistence.registration_status_service import get_registration_status
 from backend.persistence.waitlist_service import join_waitlist, resolve_offer
-from backend.persistence.guest_registration_service import claim_guest_registration, get_guest_status, guest_owner_id
+from backend.persistence.guest_registration_service import claim_guest_registration, get_guest_records, get_guest_status, guest_owner_id
+from backend.persistence.payment_session_service import queue_payment_session_retry
 from backend.secrets import ticket_signing_secret
 
 
@@ -132,6 +133,47 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(200, status, request_id)
 
+        if route == "POST /guest/registrations/{registrationId}/resume":
+            import boto3
+
+            body = _json_body(event)
+            if set(body) != {"confirmationToken"}:
+                raise ValueError("body must contain only confirmationToken")
+            client = boto3.client("dynamodb")
+            table = _required_environment("CORE_TABLE_NAME")
+            registration_id = _path_value(event, "registrationId")
+            token = _bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200)
+            lookup, _, _ = get_guest_records(
+                client,
+                core_table_name=table,
+                registration_id=registration_id,
+                confirmation_token=token,
+            )
+            guest_owner = _optional_text(lookup, "participantId")
+            if guest_owner is None:
+                raise RegistrationUnavailable("registration is not available")
+            status = get_guest_status(
+                client,
+                core_table_name=table,
+                registration_id=registration_id,
+                confirmation_token=token,
+            )
+            if status.get("checkoutToken"):
+                return _response(200, {**status, "retryState": "ready", "retryQueued": False}, request_id)
+            retry = queue_payment_session_retry(
+                client,
+                core_table_name=table,
+                registration_id=registration_id,
+                owner_type="guest",
+                owner_id=guest_owner,
+            )
+            if retry.get("retryState") == "terminal":
+                raise RegistrationUnavailable("payment session cannot be resumed")
+            status = get_guest_status(
+                client, core_table_name=table, registration_id=registration_id, confirmation_token=token,
+            )
+            return _response(200, {**status, **retry}, request_id)
+
         if route == "POST /guest/registrations/{registrationId}/ticket":
             import boto3
 
@@ -219,7 +261,22 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             token = status.get("checkoutToken")
             if not isinstance(token, str) or not token:
-                raise RegistrationUnavailable("payment session is not ready yet")
+                retry = queue_payment_session_retry(
+                    boto3.client("dynamodb"),
+                    core_table_name=_required_environment("CORE_TABLE_NAME"),
+                    registration_id=_path_value(event, "registrationId"),
+                    owner_type="account",
+                    owner_id=caller_id,
+                )
+                if retry.get("retryState") == "terminal":
+                    raise RegistrationUnavailable("payment session cannot be resumed")
+                status = get_registration_status(
+                    boto3.client("dynamodb"),
+                    core_table_name=_required_environment("CORE_TABLE_NAME"),
+                    caller_id=caller_id,
+                    registration_id=_path_value(event, "registrationId"),
+                )
+                return _response(200, {**status, **retry}, request_id)
             return _response(200, {**status, "confirmationToken": token, "v2RegistrationId": status["registrationId"]}, request_id)
         if route == "POST /registrations/{registrationId}/refund-request":
             body = _json_body(event)
@@ -570,6 +627,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /guest/events/{eventId}/registrations"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/status"):
         return "POST /guest/registrations/{registrationId}/status"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/resume"):
+        return "POST /guest/registrations/{registrationId}/resume"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/ticket"):
         return "POST /guest/registrations/{registrationId}/ticket"
     if method == "POST" and isinstance(path, str) and path.startswith("/public/tickets/") and path.endswith("/access"):

@@ -1,0 +1,131 @@
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { ComponentType } from "react";
+import { apiRequest } from "@/lib/api";
+import { launchCashfree } from "@/lib/cashfree";
+
+const location = vi.hoisted(() => ({ search: "" }));
+const event = vi.hoisted(() => ({ id: "event", title: "Race", date: "2027-10-10", tiers: [], paymentCollectionMethod: "CASHFREE_MANAGED", registrationStatus: "closed" }));
+vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
+vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: location.search }), useNavigate: () => vi.fn() }));
+vi.mock("@/hooks/useEvents", () => ({ useEvent: () => ({ data: event, isLoading: false, isError: false }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null, isParticipant: false, isInitialized: true }) }));
+vi.mock("@/lib/api", () => ({ apiRequest: vi.fn() }));
+vi.mock("@/lib/cashfree", () => ({ launchCashfree: vi.fn() }));
+vi.mock("@/lib/scroll", () => ({ scrollToTop: vi.fn() }));
+
+let Checkout: ComponentType;
+const pending = { registrationId: "registration-1", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "pending" };
+const ready = { ...pending, paymentSessionStatus: "ready", checkoutToken: "session-1", paymentProviderEnvironment: "sandbox" };
+
+beforeAll(async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "https://api.example");
+  Checkout = (await import("@/pages/Checkout")).default;
+});
+afterAll(() => vi.unstubAllEnvs());
+beforeEach(() => {
+  vi.useFakeTimers();
+  location.search = "";
+  sessionStorage.clear();
+  vi.mocked(apiRequest).mockReset().mockResolvedValue(pending);
+  vi.mocked(launchCashfree).mockReset().mockResolvedValue({});
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+function save(guest = false) {
+  const child = { registrationReference: "REG-1", confirmationToken: guest ? "guest-secret" : "", v2RegistrationId: "registration-1", v2RegistrationMode: guest ? "guest" : "account", amountPaise: 2000, status: "awaiting_payment", paymentStatus: "pending", event: { id: "event", name: "Race", date: "2027-10-10", location: "Mysuru" }, paymentSettings: null, paymentCollectionMethod: "CASHFREE_MANAGED" };
+  sessionStorage.setItem("sportpass_cashfree_checkout_event", JSON.stringify({ ...child, registrations: [child] }));
+}
+async function tick(ms = 2000) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
+async function click(name: string) { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); }
+
+it.each([false, true])("polls the correct account/guest endpoint and launches only once (guest=%s)", async (guest) => {
+  save(guest);
+  vi.mocked(apiRequest).mockResolvedValueOnce(pending).mockResolvedValue(ready);
+  render(<Checkout />);
+  await tick();
+  expect(apiRequest).toHaveBeenCalledWith(guest ? "/guest/registrations/registration-1/status" : "/registrations/registration-1", ...(guest ? [{ method: "POST", body: JSON.stringify({ confirmationToken: "guest-secret" }) }] : []));
+  await tick(5000);
+  expect(launchCashfree).toHaveBeenCalledWith("session-1", "sandbox");
+  await tick(30000);
+  expect(launchCashfree).toHaveBeenCalledTimes(1);
+});
+
+it("allows a manual retry after Cashfree returns without redirect or error", async () => {
+  save();
+  vi.mocked(apiRequest).mockResolvedValue(ready);
+  render(<Checkout />);
+  await tick();
+  expect(launchCashfree).toHaveBeenCalledTimes(1);
+  await click("Pay online");
+  expect(launchCashfree).toHaveBeenCalledTimes(2);
+  await tick(20000);
+  expect(launchCashfree).toHaveBeenCalledTimes(2);
+});
+
+it("blocks overlapping automatic/manual launches while the SDK is unresolved", async () => {
+  save();
+  vi.mocked(apiRequest).mockResolvedValue(ready);
+  let finish!: (value: object) => void;
+  vi.mocked(launchCashfree).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  render(<Checkout />);
+  await tick();
+  await click("Pay online");
+  expect(launchCashfree).toHaveBeenCalledTimes(1);
+  await act(async () => finish({}));
+});
+
+it.each([false, true])("resumes a failed session and restarts bounded polling (guest=%s)", async (guest) => {
+  save(guest);
+  vi.mocked(apiRequest).mockResolvedValue({ ...pending, paymentSessionStatus: "failed" });
+  render(<Checkout />);
+  await tick();
+  vi.mocked(apiRequest).mockImplementation(async (path) => path.endsWith("/resume") ? { ...pending, retryQueued: true, retryState: "queued", retryAfterSeconds: 15 } : { ...pending, paymentSessionStatus: "failed" });
+  await click("Retry payment session");
+  expect(apiRequest).toHaveBeenCalledWith(guest ? "/guest/registrations/registration-1/resume" : "/registrations/registration-1/resume", { method: "POST", ...(guest ? { body: JSON.stringify({ confirmationToken: "guest-secret" }) } : {}) });
+  vi.mocked(apiRequest).mockResolvedValue(ready);
+  await tick();
+  expect(launchCashfree).toHaveBeenCalledTimes(1);
+});
+
+it("stops after twelve pending checks and can restart through manual resume", async () => {
+  save();
+  render(<Checkout />);
+  await tick(120000);
+  expect(apiRequest).toHaveBeenCalledTimes(12);
+  expect(screen.getByText(/Automatic checks have paused/)).toBeInTheDocument();
+  await click("Check payment session");
+  const count = vi.mocked(apiRequest).mock.calls.length;
+  await tick();
+  expect(apiRequest).toHaveBeenCalledTimes(count + 1);
+});
+
+it("verifies a V2 account return without a guest token and never auto-relaunches", async () => {
+  save();
+  location.search = "?cashfree_return=1";
+  vi.mocked(apiRequest).mockResolvedValue(ready);
+  render(<Checkout />);
+  await tick(15000);
+  expect(apiRequest).toHaveBeenCalledWith("/registrations/registration-1");
+  expect(launchCashfree).not.toHaveBeenCalled();
+  expect(screen.queryByText("We could not restore this checkout")).not.toBeInTheDocument();
+});
+
+it.each(["captured", "needs_review", "refunded"])("stops polling and never launches for %s", async (paymentStatus) => {
+  save();
+  vi.mocked(apiRequest).mockResolvedValue({ ...ready, paymentStatus });
+  render(<Checkout />);
+  await tick(60000);
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+  expect(launchCashfree).not.toHaveBeenCalled();
+});
+
+it("stops requests after unmount", async () => {
+  save();
+  const view = render(<Checkout />);
+  await tick();
+  view.unmount();
+  await tick(60000);
+  expect(apiRequest).toHaveBeenCalledTimes(1);
+});

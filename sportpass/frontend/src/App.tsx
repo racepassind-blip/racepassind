@@ -50,6 +50,7 @@ import AdminOrganizers from "./pages/AdminOrganizers";
 import AdminOrganizationEvents from "./pages/AdminOrganizationEvents";
 import AdminOrganizerDetail from "./pages/AdminOrganizerDetail";
 import AdminCommunication from "./pages/AdminCommunication";
+import AdminNotificationReview from "./pages/AdminNotificationReview";
 import AdminWhatsAppUsage from "./pages/AdminWhatsAppUsage";
 import AdminPayments from "./pages/AdminPayments";
 import AdminMfaSetup from "./pages/AdminMfaSetup";
@@ -81,7 +82,7 @@ import FFSOrganizerDashboard from "./pages/FFSOrganizerDashboard";
 import WorkflowOrganizer from "./pages/WorkflowOrganizer";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { ThemeProvider } from "./components/theme-provider";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 
 function WorkflowAuthGate({ role, children }: { role: "participant" | "organizer"; children: ReactNode }) {
   const location = useLocation();
@@ -97,7 +98,19 @@ function WorkflowEventManager() {
   return <FFSOrganizerDashboard key={eventId} />;
 }
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 15_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: (failureCount, error) => {
+        if (failureCount >= 2) return false;
+        return !(error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429);
+      },
+    },
+  },
+});
 
 function MarketingAttribution() {
   useEffect(() => {
@@ -256,6 +269,7 @@ const App = () => (
             <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/observability" element={<ProtectedRoute allowedRoles={["admin"]}><AdminObservability /></ProtectedRoute>} />
             <Route path="/admin/communication" element={<ProtectedRoute allowedRoles={["admin"]}><AdminCommunication /></ProtectedRoute>} />
+            <Route path="/admin/notifications" element={<ProtectedRoute allowedRoles={["admin"]}><AdminNotificationReview /></ProtectedRoute>} />
             <Route path="/admin/whatsapp" element={<ProtectedRoute allowedRoles={["admin"]}><AdminWhatsAppUsage /></ProtectedRoute>} />
             <Route path="/admin/privacy-requests" element={<ProtectedRoute allowedRoles={["admin"]}><AdminPrivacyRequests /></ProtectedRoute>} />
             <Route path="/admin/events" element={<ProtectedRoute allowedRoles={["admin"]}><AdminEventRecovery /></ProtectedRoute>} />

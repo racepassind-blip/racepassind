@@ -11,6 +11,9 @@ def test_v2_communication_routes_are_explicitly_registered():
         "method: PUT\n          path: /admin/communication/provider-credentials",
         "method: POST\n          path: /admin/communication/test-email",
         "method: POST\n          path: /admin/communication/test-whatsapp",
+        "method: GET\n          path: /admin/notifications/unknown",
+        "method: POST\n          path: /admin/notifications/{outboxId}/retry",
+        "method: POST\n          path: /admin/notifications/{outboxId}/reconcile",
     )
     for route in expected_routes:
         assert route in serverless

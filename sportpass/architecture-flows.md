@@ -55,7 +55,7 @@ flowchart TB
     Comms --> NotifyCommand[Notification command]
     NotifyCommand --> NotifySvc[Notifications deployment]
     NotifySvc --> NotifyStore[(Notifications table)]
-    NotifySvc --> Mail[Email provider / SES]
+    NotifySvc --> Mail[Email providers / SES or Resend]
     NotifySvc --> WhatsApp[WhatsApp provider]
     NotifySvc --> Ops
     Docs --> Files[Private S3: PDFs, exports, uploads]
@@ -102,7 +102,11 @@ flowchart TD
     H -->|Managed payment| Attempt[Persist payment attempt and stable merchant reference]
     Attempt --> PaymentCommand[Send CreatePayment command]
     PaymentCommand --> PaymentService[Payments creates/reconciles provider session]
-    PaymentService --> Pay[Participant completes hosted payment]
+    PaymentService -->|Ready| SessionReady[Persist session ready]
+    PaymentService -->|Permanent provider/config error| SessionFailed[Persist session failed; keep hold and payment pending]
+    SessionFailed --> Resume[Owner/guest credential resume with bounded retry]
+    Resume --> PaymentCommand
+    SessionReady --> Pay[Participant completes hosted payment]
     Pay --> Pending[Show pending; bounded status checks]
     Pay --> Verified[Payments verifies signed webhook or reconciliation]
     Verified --> Valid{Amount, order, account and state valid?}
@@ -138,12 +142,17 @@ flowchart TD
     Cancel --> RefundDue{Refund due?}
     RefundDue -->|No| Notice[Queue cancellation notice]
     RefundDue -->|Yes| Reserve[Conditionally reserve refundable balance at order and line level]
-    Reserve --> RF[Persist refund reference and submission intent]
-    RF --> PaymentRefund[Send RequestRefund to Payments]
-    PaymentRefund --> Worker[Payments calls provider]
+    Reserve --> RF[Persist refund reference and durable refund job]
+    RF --> OrganizerReview[Organizer reviews request and amount]
+    OrganizerReview -->|Reject| Release[Release refund reservation once; record rejection and notify]
+    OrganizerReview -->|Approve / reduce| ManualQueue[Hold approved refund as manual_required]
+    ManualQueue --> Dashboard[Admin completes successful refund in Cashfree Dashboard]
+    Dashboard --> Evidence[Admin records provider Refund ID]
+    Evidence --> PaymentRefund[Send RecordManualRefund to Payments]
+    PaymentRefund --> Worker[Payments validates evidence; no provider call]
     Worker --> Outcome{Authoritative outcome}
     Outcome -->|Confirmed| Ledger[Atomic refunded balance + ledger + notification intent]
-    Outcome -->|Pending / timeout| Recon[Keep refund reservation; reconcile same reference]
+    Outcome -->|Pending / unknown / unbound| Recon[Keep refund in needs_review; await signed webhook or admin evidence]
     Recon --> Outcome
     Outcome -->|Definitively rejected| Failure[Release refund reservation once; record failure/review]
     Ledger --> Views[Participant, organizer and admin see current refund state]
@@ -155,8 +164,13 @@ flowchart TD
 ```
 
 Cancellation is not proof of refund completion. Concurrent partial refunds include
-in-flight reservations in the maximum refundable balance. Manual off-platform
-refunds use a separate evidence/review path and accounting classification.
+in-flight reservations in the maximum refundable balance. The participant can see
+requested, approved, rejected, processing, needs-review and refunded states;
+organizer approval is required before an admin may execute a Cashfree refund.
+Participant and organizer outcome notifications are durable intents, while the
+Cashfree webhook or validated provider Refund ID remains the financial authority.
+Manual off-platform refunds use a separate evidence/review path and accounting
+classification.
 
 ## Full product modules and roles
 
@@ -212,11 +226,24 @@ flowchart LR
 Current status: product registration and payment-domain scaffolding have local
 contract tests. The Payments deployment now includes a Cashfree adapter,
 checkout worker, signed webhook consumer and initial SportPass command/result
-bridge, Payments RequestRefund reservation/submission path and the initial
-participant cancellation/refund producer; organizer/event-wide cancellation,
-notifications, identity wiring, AWS deployment and security acceptance controls
-remain unimplemented; the current identity slice adds the Cognito pool, edge JWT
+bridge, guarded automatic-refund path, manual provider-evidence path and the
+initial participant cancellation/refund producer with organizer approval. Notifications and identity wiring are
+also implemented in separate service definitions. Organizer/event-wide
+cancellation, managed AWS verification and security acceptance controls remain
+release work; the current identity slice adds the Cognito pool, edge JWT
 validation, MFA-claim checks and defense-in-depth claim/membership helpers.
+
+## Cost and reuse toolkit
+
+`toolkit/` is the shared source boundary for provider-neutral cache policies,
+safe public ETags, redacted structured logs, bounded retries, cost estimation,
+and no-deploy Serverless audits. The first runtime adoption covers public event
+list/detail reads. The browser and React Query cache public projections for
+bounded freshness, while private participant/organizer/payment/ticket and
+mutation calls remain no-store. The cost estimator consumes explicit workload
+and regional-rate inputs; it does not claim a hard AWS bill cap. A CloudFront
+API distribution remains a gated follow-up until the custom origin and direct
+origin behavior are externally verified.
 # Shared-service architecture amendment
 
 The approved [shared services design](shared-services-design.md) governs the

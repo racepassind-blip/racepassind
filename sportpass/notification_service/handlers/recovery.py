@@ -19,6 +19,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     dynamodb = boto3.client("dynamodb")
     sqs = boto3.client("sqs")
     store = NotificationStore(dynamodb, _required_environment("NOTIFICATIONS_TABLE_NAME"))
+    unknown = 0
+    for job_id in store.expired_sending_jobs(now_epoch=int(time.time()), limit=50):
+        if store.mark_expired_sending_unknown(job_id, now_epoch=int(time.time())):
+            unknown += 1
     count = 0
     for job_id in store.due_jobs(now_epoch=int(time.time()), limit=50):
         sqs.send_message(
@@ -26,7 +30,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             MessageBody=json.dumps({"job_id": job_id}, separators=(",", ":")),
         )
         count += 1
-    return {"requeued": count}
+    return {"requeued": count, "markedUnknown": unknown}
 
 
 def _required_environment(name: str) -> str:

@@ -85,6 +85,7 @@ def build_refund_request_transaction(
         "currency": _s(command.currency),
         "reason": _s(command.reason),
         "status": _s("reserved"),
+        "balanceReserved": {"BOOL": True},
         "idempotencyKey": _s(command.idempotency_key),
         "createdAtEpoch": _n(now_epoch),
     }

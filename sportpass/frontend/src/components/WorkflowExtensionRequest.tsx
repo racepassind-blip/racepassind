@@ -23,7 +23,7 @@ export function WorkflowExtensionRequest({ organiser = false, phaseName = "SES &
     if (status !== "Rejected" && (!date || date <= request.effective)) { setError("Choose a date after the current deadline."); return; }
     const effective = status === "Approved" ? date : request.effective;
     const action = status === "Rejected" ? "Rejected extension; deadline unchanged" : `${status === "Approved" ? "Approved extension" : "Requested extension"}: ${dateLabel(request.effective)} → ${dateLabel(date)}`;
-    const next: Request = { ...request, status, effective, requested: status === "Requested" ? date : request.requested, reason: status === "Requested" ? reason.trim() : request.reason, history: [...request.history, { actor: organiser ? "FMAE organiser" : "Aarav Menon · Captain", action, reason: reason.trim(), time: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST" }] };
+    const next: WorkflowExtensionRequestData = { ...request, status, effective, requested: status === "Requested" ? date : request.requested, reason: status === "Requested" ? reason.trim() : request.reason, history: [...request.history, { actor: organiser ? "FMAE organiser" : "Aarav Menon · Captain", action, reason: reason.trim(), time: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST" }] };
     try { localStorage.setItem(requestKey, JSON.stringify(next)); window.dispatchEvent(new Event(change + ":" + requestKey)); setReason(""); setError(""); } catch { setError("Could not save this request. Please try again."); }
   };
   return <section className="rounded-xl border bg-card p-5 text-card-foreground sm:p-6">

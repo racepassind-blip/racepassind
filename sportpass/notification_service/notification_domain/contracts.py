@@ -193,7 +193,9 @@ class SendNotificationCommand:
 
     @property
     def job_id(self) -> str:
-        raw = f"{self.envelope.product_id}|{self.envelope.tenant_id}|{self.dedupe_key}"
+        # Keep channel jobs independent when an admin selects both email and
+        # WhatsApp for the same notification purpose.
+        raw = f"{self.envelope.product_id}|{self.envelope.tenant_id}|{self.channel}|{self.dedupe_key}"
         return "notif-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     @property

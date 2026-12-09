@@ -98,7 +98,7 @@ def _send(claim: JobClaim, s3: Any) -> str:
                 return build_email_provider(provider_name).send(
                     destination=claim.email,
                     message=message,
-                    idempotency_key=f"{claim.job_id}:{claim.attempt_number}:{provider_name or 'default'}",
+                    idempotency_key=_provider_idempotency_key(claim.job_id, provider_name or "default"),
                 )
             except ProviderDeliveryError as error:
                 if error.ambiguous:
@@ -126,14 +126,12 @@ def _send(claim: JobClaim, s3: Any) -> str:
         template_name=template_name,
         language_code=language,
     )
-    return MetaWhatsAppProvider().send(destination=claim.phone, message=message, idempotency_key=f"{claim.job_id}:{claim.attempt_number}")
+    return MetaWhatsAppProvider().send(
+        destination=claim.phone,
+        message=message,
+        idempotency_key=_provider_idempotency_key(claim.job_id, "meta-whatsapp"),
+    )
 
-
-def _required_environment(name: str) -> str:
-    value = os.environ.get(name)
-    if not value:
-        raise RuntimeError(f"missing required environment setting: {name}")
-    return value
 
 def _load_attachments(claim: JobClaim, s3: Any) -> tuple[EmailAttachment, ...]:
     values = (claim.attachment_bucket, claim.attachment_key, claim.attachment_filename, claim.attachment_content_type)
@@ -165,3 +163,16 @@ def _load_attachments(claim: JobClaim, s3: Any) -> tuple[EmailAttachment, ...]:
             content=content,
         ),
     )
+
+
+def _provider_idempotency_key(job_id: str, provider_name: str) -> str:
+    """Keep the provider key stable across worker retries for one channel job."""
+
+    return f"{job_id}:{provider_name}"
+
+
+def _required_environment(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"missing required environment setting: {name}")
+    return value

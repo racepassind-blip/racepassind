@@ -99,6 +99,7 @@ def test_registration_outbox_publishes_idempotent_payment_command(monkeypatch):
 def test_cancellation_outbox_publishes_request_refund_command(monkeypatch):
     monkeypatch.setenv("CORE_TABLE_NAME", "core")
     monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "queue")
+    monkeypatch.setenv("PAYMENT_REFUND_MODE", "automatic")
     order = {
         "paymentId": {"S": "payment-1"},
         "registrationId": {"S": "registration-1"},
@@ -139,6 +140,87 @@ def test_cancellation_outbox_publishes_request_refund_command(monkeypatch):
     assert message["command_type"] == "RequestRefund"
     assert message["command"]["payment_id"] == "payment-1"
     assert message["command"]["amount_paise"] == 50000
+    assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
+
+
+def test_cancellation_outbox_is_held_for_manual_refund(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "queue")
+    monkeypatch.setenv("PAYMENT_REFUND_MODE", "manual")
+    core = _CoreClient(
+        {
+            "paymentId": {"S": "payment-1"},
+            "registrationId": {"S": "registration-1"},
+            "participantPayablePaise": {"N": "52000"},
+            "currency": {"S": "INR"},
+        },
+        {},
+    )
+    sqs = _SQS()
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: sqs))
+    _process_record(
+        core,
+        {
+            "eventName": "INSERT",
+            "dynamodb": {
+                "NewImage": {
+                    "PK": {"S": "ORG#org-1#OUTBOX#outbox-refund-manual"},
+                    "SK": {"S": "META"},
+                    "entityType": {"S": "JOB_INTENT"},
+                    "jobType": {"S": "REQUEST_REFUND"},
+                    "status": {"S": "pending"},
+                    "orgId": {"S": "org-1"},
+                    "aggregateId": {"S": "order-1"},
+                    "outboxId": {"S": "outbox-refund-manual"},
+                },
+            },
+        },
+    )
+
+    assert sqs.messages == []
+    assert core.updates[0]["ExpressionAttributeValues"][":manual"] == {"S": "manual_required"}
+
+
+def test_manual_refund_evidence_outbox_publishes_record_command(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "queue")
+    core = _CoreClient(
+        {"paymentId": {"S": "payment-1"}, "registrationId": {"S": "registration-1"}, "currency": {"S": "INR"}},
+        {},
+    )
+    sqs = _SQS()
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: sqs))
+    _process_record(
+        core,
+        {
+            "eventName": "INSERT",
+            "dynamodb": {
+                "NewImage": {
+                    "PK": {"S": "ORG#org-1#OUTBOX#manual-refund-1"},
+                    "SK": {"S": "META"},
+                    "entityType": {"S": "JOB_INTENT"},
+                    "jobType": {"S": "RECORD_MANUAL_REFUND"},
+                    "status": {"S": "pending"},
+                    "orgId": {"S": "org-1"},
+                    "aggregateId": {"S": "order-1"},
+                    "outboxId": {"S": "manual-refund-1"},
+                    "paymentId": {"S": "payment-1"},
+                    "refundId": {"S": "refund-1"},
+                    "amountPaise": {"N": "50000"},
+                    "currency": {"S": "INR"},
+                    "reason": {"S": "manual dashboard refund"},
+                    "providerRefundId": {"S": "cashfree-refund-1"},
+                    "manualRefundIdempotencyKey": {"S": "manual-refund-key-1234"},
+                    "manualRefundPayloadDigest": {"S": "manual-refund-digest-1"},
+                    "registrationId": {"S": "registration-1"},
+                },
+            },
+        },
+    )
+
+    message = json.loads(sqs.messages[0]["MessageBody"])
+    assert message["command_type"] == "RecordManualRefund"
+    assert message["command"]["provider_refund_id"] == "cashfree-refund-1"
     assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
 
 
@@ -237,3 +319,4 @@ def test_payment_event_consumer_confirms_refund_and_moves_core_balances(monkeypa
     assert len(actions) == 4
     assert "refundReserved = #refundReserved - :refundAmount" in actions[0]["Update"]["UpdateExpression"]
     assert actions[1]["Update"]["ExpressionAttributeValues"][":status"] == {"S": "confirmed"}
+    assert actions[1]["Update"]["ExpressionAttributeValues"][":providerStatus"] == {"S": "CONFIRMED"}

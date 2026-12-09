@@ -121,6 +121,8 @@ def get_guest_status(
         "checkoutToken": _optional_text(order, "checkoutToken"),
         "checkoutUrl": _optional_text(order, "checkoutUrl"),
         "paymentProviderEnvironment": _optional_text(order, "paymentProviderEnvironment"),
+        "paymentSessionStatus": _optional_text(order, "paymentSessionStatus"),
+        "paymentSessionFailureCode": _optional_text(order, "paymentSessionFailureCode"),
         "paymentId": _optional_text(order, "paymentId"),
         "refundStatus": _optional_text(order, "refundStatus"),
         "refundedPaise": _number_optional(order, "refundedPaise", 0),

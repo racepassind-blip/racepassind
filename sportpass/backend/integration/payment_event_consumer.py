@@ -77,6 +77,8 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
 
     if event_type == "PaymentSessionReady":
         _apply_session(client, table_name, message, order)
+    elif event_type == "PaymentSessionFailed":
+        _apply_session_failed(client, table_name, message, order)
     elif event_type == "PaymentCaptured":
         _apply_capture(client, table_name, message, order)
     elif event_type == "PaymentCaptureNeedsReview":
@@ -239,16 +241,53 @@ def _apply_session(client: Any, table_name: str, message: dict[str, Any], order:
     if _optional_text(order, "paymentStatus") == "captured":
         _record_receipt(client, table_name, message, "duplicate")
         return
-    if _optional_text(order, "status") == "cancelled":
-        raise PaymentEventReview("checkout session arrived after cancellation")
+    if _optional_text(order, "status") != "awaiting_payment" or _optional_text(order, "paymentStatus") != "pending":
+        raise PaymentEventReview("checkout session arrived after order closure")
     extra = {
         "providerOrderId": _text(message, "provider_order_id"),
         "checkoutToken": _text(message, "checkout_token"),
+        "paymentSessionStatus": "ready",
     }
     checkout_url = _optional_text(message, "checkout_url")
     if checkout_url is not None:
         extra["checkoutUrl"] = checkout_url
     extra["paymentProviderEnvironment"] = _text(message, "provider_environment")
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status="awaiting_payment",
+                payment_status="pending",
+                extra=extra,
+                remove=("paymentSessionFailureCode", "paymentSessionFailedAtEpoch"),
+            ),
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_session_failed(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    attempt_id = _optional_text(order, "paymentSessionAttemptId")
+    if (
+        _optional_text(order, "paymentStatus") == "captured"
+        or _optional_text(order, "checkoutToken")
+        or _optional_text(order, "paymentSessionStatus") == "ready"
+        or (attempt_id is not None and attempt_id != _optional_text(message, "attempt_id"))
+    ):
+        _record_receipt(client, table_name, message, "duplicate")
+        return
+    if _optional_text(order, "status") != "awaiting_payment" or _optional_text(order, "paymentStatus") != "pending":
+        raise PaymentEventReview("checkout failure arrived after order closure")
+    extra: dict[str, str | int] = {
+        "paymentSessionStatus": "failed",
+        "paymentSessionFailureCode": _text(message, "failure_code"),
+    }
+    failure_at = message.get("failure_at_epoch")
+    if type(failure_at) is int and failure_at >= 0:
+        extra["paymentSessionFailedAtEpoch"] = failure_at
     _transact(
         client,
         [
@@ -498,6 +537,7 @@ def _update_order(
     extra: dict[str, str | int],
     allow_captured: bool = False,
     money_transition: str | None = None,
+    remove: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     names = {"#status": "status", "#paymentStatus": "paymentStatus", "#version": "version"}
     values = {
@@ -516,7 +556,7 @@ def _update_order(
     for key, value in extra.items():
         names[f"#{key}"] = key
         value_key = f":{key}"
-        values[value_key] = {"N": str(value)} if key.endswith("Paise") else {"S": value}
+        values[value_key] = {"N": str(value)} if type(value) is int else {"S": value}
         assignments.append(f"#{key} = {value_key}")
     if money_transition in {"confirm", "release"}:
         names["#refundReserved"] = "refundReservedPaise"
@@ -532,11 +572,14 @@ def _update_order(
     )
     if money_transition in {"confirm", "release"}:
         condition += " AND #refundReserved >= :refundAmount"
+    update_expression = "SET " + ", ".join(assignments)
+    if remove:
+        update_expression += " REMOVE " + ", ".join(remove)
     return {
         "Update": {
             "TableName": table_name,
             "Key": {"PK": order["PK"], "SK": order["SK"]},
-            "UpdateExpression": "SET " + ", ".join(assignments),
+            "UpdateExpression": update_expression,
             "ConditionExpression": condition,
             "ExpressionAttributeNames": names,
             "ExpressionAttributeValues": (
@@ -581,9 +624,11 @@ def _receipt_put(table_name: str, message: dict[str, Any], status: str) -> dict[
     }
 
 
-def _record_receipt(client: Any, record: dict[str, Any], status: str) -> None:
-    message = _message(record)
-    _transact(client, [_receipt_put(_required_environment("CORE_TABLE_NAME"), message, status)])
+def _record_receipt(client: Any, table_name: str, record: dict[str, Any], status: str) -> None:
+    # Product handlers also call this after parsing the message so delayed
+    # duplicate events can be acknowledged without rebuilding an SQS record.
+    message = _message(record) if isinstance(record.get("body"), str) else record
+    _transact(client, [_receipt_put(table_name, message, status)])
 
 
 def _record_review(client: Any, record: dict[str, Any], reason: str) -> None:
@@ -595,6 +640,14 @@ def _record_review(client: Any, record: dict[str, Any], reason: str) -> None:
 
 
 def _transact(client: Any, actions: list[dict[str, Any]]) -> None:
+    # Helpers use canonical string keys; the low-level SDK requires AttributeValues.
+    for action in actions:
+        operation = next(iter(action.values()))
+        if "Key" in operation:
+            operation["Key"] = {
+                name: {"S": value} if isinstance(value, str) else value
+                for name, value in operation["Key"].items()
+            }
     client.transact_write_items(TransactItems=actions)
 
 
@@ -609,7 +662,7 @@ def _message(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _get(client: Any, table_name: str, key: dict[str, str]) -> dict[str, Any] | None:
-    return client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
+    return client.get_item(TableName=table_name, Key=_attribute_key(key), ConsistentRead=True).get("Item")
 
 
 def _text(item: dict[str, Any], name: str) -> str:

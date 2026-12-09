@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import Checkout from "@/pages/Checkout";
+import Checkout, { v2GatewayStatus } from "@/pages/Checkout";
 import { apiRequest } from "@/lib/api";
 
 const locationState = vi.hoisted(() => ({ search: "?cashfree_return=1" }));
@@ -16,6 +16,13 @@ vi.mock("@/lib/scroll", () => ({ scrollToTop: vi.fn() }));
 
 beforeEach(() => { locationState.search = "?cashfree_return=1"; sessionStorage.clear(); vi.mocked(apiRequest).mockReset(); });
 afterEach(cleanup);
+
+it("maps V2 checkout-session states separately from captured payment", () => {
+  expect(v2GatewayStatus({ registrationId: "r", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "pending" })).toBe("session_pending");
+  expect(v2GatewayStatus({ registrationId: "r", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "failed", paymentSessionFailureCode: "provider_configuration" })).toBe("session_failed");
+  expect(v2GatewayStatus({ registrationId: "r", status: "awaiting_payment", paymentStatus: "pending", paymentSessionStatus: "ready", checkoutToken: "session-1" })).toBe("awaiting");
+  expect(v2GatewayStatus({ registrationId: "r", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "failed" })).not.toBe("failed");
+});
 
 it("preserves the payment-link credential when confirmation omits it", async () => {
   locationState.search = "?confirmation_token=private-link-token";

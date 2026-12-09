@@ -32,6 +32,7 @@ provider:
           - '-payment-events'
     PAYMENT_PROVIDER: ${env:PAYMENT_PROVIDER, 'cashfree'}
     CASHFREE_ENVIRONMENT: ${env:CASHFREE_ENVIRONMENT, 'sandbox'}
+    PAYMENT_REFUND_MODE: ${env:PAYMENT_REFUND_MODE, 'manual'}
     CASHFREE_API_VERSION: ${env:CASHFREE_API_VERSION, '2026-01-01'}
     CASHFREE_SECRET_NAME: ${env:CASHFREE_SECRET_NAME, ''}
     CASHFREE_WEBHOOK_URL: ${env:CASHFREE_WEBHOOK_URL, ''}
@@ -53,6 +54,10 @@ package:
     - payment_providers/__init__.py
     - payment_providers/*.py
     - secrets.py
+    # The shared toolkit is source-owned by the parent SportPass deployment.
+    # Packaging validation keeps this boundary visible for future shared workers.
+    - ../toolkit/__init__.py
+    - ../toolkit/*.py
 
 functions:
   health:

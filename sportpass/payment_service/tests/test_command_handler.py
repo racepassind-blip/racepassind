@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from payment_service.handlers import command as command_handler
-from payment_service.payment_domain import PaymentAggregate, ProviderRefundStatus, RefundEvidence
+from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_persistence.dynamodb_store import StoredRefund
 
 
@@ -29,6 +29,7 @@ class FakeStore:
         self.command_result = None
         self.created = None
         self.applied = None
+        self.manual = None
 
     def get_command_result(self, envelope):
         return self.command_result
@@ -59,6 +60,11 @@ class FakeStore:
     def mark_refund_failed(self, payment_id, refund_id, *, reason, now_epoch=None):
         raise AssertionError("the provider should not fail")
 
+    def record_manual_refund(self, envelope, command, *, now_epoch):
+        self.manual = command
+        self.command_result = command.refund_id
+        return command.refund_id
+
 
 class FakeProvider:
     def create_refund(self, payment, *, refund_id, amount_paise, idempotency_key):
@@ -74,8 +80,76 @@ class FakeProvider:
         )
 
 
+class CheckoutFailureStore:
+    def __init__(self) -> None:
+        self.failure = None
+
+    def get_command_result(self, envelope):
+        return "payment-1"
+
+    def get_payment(self, payment_id):
+        return PaymentAggregate(
+            payment_id=payment_id,
+            product_id="sportpass",
+            tenant_id="org-1",
+            product_order_id="order-1",
+            amount_paise=10_000,
+            currency="INR",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            merchant_reference="sportpass-payment-1",
+        )
+
+    def mark_checkout_failed(self, payment_id, *, expected_version, failure_code, attempt_id, now_epoch):
+        self.failure = (payment_id, expected_version, failure_code)
+        self.attempt_id = attempt_id
+
+
+def test_command_handler_durably_records_permanent_checkout_provider_failure(monkeypatch) -> None:
+    store = CheckoutFailureStore()
+    monkeypatch.setattr(
+        command_handler,
+        "_provider",
+        lambda: (_ for _ in ()).throw(ProviderPermanentError("missing credentials", code="provider_configuration")),
+    )
+    digest = "checkout-digest-1"
+    body = {
+        "envelope": {
+            "schema_version": 1,
+            "message_id": "checkout-message-1",
+            "product_id": "sportpass",
+            "tenant_id": "org-1",
+            "correlation_id": "order-1",
+            "causation_id": "outbox-1",
+            "occurred_at_epoch": 1_700_000_000,
+            "idempotency_key": "payment-order-123",
+            "payload_digest": digest,
+        },
+        "command": {
+            "product_order_id": "order-1",
+            "amount_paise": 10_000,
+            "currency": "INR",
+            "merchant_account_id": "account",
+            "provider_environment": "sandbox",
+            "idempotency_key": "payment-order-123",
+            "payload_digest": digest,
+            "customer_id": "registration-1",
+            "customer_phone": "9876543210",
+            "customer_email": "runner@example.com",
+            "customer_name": "Runner",
+            "return_url": "https://sportpass.example/payment-return",
+        },
+    }
+
+    command_handler._process_record(store, {"body": json.dumps(body)})
+
+    assert store.failure == ("payment-1", 1, "provider_configuration")
+    assert store.attempt_id == "outbox-1"
+
+
 def test_command_handler_accepts_provider_neutral_request_refund(monkeypatch) -> None:
     store = FakeStore()
+    monkeypatch.setenv("PAYMENT_REFUND_MODE", "automatic")
     monkeypatch.setattr(command_handler, "_provider", lambda: FakeProvider())
     digest = "refund-digest-1"
     body = {
@@ -107,3 +181,67 @@ def test_command_handler_accepts_provider_neutral_request_refund(monkeypatch) ->
 
     assert store.created.refund_id == "refund-1"
     assert store.applied.refund_id == "refund-1"
+
+
+def test_command_handler_drops_stale_automatic_refund_in_manual_mode(monkeypatch) -> None:
+    store = FakeStore()
+    monkeypatch.setenv("PAYMENT_REFUND_MODE", "manual")
+    monkeypatch.setattr(command_handler, "_provider", lambda: (_ for _ in ()).throw(AssertionError("provider must not be called")))
+    command_handler._process_record(
+        store,
+        {
+            "body": json.dumps(
+                {
+                    "command_type": "RequestRefund",
+                    "envelope": {
+                        "schema_version": 1,
+                        "message_id": "stale-refund-message",
+                        "product_id": "sportpass",
+                        "tenant_id": "org-1",
+                        "correlation_id": "order-1",
+                        "causation_id": "outbox-1",
+                        "occurred_at_epoch": 1_700_000_000,
+                        "idempotency_key": "stale-refund-key-1234",
+                        "payload_digest": "stale-refund-digest",
+                    },
+                }
+            ),
+        },
+    )
+    assert store.created is None
+    assert store.applied is None
+
+
+def test_command_handler_records_manual_refund_evidence_without_provider_call(monkeypatch) -> None:
+    store = FakeStore()
+    monkeypatch.setenv("PAYMENT_REFUND_MODE", "manual")
+    digest = "manual-refund-digest-1"
+    body = {
+        "command_type": "RecordManualRefund",
+        "envelope": {
+            "schema_version": 1,
+            "message_id": "message-manual-refund-1",
+            "product_id": "sportpass",
+            "tenant_id": "org-1",
+            "correlation_id": "order-1",
+            "causation_id": "outbox-1",
+            "occurred_at_epoch": 1_700_000_000,
+            "idempotency_key": "manual-refund-key-1234",
+            "payload_digest": digest,
+        },
+        "command": {
+            "payment_id": "payment-1",
+            "product_order_id": "order-1",
+            "refund_id": "refund-1",
+            "amount_paise": 5_000,
+            "currency": "INR",
+            "provider_refund_id": "cashfree-refund-1",
+            "idempotency_key": "manual-refund-key-1234",
+            "payload_digest": digest,
+            "reason": "manual dashboard refund",
+        },
+    }
+
+    command_handler._process_record(store, {"body": json.dumps(body)})
+
+    assert store.manual.provider_refund_id == "cashfree-refund-1"

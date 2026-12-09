@@ -317,6 +317,7 @@ def build_registration_transaction(
         "capturedPaise": _n(0),
         "refundedPaise": _n(0),
         "refundReservedPaise": _n(0),
+        **_optional_string("paymentSessionStatus", None if free_checkout else "pending"),
         "refundPolicyEnabled": _bool(values.refund_policy_enabled),
         **_optional_string("refundPolicyType", values.refund_policy_type),
         **_optional_number("refundCutoffAtEpoch", values.refund_cutoff_at_epoch),

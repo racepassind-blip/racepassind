@@ -54,7 +54,9 @@ def test_account_creation_route_still_requires_jwt() -> None:
 def test_guest_routes_are_distinct_public_contracts() -> None:
     assert _route({"routeKey": "POST /guest/events/{eventId}/registrations"}) == "POST /guest/events/{eventId}/registrations"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/status"}) == "POST /guest/registrations/{registrationId}/status"
+    assert _route({"routeKey": "POST /guest/registrations/{registrationId}/resume"}) == "POST /guest/registrations/{registrationId}/resume"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/ticket"}) == "POST /guest/registrations/{registrationId}/ticket"
+    assert _route({"routeKey": "POST /public/tickets/{registrationId}/access"}) == "POST /public/tickets/{registrationId}/access"
 
 
 def test_provider_error_code_is_safe_and_preserves_dynamo_condition_classification() -> None:

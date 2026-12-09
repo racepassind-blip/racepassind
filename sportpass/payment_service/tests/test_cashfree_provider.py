@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 from io import BytesIO
+from urllib.error import HTTPError
 
 import pytest
 
@@ -13,7 +14,7 @@ from payment_service.payment_domain import (
     ProviderPermanentError,
     WebhookEventType,
 )
-from payment_service.payment_providers.cashfree import CashfreeProvider
+from payment_service.payment_providers.cashfree import CashfreeIPNotWhitelistedError, CashfreeProvider
 
 
 def _environment() -> dict[str, str]:
@@ -50,9 +51,8 @@ def _signed(body: bytes, secret: str, timestamp: str = "1700000000000") -> dict[
 
 
 class _Response:
-    status = 200
-
-    def __init__(self, body: object) -> None:
+    def __init__(self, body: object, status: int = 200) -> None:
+        self.status = status
         self._body = json.dumps(body).encode()
 
     def read(self) -> bytes:
@@ -116,3 +116,42 @@ def test_cashfree_checkout_returns_session_token_not_fake_url() -> None:
     assert session.checkout_url is None
     assert json.loads(seen["request"].data)["order_amount"] == 520.0
     assert seen["request"].get_header("X-idempotency-key") == "checkout-key-123456"
+
+
+def test_cashfree_ip_allowlist_failure_is_retryable_and_preserves_code() -> None:
+    def opener(request, timeout):
+        return _Response(
+            {
+                "code": "ip_not_whitelisted",
+                "message": "IP not whitelisted; current ip is 203.0.113.10",
+            },
+            status=403,
+        )
+
+    with pytest.raises(CashfreeIPNotWhitelistedError, match="public IPv4") as error:
+        CashfreeProvider(environment=_environment(), opener=opener).create_checkout(
+            _payment(), idempotency_key="checkout-key-123456"
+        )
+
+    assert error.value.status_code == 403
+    assert error.value.provider_code == "ip_not_whitelisted"
+    assert "203.0.113.10" in error.value.provider_message
+
+
+def test_cashfree_http_error_path_preserves_ip_allowlist_code() -> None:
+    def opener(request, timeout):
+        raise HTTPError(
+            request.full_url,
+            403,
+            "Forbidden",
+            hdrs=None,
+            fp=BytesIO(json.dumps({"code": "ip_not_whitelisted"}).encode()),
+        )
+
+    with pytest.raises(CashfreeIPNotWhitelistedError) as error:
+        CashfreeProvider(environment=_environment(), opener=opener).create_checkout(
+            _payment(), idempotency_key="checkout-key-123456"
+        )
+
+    assert error.value.status_code == 403
+    assert error.value.provider_code == "ip_not_whitelisted"

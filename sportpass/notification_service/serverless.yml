@@ -44,6 +44,10 @@ package:
     - notification_providers/__init__.py
     - notification_providers/*.py
     - secrets.py
+    # The shared toolkit is source-owned by the parent SportPass deployment.
+    # Packaging validation keeps this boundary visible for future shared workers.
+    - ../toolkit/__init__.py
+    - ../toolkit/*.py
 
 functions:
   health:
@@ -405,6 +409,13 @@ resources:
                   Resource:
                     - Fn::GetAtt: [NotificationsTable, Arn]
                     - Fn::Join: ['', [Fn::GetAtt: [NotificationsTable, Arn], '/index/*']]
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:UpdateItem
+                    - dynamodb:TransactWriteItems
+                  Resource:
+                    - Fn::GetAtt: [NotificationsTable, Arn]
                 - Effect: Allow
                   Action: [sqs:SendMessage]
                   Resource:

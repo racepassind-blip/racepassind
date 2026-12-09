@@ -83,6 +83,11 @@ their state to V2 contracts. In particular:
   metadata on the direct lookup item, outside the registration GSIs.
   Authenticated claim atomically adds the participant history index;
   guest privacy preview/erasure validates the same confirmation credential.
+- V2 Cashfree registration status exposes durable session preparation state for
+  account and guest owners. Account resume and confirmation-token-protected guest
+  resume reconstruct a bounded Core outbox retry from canonical order data;
+  permanent preparation failures remain separate from captured-payment failure
+  and do not release the registration hold.
 - Registration displays use a compact deterministic reference while DynamoDB,
   authorization, signed ticket credentials, idempotency and logs retain the
   canonical registration ID. New registrations persist a unique reference

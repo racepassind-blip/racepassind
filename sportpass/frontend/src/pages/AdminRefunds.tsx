@@ -27,6 +27,7 @@ interface RefundRecord {
   organizerComments: string | null;
   status: string;
   refundUtr: string | null;
+  organizerDecision?: string | null;
   providerRefundId?: string | null;
   providerRefundStatus?: string | null;
   requestedAt: string;
@@ -42,6 +43,7 @@ interface RefundRecord {
 const STATUS_LABELS: Record<string, string> = {
   REQUESTED: "Requested",
   APPROVED: "Approved",
+  NEEDS_REVIEW: "Needs review",
   REJECTED: "Rejected",
   PROCESSING: "Processing",
   REFUND_SENT: "Sent",
@@ -50,15 +52,12 @@ const STATUS_LABELS: Record<string, string> = {
   CANCELLED: "Cancelled",
 };
 
-function cashfreeNeedsReconcile(refund: Pick<RefundRecord, "paymentProvider" | "status" | "providerRefundId" | "providerRefundStatus">) {
-  return refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && Boolean(refund.providerRefundId) &&
-    !["REJECTED", "CANCELLED"].includes(refund.providerRefundStatus ?? "");
-}
-
 function statusBadge(status: string) {
   const variants: Record<string, string> = {
     REQUESTED: "bg-amber-100 text-amber-800 border-amber-200",
     APPROVED: "bg-blue-100 text-blue-800 border-blue-200",
+    NEEDS_REVIEW: "bg-amber-100 text-amber-800 border-amber-200",
+    PROCESSING: "bg-purple-100 text-purple-800 border-purple-200",
     REJECTED: "bg-red-100 text-red-800 border-red-200",
     REFUND_SENT: "bg-purple-100 text-purple-800 border-purple-200",
     REFUNDED: "bg-green-100 text-green-800 border-green-200",
@@ -93,14 +92,14 @@ function fmtDate(iso: string) {
 }
 
 function isValidCashfreeRefundId(value: string | null | undefined) {
-  return Boolean(value && /^[A-Za-z0-9]+$/.test(value));
+  return Boolean(value && /^[A-Za-z0-9._:-]+$/.test(value));
 }
 
 function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; onClose: () => void; onUpdated: (updated: RefundRecord) => void }) {
   const amount = refund.approvedRefundAmount ?? refund.requestedRefundAmount;
-  const [processing, setProcessing] = useState(false);
   const [linking, setLinking] = useState(false);
-  const [externalRefundId, setExternalRefundId] = useState("");
+  const [externalRefundId, setExternalRefundId] = useState(refund.providerRefundId ?? "");
+  const [externalRefundUtr, setExternalRefundUtr] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [history, setHistory] = useState<AuditEntry[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -112,26 +111,16 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
       .catch(() => { if (active) setHistoryError("Could not load the audit history"); });
     return () => { active = false; };
   }, [refund]);
-  const runCashfreeRefund = async () => {
-    if (processing) return;
-    setProcessing(true); setActionError(null);
-    try {
-      const action = refund.providerRefundId || refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED"
-        ? "reconcile" : "process";
-      await apiRequest(`/admin/refunds/${refund.id}/cashfree/${action}`, { method: "POST" });
-      onUpdated(await apiRequest<RefundRecord>(`/admin/refunds/${refund.id}`));
-    } catch (error) { setActionError(error instanceof Error ? error.message : "Cashfree refund could not be checked"); }
-    finally { setProcessing(false); }
-  };
   const linkExternalCashfreeRefund = async () => {
     if (linking) return;
     setLinking(true); setActionError(null);
     try {
       await apiRequest(`/admin/refunds/${refund.id}/cashfree/link`, {
         method: "POST",
-        body: JSON.stringify({ provider_refund_id: externalRefundId.trim() }),
+        body: JSON.stringify({ provider_refund_id: externalRefundId.trim(), refund_utr: externalRefundUtr.trim() || null }),
       });
       setExternalRefundId("");
+      setExternalRefundUtr("");
       onUpdated(await apiRequest<RefundRecord>(`/admin/refunds/${refund.id}`));
     } catch (error) { setActionError(error instanceof Error ? error.message : "Cashfree refund could not be linked"); }
     finally { setLinking(false); }
@@ -208,13 +197,12 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
             <p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-foreground">Provider</p>
             <p>{refund.paymentProvider} · {refund.paymentMethod}</p>
             {refund.providerRefundStatus && <p>Cashfree status: {refund.providerRefundStatus}</p>}
-            {cashfreeNeedsReconcile(refund) && <p className="mt-1 text-xs text-muted-foreground">Checking Cashfree automatically every 15 seconds.</p>}
             {refund.providerRefundId && <p className="font-mono text-xs">{refund.providerRefundId}</p>}
-            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
+            {refund.paymentProvider === "CASHFREE" && (refund.status === "APPROVED" || (refund.status === "NEEDS_REVIEW" && refund.organizerDecision === "approved")) && (
               <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
-                <p className="text-xs">Already initiated this refund directly in Cashfree? Enter the Cashfree <strong>Refund ID</strong> to link it without creating another refund.</p>
+                <p className="text-xs"><strong>Manual Cashfree step:</strong> verify that the refund shows SUCCESS in Cashfree Dashboard and matches this order and approved amount. Then record its <strong>Refund ID</strong> here. This is your confirmation of successful payment; SportPass checks its saved records but does not independently query Cashfree. Never record a pending refund as successful.</p>
                 {hasInvalidProviderRefundId && <p className="text-xs font-semibold">The existing SportPass reference is invalid for Cashfree and must be replaced.</p>}
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2">
                   <Input
                     value={externalRefundId}
                     onChange={(event) => setExternalRefundId(event.target.value)}
@@ -222,21 +210,20 @@ function DetailDrawer({ refund, onClose, onUpdated }: { refund: RefundRecord; on
                     className="bg-background font-mono"
                     maxLength={200}
                   />
+                  <Input
+                    value={externalRefundUtr}
+                    onChange={(event) => setExternalRefundUtr(event.target.value)}
+                    placeholder="UTR / bank reference (optional)"
+                    className="bg-background font-mono"
+                    maxLength={160}
+                  />
                   <Button variant="outline" disabled={linking || !externalRefundId.trim()} onClick={() => void linkExternalCashfreeRefund()}>
                     {linking ? "Recording…" : "Record manual Cashfree refund"}
                   </Button>
                 </div>
               </div>
             )}
-            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && (
-              refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED" ?
-              <p className="mt-2 text-sm text-destructive">Cashfree did not complete this refund. Recheck its final status before arranging a separate resolution; this screen will not issue a second payment.</p> : null
-            )}
-            {refund.paymentProvider === "CASHFREE" && refund.status === "APPROVED" && !hasInvalidProviderRefundId && (
-              <Button className="mt-3" disabled={processing} onClick={() => void runCashfreeRefund()}>
-                {processing ? "Checking…" : refund.providerRefundStatus === "CANCELLED" || refund.providerRefundStatus === "REJECTED" ? "Recheck Cashfree status" : refund.providerRefundId ? "Resume / check Cashfree refund" : `Issue Cashfree refund ${fmt(amount)}`}
-              </Button>
-            )}
+            {refund.paymentProvider === "CASHFREE" && ["REJECTED", "FAILED", "CANCELLED"].includes(refund.status) && <p className="mt-2 text-sm text-destructive">This Cashfree refund is not complete. Review the provider record before taking any further action.</p>}
             {actionError && <p className="mt-2 text-destructive">{actionError}</p>}
           </section>
           <section><p className="mb-2 text-xs font-bold uppercase tracking-widest text-muted-foreground">Audit history</p>
@@ -297,20 +284,6 @@ const AdminRefunds = ({ initialStatus = "all" }: { initialStatus?: string }) => 
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [statusFilter, eventFilter, organizerFilter, cursor, reloadKey, refundDates]);
-
-  useEffect(() => {
-    const pending = refunds.filter(cashfreeNeedsReconcile).slice(0, 20);
-    if (pending.length === 0) return;
-    let active = true;
-    const sync = async () => {
-      const results = await Promise.allSettled(pending.map((refund) => apiRequest(
-        `/admin/refunds/${refund.id}/cashfree/reconcile`, { method: "POST" },
-      )));
-      if (active && results.some((result) => result.status === "fulfilled")) setReloadKey((value) => value + 1);
-    };
-    const timer = window.setInterval(() => { void sync(); }, 15_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [refunds]);
 
   useEffect(() => {
     if (!detail) return;

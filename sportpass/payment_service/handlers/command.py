@@ -1,4 +1,4 @@
-"""SQS command consumer for CreatePayment and RequestRefund."""
+"""SQS command consumer for payments and manual refund evidence."""
 
 from __future__ import annotations
 
@@ -9,21 +9,21 @@ import time
 from typing import Any
 
 try:
-    from payment_service.payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
-    from payment_service.payment_domain.errors import InvalidPaymentCommand
+    from payment_service.payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
     from payment_service.payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
     from payment_service.payment_persistence.dynamodb_store import DynamoPaymentStore
     from payment_service.payment_providers.cashfree import CashfreeProvider
     from payment_service.payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
-    from payment_service.secrets import SecretManagerError, cashfree_environment
+    from payment_service.secrets import SecretConfigurationError, SecretManagerError, cashfree_environment
 except ModuleNotFoundError:  # Serverless packages this directory as the service root.
-    from payment_domain.contracts import CreatePaymentCommand, RequestRefundCommand, ServiceEnvelope
-    from payment_domain.errors import InvalidPaymentCommand
+    from payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
     from payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
     from payment_persistence.dynamodb_store import DynamoPaymentStore
     from payment_providers.cashfree import CashfreeProvider
     from payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
-    from secrets import SecretManagerError, cashfree_environment
+    from secrets import SecretConfigurationError, SecretManagerError, cashfree_environment
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
@@ -80,6 +80,9 @@ def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
     if command_type == "RequestRefund":
         _process_refund_record(store, envelope, decoded.get("command"))
         return
+    if command_type == "RecordManualRefund":
+        _process_manual_refund_record(store, envelope, decoded.get("command"))
+        return
     if command_type != "CreatePayment":
         raise InvalidPaymentCommand("unsupported payment command type")
     command = _command(decoded.get("command"))
@@ -112,9 +115,22 @@ def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
 
     if payment.provider_order_id is not None:
         return
-    result = CheckoutWorker(store, _provider()).process(
-        CheckoutJob(payment_id, command.idempotency_key, payment.version)
-    )
+    try:
+        result = CheckoutWorker(store, _provider()).process(
+            CheckoutJob(payment_id, command.idempotency_key, payment.version)
+        )
+    except (ProviderPermanentError, PaymentMismatch) as error:
+        # Permanent provider/configuration errors are durable product state,
+        # not a reason to leave Core in session_pending forever.  The failure
+        # event carries only the safe code; the provider message stays in logs.
+        store.mark_checkout_failed(
+            payment_id,
+            expected_version=payment.version,
+            failure_code=getattr(error, "code", "provider_rejected"),
+            attempt_id=envelope.causation_id,
+            now_epoch=int(time.time()),
+        )
+        return
     if result.status == "retry":
         raise ProviderTemporaryError("provider checkout requires queue retry")
 
@@ -124,6 +140,12 @@ def _process_refund_record(
     envelope: ServiceEnvelope,
     value: Any,
 ) -> None:
+    if _refund_mode() == "manual":
+        # Core normally holds these jobs before they reach this queue. This
+        # guard protects the provider boundary during rollout and prevents
+        # stale or replayed messages from submitting a refund.
+        print(json.dumps({"event": "automatic_refund_disabled", "refundMode": "manual"}))
+        return
     command = _refund_command(value)
     existing = store.get_command_result(envelope)
     if existing is None:
@@ -174,14 +196,33 @@ def _process_refund_record(
         raise ProviderTemporaryError("provider refund requires queue retry")
 
 
+def _process_manual_refund_record(
+    store: DynamoPaymentStore,
+    envelope: ServiceEnvelope,
+    value: Any,
+) -> None:
+    command = _manual_refund_command(value)
+    existing = store.get_command_result(envelope)
+    if existing is not None:
+        return
+    store.record_manual_refund(envelope, command, now_epoch=int(time.time()))
+
+
 def _provider():
     provider_name = os.environ.get("PAYMENT_PROVIDER", "cashfree").strip().lower()
     if provider_name != "cashfree":
-        raise ProviderPermanentError("unsupported payment provider")
+        raise ProviderPermanentError("unsupported payment provider", code="provider_configuration")
     try:
         return CashfreeProvider(environment=cashfree_environment())
+    except SecretConfigurationError as error:
+        raise ProviderPermanentError("Cashfree configuration is unavailable", code="provider_configuration") from error
     except SecretManagerError as error:
         raise ProviderTemporaryError("Cashfree secret is temporarily unavailable") from error
+
+
+def _refund_mode() -> str:
+    value = os.environ.get("PAYMENT_REFUND_MODE", "manual").strip().lower()
+    return value if value in {"manual", "automatic"} else "manual"
 
 
 def _envelope(value: Any) -> ServiceEnvelope:
@@ -229,6 +270,22 @@ def _refund_command(value: Any) -> RequestRefundCommand:
         refund_id=value.get("refund_id"),
         amount_paise=value.get("amount_paise"),
         currency=value.get("currency"),
+        idempotency_key=value.get("idempotency_key"),
+        payload_digest=value.get("payload_digest"),
+        reason=value.get("reason"),
+    )
+
+
+def _manual_refund_command(value: Any) -> RecordManualRefundCommand:
+    if not isinstance(value, dict):
+        raise InvalidPaymentCommand("command must be an object")
+    return RecordManualRefundCommand(
+        payment_id=value.get("payment_id"),
+        product_order_id=value.get("product_order_id"),
+        refund_id=value.get("refund_id"),
+        amount_paise=value.get("amount_paise"),
+        currency=value.get("currency"),
+        provider_refund_id=value.get("provider_refund_id"),
         idempotency_key=value.get("idempotency_key"),
         payload_digest=value.get("payload_digest"),
         reason=value.get("reason"),

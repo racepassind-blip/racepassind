@@ -10,11 +10,11 @@ const review = { id: "payment", orderId: "booking", providerOrderId: "cf-order",
 beforeEach(() => { vi.mocked(apiRequest).mockReset(); });
 afterEach(cleanup);
 
-it("requires a reason and deliberate confirmation before issuing a refund", async () => {
+it("requires a reason and deliberate confirmation before queueing a manual refund", async () => {
   vi.mocked(apiRequest).mockResolvedValue({ items: [review], total: 1 });
   render(<CashfreePaymentReviews reloadKey={0} />);
   fireEvent.click(await screen.findByRole("button", { name: "Review full refund" }));
-  const confirm = screen.getByRole("button", { name: /Confirm full refund/ });
+  const confirm = screen.getByRole("button", { name: /Queue manual refund/ });
   expect(confirm).toBeDisabled();
   expect(apiRequest).toHaveBeenCalledTimes(1);
   fireEvent.change(screen.getByLabelText("Reason for this decision"), { target: { value: "Event cannot fulfill this booking" } });
@@ -24,13 +24,13 @@ it("requires a reason and deliberate confirmation before issuing a refund", asyn
   }));
 });
 
-it("shows a pending refund and only offers its existing recovery action", async () => {
+it("shows a pending refund and directs the admin to the refunds queue", async () => {
   vi.mocked(apiRequest).mockResolvedValue({ items: [{ ...review, status: "PENDING",
     resolution: { action: "REFUND", reason: "Booking failed", initiatedBy: "Admin", providerRefundId: "refund-1", providerStatus: "PENDING" } }], total: 1 });
   render(<CashfreePaymentReviews reloadKey={0} />);
-  expect(await screen.findByText("Full refund authorized by Admin")).toBeInTheDocument();
+  expect(await screen.findByText("Full refund queued for manual processing by Admin")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Review full refund" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Review booking confirmation" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Resume / check refund" }));
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith("/admin/cashfree/payment-reviews/payment/reconcile", { method: "POST" }));
+  expect(screen.getByText(/Complete the provider refund in Cashfree Dashboard/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Resume / check refund" })).not.toBeInTheDocument();
 });

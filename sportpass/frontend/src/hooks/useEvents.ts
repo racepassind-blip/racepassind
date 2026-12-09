@@ -34,7 +34,7 @@ type V2PublicEvent = {
     allowUnder18?: boolean;
     schedule?: SportEvent["schedule"];
     paymentCollectionMethod?: SportEvent["paymentCollectionMethod"];
-    paymentSettings?: SportEvent["paymentSettings"];
+    paymentSettings?: CompatibilityPaymentSettings | null;
     refundPolicyEnabled?: boolean;
     refundPolicyType?: SportEvent["refundPolicyType"];
     refundCutoffAt?: string | null;
@@ -46,6 +46,15 @@ type V2PublicEvent = {
 };
 
 type V2PublicEventList = { events: V2PublicEvent[]; nextCursor: string | null };
+
+type CompatibilityPaymentSettings = {
+  method?: string;
+  upiId: string;
+  payeeName: string;
+  instructions: string;
+  qrImageUrl?: string | null;
+  qrImageExpiresAt?: string | null;
+};
 
 type V2Organization = { organizationId: string; role: string; status: string };
 type V2OrganizationList = { organizations: V2Organization[] };
@@ -69,6 +78,14 @@ function compatibilityCategories(
   const categories = Array.isArray(raw) ? raw : [];
   const normalized = categories.map((category, categoryIndex) => {
     const categoryRecord = category as Record<string, unknown>;
+    const rawEntryType = categoryRecord.entryType ?? categoryRecord.entry_type;
+    const entryType: "singles" | "doubles" | "team" = rawEntryType === "doubles" || rawEntryType === "team" ? rawEntryType : "singles";
+    const rawParticipantsPerEntry = categoryRecord.participantsPerEntry ?? categoryRecord.participants_per_entry;
+    const participantsPerEntry = typeof rawParticipantsPerEntry === "number" ? rawParticipantsPerEntry : entryType === "doubles" ? 2 : 1;
+    const teamSizeMin = typeof (categoryRecord.teamSizeMin ?? categoryRecord.team_size_min) === "number" ? Number(categoryRecord.teamSizeMin ?? categoryRecord.team_size_min) : null;
+    const teamSizeMax = typeof (categoryRecord.teamSizeMax ?? categoryRecord.team_size_max) === "number" ? Number(categoryRecord.teamSizeMax ?? categoryRecord.team_size_max) : null;
+    const ageMin = typeof (categoryRecord.ageMin ?? categoryRecord.age_min) === "number" ? Number(categoryRecord.ageMin ?? categoryRecord.age_min) : null;
+    const ageMax = typeof (categoryRecord.ageMax ?? categoryRecord.age_max) === "number" ? Number(categoryRecord.ageMax ?? categoryRecord.age_max) : null;
     const rawTickets = Array.isArray(categoryRecord.tickets) ? categoryRecord.tickets : [];
     const tickets = rawTickets.map((ticket, ticketIndex) => {
       const record = ticket as Record<string, unknown>;
@@ -84,14 +101,14 @@ function compatibilityCategories(
         description: typeof record.description === "string" ? record.description : `${typeof record.name === "string" ? record.name : fallbackName} entry`,
         pricePaise,
         available: typeof record.available === "number" ? record.available : quantity,
-        entryType: (categoryRecord.entryType ?? categoryRecord.entry_type) as "singles" | "doubles" | "team" | undefined,
-        participantsPerEntry: typeof (categoryRecord.participantsPerEntry ?? categoryRecord.participants_per_entry) === "number" ? Number(categoryRecord.participantsPerEntry ?? categoryRecord.participants_per_entry) : 1,
-        teamSizeMin: typeof (categoryRecord.teamSizeMin ?? categoryRecord.team_size_min) === "number" ? Number(categoryRecord.teamSizeMin ?? categoryRecord.team_size_min) : null,
-        teamSizeMax: typeof (categoryRecord.teamSizeMax ?? categoryRecord.team_size_max) === "number" ? Number(categoryRecord.teamSizeMax ?? categoryRecord.team_size_max) : null,
+        entryType,
+        participantsPerEntry,
+        teamSizeMin,
+        teamSizeMax,
         categoryId: typeof categoryRecord.id === "string" ? categoryRecord.id : `category-${categoryIndex}`,
         categoryName: typeof categoryRecord.name === "string" ? categoryRecord.name : fallbackName,
-        ageMin: typeof (categoryRecord.ageMin ?? categoryRecord.age_min) === "number" ? Number(categoryRecord.ageMin ?? categoryRecord.age_min) : null,
-        ageMax: typeof (categoryRecord.ageMax ?? categoryRecord.age_max) === "number" ? Number(categoryRecord.ageMax ?? categoryRecord.age_max) : null,
+        ageMin,
+        ageMax,
       };
     });
     return {
@@ -99,13 +116,19 @@ function compatibilityCategories(
       name: typeof categoryRecord.name === "string" ? categoryRecord.name : fallbackName,
       distance: typeof categoryRecord.distance === "string" ? categoryRecord.distance : null,
       description: typeof categoryRecord.description === "string" ? categoryRecord.description : null,
+      entryType,
+      participantsPerEntry,
+      teamSizeMin,
+      teamSizeMax,
+      ageMin,
+      ageMax,
       tickets: tickets.length > 0 ? tickets : [{
         id: categoryIndex === 0 ? fallbackTicketId : `ticket-${categoryIndex}`,
         name: fallbackName,
         description: `${fallbackName} entry`,
         pricePaise: fallbackPricePaise,
         available: fallbackAvailable,
-        entryType: (categoryRecord.entryType ?? categoryRecord.entry_type) as "singles" | "doubles" | "team" | undefined,
+        entryType,
         participantsPerEntry: 1,
         teamSizeMin: null,
         teamSizeMax: null,
@@ -121,6 +144,12 @@ function compatibilityCategories(
     name: fallbackName,
     distance: null,
     description: null,
+    entryType: "singles" as const,
+    participantsPerEntry: 1,
+    teamSizeMin: null,
+    teamSizeMax: null,
+    ageMin: null,
+    ageMax: null,
     tickets: [{ id: fallbackTicketId, name: fallbackName, description: `${fallbackName} entry`, pricePaise: fallbackPricePaise, available: fallbackAvailable, entryType: "singles" as const, participantsPerEntry: 1, teamSizeMin: null, teamSizeMax: null, categoryId: "category-0", categoryName: fallbackName, ageMin: null, ageMax: null }],
   }];
 }
@@ -544,11 +573,53 @@ export interface OrganizerEventDashboard {
 
 export function useEvents() {
   return useQuery({
-    queryKey: ["events"],
-    queryFn: async () => {
-      const response = await apiRequest<V2PublicEventList>("/events?limit=48");
-      return response.events.map(toSportEvent);
-    },
+    queryKey: ["public-events", "list"],
+    queryFn: ({ signal }) => fetchPublicEvents(signal),
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+  });
+}
+
+const PUBLIC_EVENTS_KEY = ["public-events", "list"] as const;
+
+async function fetchPublicEvents(signal?: AbortSignal): Promise<SportEvent[]> {
+  const response = await apiRequest<V2PublicEventList>("/events?limit=48", {
+    signal,
+    cacheClass: "public",
+  });
+  return response.events.map(toSportEvent);
+}
+
+function searchPublicEvents(events: SportEvent[], filters: { q: string; sport: string; city: string; timing: string; page: number; pageSize: number }): PublicEventSearchResponse {
+  const query = filters.q.trim().toLowerCase();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const filtered = events.filter((event) => {
+    const matchesQuery = !query || [event.title, event.location, event.category].join(" ").toLowerCase().includes(query);
+    const matchesSport = filters.sport === "ALL" || event.category === filters.sport;
+    const matchesCity = filters.city === "ALL" || event.location === filters.city;
+    const matchesTiming = filters.timing === "ALL"
+      || (filters.timing === "PAST" ? event.date < today : event.date >= today);
+    return matchesQuery && matchesSport && matchesCity && matchesTiming;
+  });
+  const start = (filters.page - 1) * filters.pageSize;
+  return {
+    items: filtered.slice(start, start + filters.pageSize),
+    page: filters.page,
+    pageSize: filters.pageSize,
+    total: filtered.length,
+    sports: [...new Set(events.map((event) => event.category))].sort(),
+    cities: [...new Set(events.map((event) => event.location))].sort(),
+  };
+}
+
+export function useEventSearch(filters: { q: string; sport: string; city: string; timing: string; page: number; pageSize: number }) {
+  return useQuery({
+    queryKey: PUBLIC_EVENTS_KEY,
+    queryFn: ({ signal }) => fetchPublicEvents(signal),
+    select: (events) => searchPublicEvents(events, filters),
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -561,41 +632,13 @@ export interface PublicEventSearchResponse {
   cities: string[];
 }
 
-export function useEventSearch(filters: { q: string; sport: string; city: string; timing: string; page: number; pageSize: number }) {
-  return useQuery({
-    queryKey: ["event-search", filters.q, filters.sport, filters.city, filters.timing, filters.page, filters.pageSize],
-    queryFn: async (): Promise<PublicEventSearchResponse> => {
-      const response = await apiRequest<V2PublicEventList>("/events?limit=48");
-      const allEvents = response.events.map(toSportEvent);
-      const query = filters.q.trim().toLowerCase();
-      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-      const filtered = allEvents.filter((event) => {
-        const matchesQuery = !query || [event.title, event.location, event.category].join(" ").toLowerCase().includes(query);
-        const matchesSport = filters.sport === "ALL" || event.category === filters.sport;
-        const matchesCity = filters.city === "ALL" || event.location === filters.city;
-        const matchesTiming = filters.timing === "ALL"
-          || (filters.timing === "PAST" ? event.date < today : event.date >= today);
-        return matchesQuery && matchesSport && matchesCity && matchesTiming;
-      });
-      const start = (filters.page - 1) * filters.pageSize;
-      return {
-        items: filtered.slice(start, start + filters.pageSize),
-        page: filters.page,
-        pageSize: filters.pageSize,
-        total: filtered.length,
-        sports: [...new Set(allEvents.map((event) => event.category))].sort(),
-        cities: [...new Set(allEvents.map((event) => event.location))].sort(),
-      };
-    },
-    placeholderData: (previous) => previous,
-  });
-}
-
 export function useEvent(eventId: string | undefined) {
   return useQuery({
-    queryKey: ["events", eventId],
+    queryKey: ["public-events", eventId],
     enabled: Boolean(eventId),
-    queryFn: async () => toSportEvent(await apiRequest<V2PublicEvent>(`/events/${eventId}`)),
+    queryFn: async ({ signal }) => toSportEvent(await apiRequest<V2PublicEvent>(`/events/${eventId}`, { signal, cacheClass: "public" })),
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
   });
 }
 
@@ -699,7 +742,14 @@ function toOrganizerEvent(event: V2OrganizerEvent): OrganizerEvent {
     waiver: compatibility?.waiver,
     pickupPoints: compatibility?.pickupPoints,
     operationalFeatures: compatibility?.operationalFeatures || { bibNumbersEnabled: false, resultsEnabled: false },
-    paymentSettings: compatibility?.paymentSettings || null,
+    paymentSettings: compatibility?.paymentSettings ? {
+      method: compatibility.paymentSettings.method || "DIRECT_UPI",
+      upiId: compatibility.paymentSettings.upiId,
+      payeeName: compatibility.paymentSettings.payeeName,
+      instructions: compatibility.paymentSettings.instructions,
+      qrImageUrl: compatibility.paymentSettings.qrImageUrl ?? null,
+      qrImageExpiresAt: compatibility.paymentSettings.qrImageExpiresAt ?? null,
+    } : null,
   };
 }
 
