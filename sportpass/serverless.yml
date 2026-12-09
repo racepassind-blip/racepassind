@@ -597,8 +597,23 @@ functions:
           authorizer:
             name: sportpassJwt
       - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations/reconciliation
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/allocations.csv
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
           method: POST
           path: /organizer/events/{eventId}/allocations/batch
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/allocations/auto-assign
           authorizer:
             name: sportpassJwt
       - httpApi:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import csv
 import json
 import os
 import uuid
 from email import policy as email_policy
 from email.parser import BytesParser
+from io import StringIO
 from typing import Any
 
 from backend.api.auth import require_authenticated, require_organization_membership
@@ -31,6 +33,7 @@ from backend.persistence.checkpoint_service import (
 from backend.persistence.organizer_dashboard_service import get_organizer_event_dashboard
 from backend.persistence.registration_roster_service import list_event_registrations
 from backend.reference_ids import display_registration_reference
+from backend.domain.allocation import allocation_change_error, allocation_reconciliation, build_auto_assignments
 from backend.persistence.organization_service import list_user_organizations
 from toolkit.cache import CachePolicy, validate_query_keys
 from toolkit.responses import json_response
@@ -555,7 +558,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if route in {
             "GET /organizer/events/{eventId}/allocations",
             "GET /organizer/events/{eventId}/allocations/summary",
+            "GET /organizer/events/{eventId}/allocations/reconciliation",
+            "GET /organizer/events/{eventId}/allocations.csv",
             "POST /organizer/events/{eventId}/allocations/batch",
+            "POST /organizer/events/{eventId}/allocations/auto-assign",
             "POST /organizer/events/{eventId}/allocations/publish",
             "PATCH /organizer/events/{eventId}/allocations/{registrationId}",
             "GET /organizer/events/{eventId}/allocations/history",
@@ -569,17 +575,40 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             organization_id, meta = _organizer_event_context(dynamodb, event_id=event_id, auth=auth)
             compatibility = _compatibility_from_item(meta)
             allocations = _allocation_state(compatibility)
+            try:
+                event_date_epoch = _number_from_item(meta, "startsAtEpoch")
+            except EventUnavailable:
+                event_date_epoch = None
             rows = _allocation_views(
                 dynamodb,
                 organization_id=organization_id,
                 event_id=event_id,
                 compatibility=compatibility,
                 allocations=allocations,
+                event_date_epoch=event_date_epoch,
             )
             if route == "GET /organizer/events/{eventId}/allocations":
                 return _response(200, rows, request_id)
             if route == "GET /organizer/events/{eventId}/allocations/summary":
                 return _response(200, _allocation_summary(rows), request_id)
+            if route == "GET /organizer/events/{eventId}/allocations/reconciliation":
+                return _response(200, allocation_reconciliation(rows, allocations["items"], plan=allocations.get("plan")), request_id)
+            if route == "GET /organizer/events/{eventId}/allocations.csv":
+                event_name = _optional_text(meta, "name") or event_id
+                try:
+                    event_date = _iso_date(_number_from_item(meta, "startsAtEpoch"))
+                except EventUnavailable:
+                    event_date = None
+                return _csv_response(
+                    _allocation_csv(
+                        rows,
+                        event_name=event_name,
+                        event_date=event_date,
+                        event_location=_allocation_location(compatibility),
+                    ),
+                    f"allocations-{event_id}.csv",
+                    request_id,
+                )
             if route == "GET /organizer/events/{eventId}/allocations/history":
                 history = [
                     {
@@ -601,15 +630,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 if not isinstance(assignments, list) or len(assignments) > 1000:
                     raise ValueError("assignments must be a list")
                 by_id = {row["id"]: row for row in rows}
-                used = {
-                    item["allocationNumber"]
-                    for item in allocations["items"].values()
-                    if isinstance(item, dict) and isinstance(item.get("allocationNumber"), int)
-                }
+                requested: list[tuple[str, int, dict[str, Any]]] = []
+                requested_ids: set[str] = set()
                 errors: list[str] = []
-                assigned = 0
-                skipped = 0
-                previous_numbers: dict[str, int | None] = {}
                 for assignment in assignments:
                     if not isinstance(assignment, dict):
                         errors.append("assignment must be an object")
@@ -619,19 +642,64 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     if not isinstance(registration_id, str) or registration_id not in by_id:
                         errors.append(f"registration {registration_id or 'unknown'} is not available")
                         continue
+                    if registration_id in requested_ids:
+                        errors.append(f"registration {registration_id} appears more than once")
+                        continue
                     try:
                         number = _positive_integer(number, "allocation_number")
                     except ValueError as error:
                         errors.append(str(error))
                         continue
-                    previous = allocations["items"].get(registration_id, {})
-                    previous_number = previous.get("allocationNumber") if isinstance(previous, dict) else None
-                    if number in used and number != previous_number:
-                        errors.append(f"allocation number {number} is already assigned")
+                    saved = allocations["items"].get(registration_id, {})
+                    if isinstance(saved, dict) and saved.get("status") == "withdrawn":
+                        errors.append(f"registration {registration_id} is withdrawn")
                         continue
+                    previous_number = saved.get("allocationNumber") if isinstance(saved, dict) else None
+                    safety_error = allocation_change_error(
+                        check_in_status=by_id[registration_id].get("check_in_status"),
+                        current_number=previous_number if isinstance(previous_number, int) else None,
+                        new_number=number,
+                    )
+                    if safety_error:
+                        errors.append(f"registration {registration_id}: {safety_error}")
+                        continue
+                    requested_ids.add(registration_id)
+                    requested.append((registration_id, number, saved if isinstance(saved, dict) else {}))
+
+                requested_numbers = [number for _, number, _ in requested]
+                valid_requested = requested
+                if len(requested_numbers) != len(set(requested_numbers)):
+                    errors.append("batch contains duplicate allocation numbers")
+                    valid_requested = []
+                else:
+                    existing_owners = {
+                        item["allocationNumber"]: registration_id
+                        for registration_id, item in allocations["items"].items()
+                        if isinstance(item, dict) and item.get("status") != "withdrawn" and isinstance(item.get("allocationNumber"), int)
+                    }
+                    for registration_id, number, _ in requested:
+                        owner = existing_owners.get(number)
+                        if owner is not None and owner != registration_id and owner not in requested_ids:
+                            errors.append(f"allocation number {number} is already assigned")
+                    # A batch is one user action: do not partially apply it.
+                    if errors:
+                        valid_requested = []
+                valid_requested_ids = {registration_id for registration_id, _, _ in valid_requested}
+                used = {
+                    item["allocationNumber"]
+                    for registration_id, item in allocations["items"].items()
+                    if registration_id not in valid_requested_ids and isinstance(item, dict) and isinstance(item.get("allocationNumber"), int) and item.get("status") != "withdrawn"
+                }
+                if valid_requested and any(number in used for _, number, _ in valid_requested):
+                    errors.append("one or more allocation numbers are already assigned")
+                    valid_requested = []
+                assigned = 0
+                skipped = 0
+                previous_numbers: dict[str, int | None] = {}
+                applied_assignments: list[dict[str, Any]] = []
+                for registration_id, number, previous in valid_requested:
+                    previous_number = previous.get("allocationNumber") if isinstance(previous, dict) else None
                     previous_numbers.setdefault(registration_id, previous_number)
-                    if isinstance(previous_number, int):
-                        used.discard(previous_number)
                     used.add(number)
                     allocations["items"][registration_id] = {
                         "allocationNumber": number,
@@ -639,8 +707,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else None,
                         "updatedAt": _iso_timestamp(int(__import__("time").time())),
                     }
+                    applied_assignments.append({"registration_id": registration_id, "allocation_number": number})
                     assigned += 1
-                allocations["history"].extend(_allocation_history_rows(auth.subject, rows, assignments, allocations, previous_numbers))
+                skipped = max(0, len(assignments) - assigned)
+                allocations["history"].extend(_allocation_history_rows(auth.subject, rows, applied_assignments, allocations, previous_numbers))
                 if assigned:
                     _patch_event_compatibility(
                         dynamodb,
@@ -650,14 +720,80 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         updates={"allocations": allocations},
                     )
                 return _response(200, {"total_processed": len(assignments), "assigned": assigned, "skipped": skipped, "errors": errors}, request_id)
+            if route == "POST /organizer/events/{eventId}/allocations/auto-assign":
+                body = _json_body(event)
+                start_number = _positive_integer(body.get("start_number", body.get("startNumber")), "start_number")
+                end_number = _positive_integer(body.get("end_number", body.get("endNumber")), "end_number")
+                if end_number < start_number:
+                    raise ValueError("end_number must be greater than or equal to start_number")
+                rule = body.get("rule", "registration_date")
+                if not isinstance(rule, str):
+                    raise ValueError("rule must be a string")
+                category_name = body.get("category_name", body.get("categoryName"))
+                if category_name is not None and not isinstance(category_name, str):
+                    raise ValueError("category_name must be a string or null")
+                raw_registration_ids = body.get("registration_ids", body.get("registrationIds"))
+                registration_ids: set[str] | None = None
+                if raw_registration_ids is not None:
+                    if not isinstance(raw_registration_ids, list) or any(not isinstance(value, str) or not value for value in raw_registration_ids):
+                        raise ValueError("registration_ids must be a list of registration ids")
+                    registration_ids = set(raw_registration_ids)
+                    available_ids = {row["id"] for row in rows}
+                    if registration_ids - available_ids:
+                        raise EventUnavailable("one or more registrations are not available")
+                result = build_auto_assignments(
+                    rows,
+                    allocations["items"],
+                    start_number=start_number,
+                    end_number=end_number,
+                    rule=rule,
+                    category_name=category_name,
+                    registration_ids=registration_ids,
+                )
+                import time
+
+                now = _iso_timestamp(int(time.time()))
+                previous_numbers: dict[str, int | None] = {}
+                for assignment in result["assignments"]:
+                    registration_id = assignment["registration_id"]
+                    previous = allocations["items"].get(registration_id, {})
+                    previous_numbers[registration_id] = previous.get("allocationNumber") if isinstance(previous, dict) else None
+                    allocations["items"][registration_id] = {
+                        "allocationNumber": assignment["allocation_number"],
+                        "status": "draft",
+                        "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else now,
+                        "updatedAt": now,
+                    }
+                allocations["plan"] = {
+                    "startNumber": start_number,
+                    "endNumber": end_number,
+                    "rule": rule,
+                    "preserveExisting": True,
+                    "categoryName": category_name,
+                    "registrationIds": sorted(registration_ids) if registration_ids is not None else None,
+                    "updatedAt": now,
+                }
+                if result["assignments"] or result["skipped"] or allocations.get("plan"):
+                    allocations["history"].extend(_allocation_history_rows(auth.subject, rows, result["assignments"], allocations, previous_numbers, reason=f"auto_assign:{rule}"))
+                    _patch_event_compatibility(
+                        dynamodb,
+                        organization_id=organization_id,
+                        event_id=event_id,
+                        meta=meta,
+                        updates={"allocations": allocations},
+                    )
+                return _response(200, {**result, "assigned": len(result["assignments"]), "skipped_count": len(result["skipped"])}, request_id)
             if route == "POST /organizer/events/{eventId}/allocations/publish":
                 publish_body = _json_body(event)
                 notify = publish_body.get("notify_participants", publish_body.get("notifyParticipants", False))
                 if not isinstance(notify, bool):
                     raise ValueError("notify_participants must be a boolean")
+                reconciliation = allocation_reconciliation(rows, allocations["items"], plan=allocations.get("plan"))
+                if not reconciliation["ready_for_publish"]:
+                    raise EventConflict("resolve allocation conflicts and assign every active participant before publishing")
                 previous_published = sum(1 for item in allocations["items"].values() if isinstance(item, dict) and item.get("status") == "published")
                 for item in allocations["items"].values():
-                    if isinstance(item, dict) and isinstance(item.get("allocationNumber"), int):
+                    if isinstance(item, dict) and item.get("status") != "withdrawn" and isinstance(item.get("allocationNumber"), int):
                         item["status"] = "published"
                         item["updatedAt"] = _iso_timestamp(int(__import__("time").time()))
                 _patch_event_compatibility(
@@ -672,16 +808,59 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if registration_id not in {row["id"] for row in rows}:
                 raise EventUnavailable("registration is not available")
             body = _json_body(event)
-            number = _positive_integer(body.get("new_number", body.get("newNumber")), "new_number")
-            used = {item.get("allocationNumber") for key, item in allocations["items"].items() if key != registration_id and isinstance(item, dict)}
-            if number in used:
-                raise EventConflict("allocation number is already assigned")
+            row = next(row for row in rows if row["id"] == registration_id)
             previous = allocations["items"].get(registration_id, {})
             registration_reference = next(row["registration_reference"] for row in rows if row["id"] == registration_id)
-            allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else None, "updatedAt": _iso_timestamp(int(__import__("time").time()))}
-            allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": previous.get("allocationNumber") if isinstance(previous, dict) else None, "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": _iso_timestamp(int(__import__("time").time()))})
+            previous = previous if isinstance(previous, dict) else {}
+            now = _iso_timestamp(int(__import__("time").time()))
+            requested_status = body.get("status")
+            reason = body.get("reason")
+            if reason is not None and (not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 240):
+                raise ValueError("reason must be between 3 and 240 characters")
+            if requested_status is not None:
+                if requested_status not in {"unassigned", "withdrawn"}:
+                    raise ValueError("status must be unassigned or withdrawn")
+                safety_error = allocation_change_error(
+                    check_in_status=row.get("check_in_status"),
+                    current_number=previous.get("allocationNumber") if isinstance(previous.get("allocationNumber"), int) else None,
+                    requested_status=requested_status,
+                )
+                if safety_error:
+                    raise EventConflict(safety_error)
+                old_number = previous.get("allocationNumber") if isinstance(previous.get("allocationNumber"), int) else None
+                allocations["items"][registration_id] = {
+                    "allocationNumber": None,
+                    "status": requested_status,
+                    "assignedAt": previous.get("assignedAt"),
+                    "updatedAt": now,
+                    **({"retiredNumber": previous.get("retiredNumber")} if isinstance(previous.get("retiredNumber"), int) else {}),
+                    **({"retiredNumber": old_number} if requested_status == "withdrawn" and previous.get("status") == "published" and old_number is not None else {}),
+                    **({"withdrawnReason": reason.strip(), "withdrawnAt": now} if requested_status == "withdrawn" else {}),
+                }
+                entry = {"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": old_number, "new_number": None, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": now, "reason": reason.strip() if isinstance(reason, str) else requested_status}
+                allocations["history"].append(entry)
+            else:
+                number = _positive_integer(body.get("new_number", body.get("newNumber")), "new_number")
+                safety_error = allocation_change_error(
+                    check_in_status=row.get("check_in_status"),
+                    current_number=previous.get("allocationNumber") if isinstance(previous.get("allocationNumber"), int) else None,
+                    new_number=number,
+                )
+                if safety_error:
+                    raise EventConflict(safety_error)
+                used = {
+                    number
+                    for key, item in allocations["items"].items()
+                    if key != registration_id and isinstance(item, dict)
+                    for number in (([item.get("allocationNumber")] if item.get("status") != "withdrawn" else []) + [item.get("retiredNumber")])
+                    if isinstance(number, int)
+                }
+                if number in used:
+                    raise EventConflict("allocation number is already assigned")
+                allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") or now, "updatedAt": now}
+                allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": previous.get("allocationNumber"), "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": now, **({"reason": reason.strip()} if isinstance(reason, str) else {})})
             _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"allocations": allocations})
-            updated = next(row for row in _allocation_views(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations) if row["id"] == registration_id)
+            updated = next(row for row in _allocation_views(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations, event_date_epoch=event_date_epoch) if row["id"] == registration_id)
             return _response(200, updated, request_id)
 
         if route in {
@@ -1206,8 +1385,14 @@ def _route(event: dict[str, Any]) -> str:
         return "GET /organizer/events/{eventId}/allocations"
     if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations/summary"):
         return "GET /organizer/events/{eventId}/allocations/summary"
+    if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations/reconciliation"):
+        return "GET /organizer/events/{eventId}/allocations/reconciliation"
+    if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations.csv"):
+        return "GET /organizer/events/{eventId}/allocations.csv"
     if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/batch"):
         return "POST /organizer/events/{eventId}/allocations/batch"
+    if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/auto-assign"):
+        return "POST /organizer/events/{eventId}/allocations/auto-assign"
     if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/publish"):
         return "POST /organizer/events/{eventId}/allocations/publish"
     if method == "PATCH" and path.startswith("/organizer/events/") and "/allocations/" in path:
@@ -1918,9 +2103,11 @@ def _allocation_state(compatibility: dict[str, Any]) -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     items = raw.get("items") if isinstance(raw.get("items"), dict) else {}
     history = raw.get("history") if isinstance(raw.get("history"), list) else []
+    plan = raw.get("plan") if isinstance(raw.get("plan"), dict) else None
     return {
         "items": {str(key): dict(value) for key, value in items.items() if isinstance(value, dict)},
         "history": [dict(value) for value in history if isinstance(value, dict)][-2000:],
+        "plan": dict(plan) if plan else None,
     }
 
 
@@ -1935,23 +2122,24 @@ def _allocation_config(compatibility: dict[str, Any]) -> dict[str, Any]:
     return {"number_enabled": True, "number_label": "Bib Number", "scope": "individual"}
 
 
-def _allocation_views(client: Any, *, organization_id: str, event_id: str, compatibility: dict[str, Any], allocations: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = _race_registration_rows(client, organization_id=organization_id, event_id=event_id, compatibility=compatibility)
+def _allocation_views(client: Any, *, organization_id: str, event_id: str, compatibility: dict[str, Any], allocations: dict[str, Any], event_date_epoch: int | None = None) -> list[dict[str, Any]]:
+    rows = _race_registration_rows(client, organization_id=organization_id, event_id=event_id, compatibility=compatibility, event_date_epoch=event_date_epoch)
     result = []
     for row in rows:
         saved = allocations["items"].get(row["registrationId"], {})
         result.append({
             "id": row["registrationId"],
             "registration_reference": row.get("registrationReference") or display_registration_reference(row["registrationId"]),
-            "status": "confirmed",
+            "status": row.get("status") or "confirmed",
             "participant_name": row["participantName"],
             "participant_email": row.get("participantEmail"),
             "participant_phone": row.get("participantPhone"),
+            "check_in_status": row.get("checkInStatus") or "not_checked_in",
             "category_name": row.get("categoryName"),
             "ticket_name": row.get("ticketName") or row.get("categoryName") or "General admission",
             "team_name": None,
-            "gender": None,
-            "age": None,
+            "gender": row.get("gender"),
+            "age": row.get("age"),
             "allocation_number": saved.get("allocationNumber") if isinstance(saved, dict) else None,
             "allocation_status": saved.get("status", "unassigned") if isinstance(saved, dict) else "unassigned",
             "allocation_assigned_at": saved.get("assignedAt") if isinstance(saved, dict) else None,
@@ -1965,12 +2153,85 @@ def _allocation_summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     grouped: dict[str, dict[str, Any]] = {}
     for row in rows:
         category_id = row.get("category_name") or "general"
-        summary = grouped.setdefault(category_id, {"category_id": category_id, "category_name": row.get("category_name") or "General admission", "total_registrations": 0, "unassigned": 0, "draft": 0, "published": 0})
+        summary = grouped.setdefault(category_id, {"category_id": category_id, "category_name": row.get("category_name") or "General admission", "total_registrations": 0, "unassigned": 0, "draft": 0, "published": 0, "withdrawn": 0})
         summary["total_registrations"] += 1
         status = row.get("allocation_status")
-        if status in {"unassigned", "draft", "published"}:
+        if status in {"unassigned", "draft", "published", "withdrawn"}:
             summary[status] += 1
     return list(grouped.values())
+
+
+def _allocation_csv(
+    rows: list[dict[str, Any]],
+    *,
+    event_name: str | None = None,
+    event_date: str | None = None,
+    event_location: str | None = None,
+) -> str:
+    """Build a spreadsheet-safe organizer allocation export."""
+
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["SportPass India"])
+    writer.writerow(["Bib allocation list"])
+    writer.writerow(["Event", _csv_cell(event_name)])
+    writer.writerow(["Event date", _csv_cell(event_date)])
+    writer.writerow(["Location", _csv_cell(event_location)])
+    writer.writerow([])
+    writer.writerow([
+        "registration_reference",
+        "participant_name",
+        "participant_email",
+        "participant_phone",
+        "category",
+        "ticket",
+        "number",
+        "allocation_status",
+        "registration_status",
+        "check_in_status",
+        "registered_at",
+        "allocation_updated_at",
+    ])
+    for row in sorted(rows, key=lambda item: (item.get("allocation_number") is None, item.get("allocation_number") or 0, str(item.get("participant_name") or "").casefold())):
+        # Keep assigned numbers at the top while retaining deterministic name order.
+        number = row.get("allocation_number")
+        writer.writerow([
+            _csv_cell(row.get("registration_reference")),
+            _csv_cell(row.get("participant_name")),
+            _csv_cell(row.get("participant_email")),
+            _csv_cell(row.get("participant_phone")),
+            _csv_cell(row.get("category_name")),
+            _csv_cell(row.get("ticket_name")),
+            _csv_cell(number),
+            _csv_cell(row.get("allocation_status")),
+            _csv_cell(row.get("status")),
+            _csv_cell(row.get("check_in_status")),
+            _csv_cell(row.get("created_at")),
+            _csv_cell(row.get("allocation_updated_at")),
+        ])
+    return output.getvalue()
+
+
+def _allocation_location(compatibility: dict[str, Any]) -> str | None:
+    location = compatibility.get("location") if isinstance(compatibility, dict) else None
+    if not isinstance(location, dict):
+        return None
+    parts = [
+        location.get("name"),
+        location.get("address"),
+        location.get("city"),
+        location.get("state"),
+        location.get("country"),
+    ]
+    values = [str(value).strip() for value in parts if isinstance(value, str) and value.strip()]
+    return ", ".join(dict.fromkeys(values)) or None
+
+
+def _csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
 
 
 def _allocation_history_rows(
@@ -1979,6 +2240,7 @@ def _allocation_history_rows(
     assignments: list[Any],
     allocations: dict[str, Any],
     previous_numbers: dict[str, int | None],
+    reason: str | None = None,
 ) -> list[dict[str, Any]]:
     row_ids = {row.get("id") for row in rows}
     now = _iso_timestamp(int(__import__("time").time()))
@@ -1993,7 +2255,10 @@ def _allocation_history_rows(
         if not isinstance(number, int):
             continue
         registration = next((row for row in rows if row.get("id") == registration_id), None)
-        history.append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": (registration or {}).get("registration_reference") or display_registration_reference(registration_id), "old_number": previous_numbers.get(registration_id), "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now})
+        entry = {"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": (registration or {}).get("registration_reference") or display_registration_reference(registration_id), "old_number": previous_numbers.get(registration_id), "new_number": number, "changed_by_user_id": actor_id, "changed_by_user_name": None, "changed_at": now}
+        if reason:
+            entry["reason"] = reason
+        history.append(entry)
     return history
 
 
@@ -2031,7 +2296,7 @@ def _seconds_hhmmss(value: str | None) -> int | None:
     return hours * 3600 + minutes * 60 + seconds
 
 
-def _race_registration_rows(client: Any, *, organization_id: str, event_id: str, compatibility: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def _race_registration_rows(client: Any, *, organization_id: str, event_id: str, compatibility: dict[str, Any] | None = None, event_date_epoch: int | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
@@ -2040,19 +2305,42 @@ def _race_registration_rows(client: Any, *, organization_id: str, event_id: str,
         cursor = page.get("nextCursor")
         if not isinstance(cursor, str) or not cursor:
             break
-    return [_race_registration_view(row, compatibility or {}) for row in rows if row.get("status") in {"confirmed", "checked_in"}]
+    return [_race_registration_view(row, compatibility or {}, event_date_epoch=event_date_epoch) for row in rows if row.get("status") in {"confirmed", "checked_in"}]
 
 
-def _race_registration_view(row: dict[str, Any], compatibility: dict[str, Any]) -> dict[str, Any]:
+def _race_registration_view(row: dict[str, Any], compatibility: dict[str, Any], *, event_date_epoch: int | None = None) -> dict[str, Any]:
     participant = row.get("participant") if isinstance(row.get("participant"), dict) else {}
+    responses = row.get("responses") if isinstance(row.get("responses"), dict) else participant.get("responses") if isinstance(participant.get("responses"), dict) else {}
+    raw_age = responses.get("age")
+    age = raw_age if isinstance(raw_age, int) and not isinstance(raw_age, bool) and 0 <= raw_age <= 130 else None
+    if age is None and isinstance(raw_age, str) and raw_age.strip().isdigit():
+        parsed_age = int(raw_age.strip())
+        age = parsed_age if 0 <= parsed_age <= 130 else None
+    if age is None and isinstance(responses.get("date_of_birth"), str) and event_date_epoch is not None:
+        try:
+            from datetime import date, datetime, timezone
+            date_of_birth = date.fromisoformat(responses["date_of_birth"])
+            event_date = datetime.fromtimestamp(event_date_epoch, tz=timezone.utc).date()
+            age = event_date.year - date_of_birth.year - ((event_date.month, event_date.day) < (date_of_birth.month, date_of_birth.day))
+            if age < 0 or age > 130:
+                age = None
+        except (TypeError, ValueError, OverflowError):
+            age = None
+    raw_gender = responses.get("gender")
+    gender = raw_gender.strip() if isinstance(raw_gender, str) and raw_gender.strip() else None
     category = _category_for_ticket(compatibility, row.get("ticketId"))
     return {
         "registrationId": row.get("registrationId"),
+        "status": row.get("status") or "confirmed",
+        "checkInStatus": row.get("checkInStatus") or "not_checked_in",
         "registrationReference": row.get("registrationReference") or (display_registration_reference(row["registrationId"]) if isinstance(row.get("registrationId"), str) else None),
         "participantId": row.get("participantId") if isinstance(row.get("participantId"), str) else row.get("registrationId"),
         "participantName": participant.get("fullName") or row.get("registrationId"),
         "participantEmail": participant.get("email"),
         "participantPhone": participant.get("phone"),
+        "gender": gender,
+        "age": age,
+        "responses": responses,
         "categoryId": category["id"] if category else None,
         "categoryName": category["name"] if category else None,
         "ticketName": _ticket_name(category, row.get("ticketId")),
@@ -2850,6 +3138,19 @@ def _response(
         cache_policy=cache_policy,
         if_none_match=if_none_match,
     )
+
+
+def _csv_response(body: str, filename: str, request_id: str) -> dict[str, Any]:
+    return {
+        "statusCode": 200,
+        "headers": {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": f'attachment; filename="{filename}"',
+            "cache-control": "private, no-store",
+            "x-request-id": request_id,
+        },
+        "body": body,
+    }
 
 
 def _request_id(event: dict[str, Any], context: Any) -> str:

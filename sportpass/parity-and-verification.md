@@ -59,6 +59,19 @@ their state to V2 contracts. In particular:
   contracts. Cashfree availability reflects deployed payment configuration, while
   description rewrite safely returns the organizer's authored copy when no V2 AI
   provider is configured.
+- Organizer bib management now has an explicit lifecycle: rule-based assignment
+  preserves existing numbers, can be scoped to the visible registration set,
+  reconciliation reports unassigned/duplicate/out-of-range records, and batch
+  changes are all-or-nothing. Checked-in participants cannot be cleared or
+  renumbered; a published no-show retires its old number from automatic reuse.
+  Organizer exports include a spreadsheet-safe CSV and a print-to-PDF start list;
+  both include event name/date/location metadata and SportPass branding;
+  the public number list remains limited to published, non-withdrawn assignments.
+  Every number/status change appends an actor/time/reason history record. Local
+  tests cover ordering, range exhaustion, scoped assignment, retired-number
+  safety, reconciliation conflicts, route normalization and printable output;
+  deployed notification delivery and managed DynamoDB concurrency remain release
+  gates.
 - Organizer signup and application status use the V1 form contract while storing
   only a password verifier and private proof metadata. Admin approval activates
   the V2 organization and creates the Cognito organizer membership.

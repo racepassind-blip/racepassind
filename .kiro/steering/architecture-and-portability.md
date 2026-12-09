@@ -114,7 +114,18 @@ provider sandbox acceptance and camera capture remain release gates. The
 organizer slice also has a paginated event-scoped registration roster: status,
 payment and check-in fields come from the EventIndex projection while participant
 contact details are fetched from private snapshot keys, so PII is not copied
-into the roster index. Attendee filters and export remain release work.
+into the roster index. Attendee filters and export remain release work. Bib
+management extends this organizer boundary with event-scoped allocation plans,
+safe auto-assignment of only unassigned confirmed registrations (optionally scoped
+to the visible registration set), reconciliation of duplicates/range conflicts,
+all-or-nothing batch changes, explicit no-show/restore transitions, actor/timestamp/
+reason history, spreadsheet-safe CSV export, and a printable start-list path with
+event metadata and SportPass branding in both spreadsheet and print outputs.
+Existing draft/published assignments are preserved by reruns; checked-in
+registrations cannot be cleared or renumbered, and a published no-show's number is
+retired from automatic reuse. Public number lists continue to expose only published
+assignments, and notification delivery is a separate release-gated integration
+rather than a reason to claim email success.
 
 The approved dev execution path is cloud-only: GitHub Actions uses a Linux
 runner and GitHub OIDC to package and deploy the three dev Serverless stacks,

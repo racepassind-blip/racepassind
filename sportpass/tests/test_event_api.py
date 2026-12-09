@@ -103,6 +103,9 @@ def test_organizer_tournament_routes_are_normalized():
 
 def test_organizer_operations_routes_are_normalized():
     assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations"}) == "GET /organizer/events/{eventId}/allocations"
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations/reconciliation"}) == "GET /organizer/events/{eventId}/allocations/reconciliation"
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations.csv"}) == "GET /organizer/events/{eventId}/allocations.csv"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/allocations/auto-assign"}) == "POST /organizer/events/{eventId}/allocations/auto-assign"
     assert _route({"httpMethod": "PATCH", "path": "/organizer/events/event-1/allocations/registration-1"}) == "PATCH /organizer/events/{eventId}/allocations/{registrationId}"
     assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/race-results/publish"}) == "POST /organizer/events/{eventId}/race-results/publish"
 

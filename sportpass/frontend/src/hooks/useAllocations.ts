@@ -5,6 +5,7 @@ export interface AllocationRegistration {
   id: string;
   registration_reference: string;
   status: string;
+  check_in_status: "not_checked_in" | "checked_in" | "completed" | string;
   participant_name: string;
   participant_email: string | null;
   participant_phone: string | null;
@@ -14,7 +15,7 @@ export interface AllocationRegistration {
   gender: string | null;
   age: number | null;
   allocation_number: number | null;
-  allocation_status: "unassigned" | "draft" | "published";
+  allocation_status: "unassigned" | "draft" | "published" | "withdrawn";
   allocation_assigned_at: string | null;
   allocation_updated_at: string | null;
   created_at: string;
@@ -27,6 +28,45 @@ export interface AllocationSummary {
   unassigned: number;
   draft: number;
   published: number;
+  withdrawn: number;
+}
+
+export type AllocationRule = "registration_date" | "name" | "age" | "gender" | "sequential";
+
+export interface AllocationAutoAssignRequest {
+  start_number: number;
+  end_number: number;
+  rule: AllocationRule;
+  category_name?: string | null;
+  registration_ids?: string[];
+}
+
+export interface AllocationAutoAssignResult {
+  assignments: AllocationAssignment[];
+  skipped: { registration_id: string; participant_name?: string | null; reason: string }[];
+  assigned: number;
+  skipped_count: number;
+  rule: AllocationRule;
+  start_number: number;
+  end_number: number;
+  category_name?: string | null;
+  preserved_existing: boolean;
+}
+
+export interface AllocationReconciliation {
+  counts: {
+    total: number;
+    assigned: number;
+    unassigned: number;
+    draft: number;
+    published: number;
+    withdrawn: number;
+    duplicate_numbers: number;
+    out_of_range: number;
+  };
+  issues: Array<{ type: string; registration_id?: string; participant_name?: string | null; number?: number; registration_ids?: string[] }>;
+  ready_for_publish: boolean;
+  plan: { startNumber?: number; endNumber?: number; rule?: AllocationRule; categoryName?: string | null; registrationIds?: string[] | null } | null;
 }
 
 export interface AllocationAssignment {
@@ -57,7 +97,6 @@ export interface PublishResult {
 
 export interface EditNumberRequest {
   new_number: number;
-  notify_participant: boolean;
 }
 
 export interface AllocationHistoryEntry {
@@ -69,6 +108,7 @@ export interface AllocationHistoryEntry {
   changed_by_user_id: string;
   changed_by_user_name: string | null;
   changed_at: string;
+  reason?: string;
 }
 
 export interface SportAllocationConfig {
@@ -115,6 +155,25 @@ export function useBatchAllocate(eventId: string) {
   });
 }
 
+// Assign numbers to unassigned registrations only. Existing draft/published
+// numbers are preserved by the backend regardless of the selected rule.
+export function useAutoAssign(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AllocationAutoAssignRequest) =>
+      apiRequest<AllocationAutoAssignResult>(`/organizer/events/${eventId}/allocations/auto-assign`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["allocations", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-summary", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
+    },
+  });
+}
+
 // Publish allocations
 export function usePublishAllocations(eventId: string) {
   const queryClient = useQueryClient();
@@ -155,6 +214,31 @@ export function useEditAllocation(eventId: string) {
         queryKey: ["allocations-history", eventId],
       });
     },
+  });
+}
+
+export function useSetAllocationStatus(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ registrationId, status, reason }: { registrationId: string; status: "unassigned" | "withdrawn"; reason?: string }) =>
+      apiRequest<AllocationRegistration>(`/organizer/events/${eventId}/allocations/${registrationId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status, reason }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["allocations", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-summary", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
+    },
+  });
+}
+
+export function useAllocationReconciliation(eventId: string) {
+  return useQuery({
+    queryKey: ["allocation-reconciliation", eventId],
+    enabled: Boolean(eventId),
+    queryFn: () => apiRequest<AllocationReconciliation>(`/organizer/events/${eventId}/allocations/reconciliation`),
   });
 }
 
