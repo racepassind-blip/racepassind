@@ -355,6 +355,10 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
         outbox_id=f"ticket-{registration_id}",
         now_epoch=int(time.time()),
     )
+    # Ticket intents are built by a shared helper so local transaction tests
+    # can use a symbolic table name. Bind that placeholder to the deployed
+    # Core table before the capture transaction reaches DynamoDB.
+    ticket_put["Put"]["TableName"] = table_name
     _transact(
         client,
         [

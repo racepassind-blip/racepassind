@@ -8,10 +8,12 @@ from backend.integration.payment_event_consumer import PaymentEventReview, _appl
 
 _DYNAMO_MODEL = get_session().get_service_model("dynamodb")
 from backend.persistence.keys import (
+    event_inventory_key,
     order_meta_key,
     organization_profile_key,
     refund_meta_key,
     registration_meta_key,
+    ticket_inventory_key,
 )
 
 
@@ -113,6 +115,76 @@ def test_confirmed_refund_notifies_participant_and_organizer(monkeypatch) -> Non
         put["Item"]["notificationEmail"] == {"S": "organizer@example.com"}
         for put in notification_puts
     )
+
+
+def test_payment_capture_binds_ticket_intent_to_core_table(monkeypatch) -> None:
+    from backend.integration.payment_event_consumer import _apply_capture
+
+    org_id, event_id, ticket_id, registration_id, order_id = (
+        "org-1",
+        "event-1",
+        "ticket-1",
+        "registration-1",
+        "order-1",
+    )
+    order = {
+        **{name: _s(value) for name, value in order_meta_key(org_id, order_id).items()},
+        "orgId": _s(org_id),
+        "eventId": _s(event_id),
+        "ticketId": _s(ticket_id),
+        "registrationId": _s(registration_id),
+        "paymentId": _s("pay-1"),
+        "paymentStatus": _s("pending"),
+        "status": _s("awaiting_payment"),
+        "participantPayablePaise": _n(2000),
+        "currency": _s("INR"),
+        "version": _n(2),
+    }
+    registration = {
+        **{name: _s(value) for name, value in registration_meta_key(org_id, registration_id).items()},
+        "status": _s("pending_payment"),
+        "version": _n(1),
+        "registrationReference": _s("SP-TEST-0001"),
+    }
+    event_inventory = {
+        **{name: _s(value) for name, value in event_inventory_key(org_id, event_id).items()},
+        "version": _n(1),
+        "held": _n(1),
+        "confirmed": _n(0),
+    }
+    ticket_inventory = {
+        **{name: _s(value) for name, value in ticket_inventory_key(org_id, event_id, ticket_id).items()},
+        "version": _n(1),
+        "held": _n(1),
+        "confirmed": _n(0),
+    }
+    client = _Dynamo([order, registration, event_inventory, ticket_inventory])
+    monkeypatch.setenv("CORE_TABLE_NAME", "CoreTable")
+
+    _apply_capture(
+        client,
+        "CoreTable",
+        {
+            "tenant_id": org_id,
+            "event_id": "payment-event-1",
+            "event_type": "PaymentCaptured",
+            "product_order_id": order_id,
+            "payment_id": "pay-1",
+            "provider_order_id": "sp-pay-1",
+            "provider_payment_id": "cf-pay-1",
+            "amount_paise": 2000,
+            "currency": "INR",
+        },
+        order,
+    )
+
+    actions = client.transactions[0]
+    ticket_put = next(
+        action["Put"]
+        for action in actions
+        if "Put" in action and action["Put"]["Item"].get("jobType") == _s("ISSUE_TICKET")
+    )
+    assert ticket_put["TableName"] == "CoreTable"
 
 
 def test_session_failure_keeps_order_pending_without_inventory_release(monkeypatch) -> None:
