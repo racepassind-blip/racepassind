@@ -39,7 +39,7 @@ function save(guest = false) {
   const child = { registrationReference: "REG-1", confirmationToken: guest ? "guest-secret" : "", v2RegistrationId: "registration-1", v2RegistrationMode: guest ? "guest" : "account", amountPaise: 2000, status: "awaiting_payment", paymentStatus: "pending", event: { id: "event", name: "Race", date: "2027-10-10", location: "Mysuru" }, paymentSettings: null, paymentCollectionMethod: "CASHFREE_MANAGED" };
   sessionStorage.setItem("sportpass_cashfree_checkout_event", JSON.stringify({ ...child, registrations: [child] }));
 }
-async function tick(ms = 2000) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
+async function tick(ms = 500) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 async function click(name: string) { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); }
 
 it.each([false, true])("polls the correct account/guest endpoint and launches only once (guest=%s)", async (guest) => {
@@ -48,7 +48,7 @@ it.each([false, true])("polls the correct account/guest endpoint and launches on
   render(<Checkout />);
   await tick();
   expect(apiRequest).toHaveBeenCalledWith(guest ? "/guest/registrations/registration-1/status" : "/registrations/registration-1", ...(guest ? [{ method: "POST", body: JSON.stringify({ confirmationToken: "guest-secret" }) }] : []));
-  await tick(5000);
+  await tick(1000);
   expect(launchCashfree).toHaveBeenCalledWith("session-1", "sandbox");
   await tick(30000);
   expect(launchCashfree).toHaveBeenCalledTimes(1);
@@ -95,7 +95,7 @@ it.each([false, true])("resumes a failed session and restarts bounded polling (g
 it("bounds pending checks, auto-resumes once, and shows recovery state", async () => {
   save();
   render(<Checkout />);
-  await tick(60000);
+  await tick(30000);
   expect(apiRequest).toHaveBeenCalledTimes(13);
   expect(apiRequest).toHaveBeenCalledWith("/registrations/registration-1/resume", { method: "POST" });
   expect(screen.getByText("Payment setup is taking longer")).toBeInTheDocument();

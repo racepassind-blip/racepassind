@@ -108,7 +108,9 @@ type V2RegistrationStatus = {
 
 const isV2Api = Boolean(import.meta.env.VITE_API_BASE_URL);
 const V2_SESSION_POLL_ATTEMPTS = 6;
-const V2_SESSION_POLL_INTERVAL_MS = 5_000;
+// Check quickly while the payment worker is likely to be finishing, then back
+// off so a slow provider does not turn the checkout page into a tight loop.
+const V2_SESSION_POLL_DELAYS_MS = [500, 1_000, 1_500, 2_500, 4_000, 5_000] as const;
 
 export function v2GatewayStatus(status: V2RegistrationStatus): string {
   if (status.paymentStatus === "captured" || status.status === "confirmed") return "successful";
@@ -427,7 +429,10 @@ const Checkout = () => {
         // the bounded poll so a delayed worker can still open Cashfree.
       }
       if (!cancelled && attempts < V2_SESSION_POLL_ATTEMPTS) {
-        timer = setTimeout(poll, V2_SESSION_POLL_INTERVAL_MS);
+        timer = setTimeout(
+          poll,
+          V2_SESSION_POLL_DELAYS_MS[Math.min(attempts, V2_SESSION_POLL_DELAYS_MS.length - 1)],
+        );
       } else if (!cancelled) {
         if (new URLSearchParams(location.search).has("cashfree_return")) {
           setSessionPollTimedOut(true);
@@ -453,7 +458,7 @@ const Checkout = () => {
               }
             } else if (resumedStatus === "session_pending") {
               attempts = 0;
-              timer = setTimeout(poll, 2_000);
+              timer = setTimeout(poll, V2_SESSION_POLL_DELAYS_MS[0]);
             } else if (resumedStatus === "awaiting") {
               setSessionPollTimedOut(true);
             } else if (!cancelled) {
@@ -472,7 +477,7 @@ const Checkout = () => {
         }
       }
     };
-    timer = setTimeout(poll, 2_000);
+    timer = setTimeout(poll, V2_SESSION_POLL_DELAYS_MS[0]);
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [registration, gatewayStatus, sessionPollRun]);
 
