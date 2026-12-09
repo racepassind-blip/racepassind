@@ -2551,6 +2551,7 @@ resources:
                     - dynamodb:GetItem
                     - dynamodb:PutItem
                     - dynamodb:TransactWriteItems
+                    - dynamodb:UpdateItem
                   Resource:
                     Fn::GetAtt:
                       - CoreTable
