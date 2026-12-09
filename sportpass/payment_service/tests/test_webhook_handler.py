@@ -17,6 +17,10 @@ def test_webhook_handler_queues_only_normalized_evidence(monkeypatch) -> None:
     monkeypatch.setenv("CASHFREE_CLIENT_SECRET", secret)
     monkeypatch.setenv("PAYMENTS_TABLE_NAME", "payments")
     monkeypatch.setenv("PAYMENT_WEBHOOK_QUEUE_URL", "https://sqs.example/queue")
+    # The deployment workflow supplies a Secrets Manager name globally. This
+    # unit test supplies the provider credentials directly and must not call
+    # AWS while exercising signature verification.
+    monkeypatch.delenv("CASHFREE_SECRET_NAME", raising=False)
     body = json.dumps(
         {
             "type": "PAYMENT_SUCCESS_WEBHOOK",

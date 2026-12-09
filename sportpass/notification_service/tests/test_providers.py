@@ -27,6 +27,7 @@ class FakeSes:
 
 def test_ses_adapter_keeps_provider_call_outside_domain_and_returns_message_id(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_FROM_EMAIL", "noreply@sportpassindia.com")
+    monkeypatch.delenv("NOTIFICATION_CONFIG_SECRET_NAME", raising=False)
     client = FakeSes()
     message = RenderedEmail("Subject", "Text", "<p>HTML</p>")
 
@@ -38,6 +39,7 @@ def test_ses_adapter_keeps_provider_call_outside_domain_and_returns_message_id(m
 
 def test_ses_attachment_uses_multipart_raw_message(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_FROM_EMAIL", "noreply@sportpassindia.com")
+    monkeypatch.delenv("NOTIFICATION_CONFIG_SECRET_NAME", raising=False)
     client = FakeSes()
     message = RenderedEmail(
         "Subject",
@@ -59,6 +61,7 @@ def test_ses_attachment_uses_multipart_raw_message(monkeypatch):
 
 def test_ses_provider_keeps_safe_error_code_in_delivery_state(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_FROM_EMAIL", "noreply@sportpassindia.com")
+    monkeypatch.delenv("NOTIFICATION_CONFIG_SECRET_NAME", raising=False)
 
     class RejectedSes:
         def send_email(self, **_kwargs):
