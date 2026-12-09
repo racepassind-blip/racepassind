@@ -79,7 +79,10 @@ table, transactional email/WhatsApp adapters, bounded delivery queues, DLQs,
 suppression/cancellation records, scheduled recovery and result outbox events.
 SportPass notification intents cover free confirmation, paid capture receipt,
 cancellation and refund outcomes; delivery does not determine financial or
-registration state. The service stacks remain undeployed and provider sandbox,
+registration state. Cashfree-managed checkout presents a bounded preparation
+handoff before launching the provider and a confirmation state after provider
+return; the browser navigates to the QR confirmation only after Core reports a
+verified capture. The service stacks remain undeployed and provider sandbox,
 IAM, delivery-webhook and recovery acceptance gates remain pending.
 The V2 individual-entry checkout also supports unauthenticated guest creation
 for free and Cashfree-managed registrations. Guest status and ticket access use

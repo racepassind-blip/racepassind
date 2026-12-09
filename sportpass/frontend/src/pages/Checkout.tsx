@@ -35,6 +35,7 @@ type RiderDraft = {
 };
 
 type RegistrationMode = "account" | "guest";
+type CashfreeFlowState = "idle" | "preparing" | "confirming";
 
 function hasEventEnded(date: string, endDate?: string | null): boolean {
   const end = endDate || date;
@@ -219,6 +220,7 @@ const Checkout = () => {
   const [qrDownloaded, setQrDownloaded] = useState(false);
   const [priceSheetOpen, setPriceSheetOpen] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<string | null>(null);
+  const [cashfreeFlowState, setCashfreeFlowState] = useState<CashfreeFlowState>("idle");
   const [missingPaymentSession, setMissingPaymentSession] = useState(false);
   // Keep the same key when the participant retries after a network/server
   // failure. A new key could create a second booking if the first request was
@@ -226,6 +228,7 @@ const Checkout = () => {
   const registrationRequestKeyRef = useRef<string | null>(null);
   const cashfreeLaunchRef = useRef(false);
   const cashfreeAutoLaunchRef = useRef<string | null>(null);
+  const confirmationNavigationRef = useRef<string | null>(null);
   const sessionAutoResumeRef = useRef<string | null>(null);
   const [sessionPollRun, setSessionPollRun] = useState(0);
   const [sessionPollTimedOut, setSessionPollTimedOut] = useState(false);
@@ -313,6 +316,7 @@ const Checkout = () => {
       if (isV2Api && savedRegistration?.v2RegistrationId) {
         setRegistration(savedRegistration);
         setCurrentStep(2);
+        setCashfreeFlowState(isReturn ? "confirming" : "preparing");
         // A return from the provider must check money state before offering a retry.
         if (isReturn) {
           cashfreeAutoLaunchRef.current = savedRegistration.v2RegistrationId;
@@ -334,6 +338,7 @@ const Checkout = () => {
       if (!confirmationToken) { setMissingPaymentSession(true); return; }
       if (savedRegistration) setRegistration(savedRegistration);
       setCurrentStep(2);
+      setCashfreeFlowState(isReturn ? "confirming" : "idle");
       setGatewayStatus("verification_pending");
       void apiRequest<{ status: string }>("/registrations/cashfree/status", {
         method: "POST", body: JSON.stringify({ confirmation_token: confirmationToken }),
@@ -379,6 +384,13 @@ const Checkout = () => {
         const next = v2GatewayStatus(current);
         if (cancelled) return;
         setGatewayStatus(next);
+        if (next === "successful") {
+          setCashfreeFlowState("confirming");
+          return;
+        }
+        if (next === "verification_pending") setCashfreeFlowState("confirming");
+        else if (next === "session_pending") setCashfreeFlowState("preparing");
+        else setCashfreeFlowState("idle");
         if (!["session_pending", "awaiting", "verification_pending"].includes(next)) return;
         if (next === "awaiting" && current.checkoutToken && cashfreeAutoLaunchRef.current !== currentRegistration.v2RegistrationId && !cashfreeLaunchRef.current) {
           cashfreeAutoLaunchRef.current = currentRegistration.v2RegistrationId;
@@ -386,7 +398,11 @@ const Checkout = () => {
             const result = await launchV2CheckoutOnce(current);
             if (result && !result.redirect && !cancelled) {
               const refreshed = await loadV2Status(currentRegistration);
-              if (!cancelled) setGatewayStatus(v2GatewayStatus(refreshed));
+              if (!cancelled) {
+                const refreshedStatus = v2GatewayStatus(refreshed);
+                setGatewayStatus(refreshedStatus);
+                setCashfreeFlowState(refreshedStatus === "successful" ? "confirming" : "idle");
+              }
             }
           } catch (error) {
             if (!cancelled) toast.error(error instanceof Error ? error.message : "Could not open Cashfree checkout");
@@ -407,6 +423,7 @@ const Checkout = () => {
             if (cancelled) return;
             const resumedStatus = v2GatewayStatus(resumed);
             setGatewayStatus(resumedStatus);
+            setCashfreeFlowState(resumedStatus === "successful" ? "confirming" : resumedStatus === "session_pending" ? "preparing" : "idle");
             setSessionRetryAfterSeconds(Math.max(0, resumed.retryAfterSeconds ?? 0));
             setSessionPollTimedOut(false);
             if (resumedStatus === "awaiting" && resumed.checkoutToken && cashfreeAutoLaunchRef.current !== registrationId && !cashfreeLaunchRef.current) {
@@ -422,12 +439,17 @@ const Checkout = () => {
             } else if (resumedStatus === "awaiting") {
               setSessionPollTimedOut(true);
             } else if (!cancelled) {
+              setCashfreeFlowState("idle");
               setSessionPollTimedOut(true);
             }
           } catch {
-            if (!cancelled) setSessionPollTimedOut(true);
+            if (!cancelled) {
+              setCashfreeFlowState("idle");
+              setSessionPollTimedOut(true);
+            }
           }
         } else {
+          setCashfreeFlowState("idle");
           setSessionPollTimedOut(true);
         }
       }
@@ -435,6 +457,16 @@ const Checkout = () => {
     timer = setTimeout(poll, 2_000);
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [registration, gatewayStatus, sessionPollRun]);
+
+  useEffect(() => {
+    if (gatewayStatus !== "successful" || !registration) return;
+    const confirmationKey = registration.v2RegistrationId || registration.confirmationToken;
+    if (!confirmationKey || confirmationNavigationRef.current === confirmationKey) return;
+    confirmationNavigationRef.current = confirmationKey;
+    setCashfreeFlowState("confirming");
+    void openVerifiedConfirmation();
+  }, [gatewayStatus, registration?.v2RegistrationId, registration?.confirmationToken]);
+
   const [responsibilityAcknowledged, setResponsibilityAcknowledged] = useState(false);
   const [waiverAccepted, setWaiverAccepted] = useState(false);
   const [guardianConsentAccepted, setGuardianConsentAccepted] = useState(false);
@@ -1022,7 +1054,7 @@ const Checkout = () => {
           toast.success("Registration confirmed.");
           navigate("/confirmation", { state: mapped });
         } else {
-          toast.success("Registration saved. Continue to payment to confirm your place.");
+          setCashfreeFlowState("preparing");
           setGatewayStatus("session_pending");
           setCurrentStep(2);
         }
@@ -1155,6 +1187,7 @@ const Checkout = () => {
   const launchV2CheckoutOnce = async (session: V2RegistrationStatus) => {
     if (!session.checkoutToken || cashfreeLaunchRef.current) return null;
     cashfreeLaunchRef.current = true;
+    setCashfreeFlowState("preparing");
     try {
       const result = await launchCashfree(
         session.checkoutToken,
@@ -1177,18 +1210,26 @@ const Checkout = () => {
     setLoading(true);
     try {
       if (isV2Api && registration.v2RegistrationId) {
+        setCashfreeFlowState("preparing");
         let current = await loadV2Status(registration);
         let currentStatus = v2GatewayStatus(current);
         setGatewayStatus(currentStatus);
-        if (currentStatus === "successful") return;
+        if (currentStatus === "successful") {
+          setCashfreeFlowState("confirming");
+          return;
+        }
         if (currentStatus !== "awaiting") {
-          if (!["session_pending", "session_failed"].includes(currentStatus)) return;
+          if (!["session_pending", "session_failed"].includes(currentStatus)) {
+            setCashfreeFlowState("idle");
+            return;
+          }
           current = await resumeV2PaymentSession(registration);
           currentStatus = v2GatewayStatus(current);
           setGatewayStatus(currentStatus);
           setSessionRetryAfterSeconds(Math.max(0, current.retryAfterSeconds ?? 0));
           setSessionPollRun((run) => run + 1);
           if (currentStatus !== "awaiting") {
+            setCashfreeFlowState(currentStatus === "session_pending" ? "preparing" : "idle");
             const wait = Math.max(1, current.retryAfterSeconds ?? 15);
             toast(current.retryState === "limited"
               ? "Retry limit reached for now. Please wait before trying again; your registration is saved."
@@ -1203,7 +1244,9 @@ const Checkout = () => {
         if (!result) return;
         if (!result.redirect) {
           const status = await loadV2Status(registration);
-          setGatewayStatus(v2GatewayStatus(status));
+          const nextStatus = v2GatewayStatus(status);
+          setGatewayStatus(nextStatus);
+          setCashfreeFlowState(nextStatus === "successful" ? "confirming" : "idle");
         }
         return;
       }
@@ -1220,6 +1263,7 @@ const Checkout = () => {
       if (session.status === "paid") { setGatewayStatus("successful"); return; }
       if (session.status !== "awaiting") { setGatewayStatus(session.status); return; }
       if (!session.paymentSessionId || !session.environment) throw new Error("Cashfree session was not created");
+      setCashfreeFlowState("preparing");
       const result = await launchCashfree(session.paymentSessionId, session.environment);
       if (result.error) throw new Error(result.error.message || "Payment did not complete");
       if (!result.redirect) {
@@ -1229,6 +1273,7 @@ const Checkout = () => {
         setGatewayStatus(status.status);
       }
     } catch (error) {
+      setCashfreeFlowState("idle");
       if (error instanceof ApiError && error.status >= 500) {
         setGatewayStatus("verification_pending");
         toast.error("Cashfree is temporarily unavailable. Do not pay again; we will keep checking your payment.");
@@ -1248,19 +1293,20 @@ const Checkout = () => {
         const result = await loadV2Status(registration);
         const status = v2GatewayStatus(result);
         setGatewayStatus(status);
-        if (status === "successful") toast.success("Payment verified successfully.");
+        if (status === "successful") setCashfreeFlowState("confirming");
         return;
       }
       const result = await apiRequest<{ status: string }>("/registrations/cashfree/status", {
         method: "POST", body: JSON.stringify({ confirmation_token: registration.confirmationToken }),
       });
       setGatewayStatus(result.status);
-      if (result.status === "successful") toast.success("Payment verified successfully.");
+      if (result.status === "successful") setCashfreeFlowState("confirming");
     } catch (error) {
       // A status lookup timeout is an unknown payment result, never a failed
       // payment. Keep the user on the safe path and let webhook/recovery
       // reconciliation finish the order without inviting a second charge.
       setGatewayStatus("verification_pending");
+      setCashfreeFlowState("confirming");
       toast.error("We could not reach the payment provider. Do not pay again yet; please check again shortly.");
     }
     finally { setLoading(false); }
@@ -1273,7 +1319,9 @@ const Checkout = () => {
       if (isV2Api && registration.v2RegistrationId) {
         const fresh = await loadV2Status(registration);
         if (v2GatewayStatus(fresh) !== "successful") {
+          confirmationNavigationRef.current = null;
           setGatewayStatus(v2GatewayStatus(fresh));
+          setCashfreeFlowState(v2GatewayStatus(fresh) === "verification_pending" ? "confirming" : "idle");
           toast.error("Payment is not confirmed yet. Do not pay again.");
           return;
         }
@@ -1307,6 +1355,14 @@ const Checkout = () => {
   const registrationName = registration?.participant?.name ?? registration?.registrations?.[0]?.participant?.name;
   const entryCount = registration ? savedEntries.length : totalTickets;
   const paymentRequired = (registration ? chargedPaise : totalPaise) > 0;
+  const isV2CashfreeCheckout = Boolean(isV2Api && registration?.paymentCollectionMethod === "CASHFREE_MANAGED" && registration.v2RegistrationId);
+  const isConnectingToCashfree = isV2CashfreeCheckout
+    && cashfreeFlowState === "preparing"
+    && !sessionPollTimedOut
+    && ["session_pending", "awaiting"].includes(gatewayStatus || "");
+  const isConfirmingCashfree = isV2CashfreeCheckout
+    && cashfreeFlowState === "confirming"
+    && ["verification_pending", "successful"].includes(gatewayStatus || "");
   const progressLabels = paymentRequired ? ["Tickets", "Details", "Payment"] : ["Tickets", "Details"];
   const stepHeading = registration
     ? registration.paymentCollectionMethod === "CASHFREE_MANAGED" ? "Complete secure payment" : "Pay by UPI"
@@ -1884,7 +1940,9 @@ const Checkout = () => {
                 </div>
                 <div className="space-y-5 p-5 sm:p-6">
                   {registrationName && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"><p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Registration for</p><p className="mt-1 text-base font-bold">{registrationName}</p><p className="mt-1 text-xs text-orange-800">Check this name before you pay.</p></div>}
-                  {gatewayStatus === "successful" && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm leading-6 text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
+                  {isConnectingToCashfree && <div role="status" aria-live="polite" className="rounded-2xl border border-orange-200 bg-orange-50/70 p-5 text-orange-950"><p className="flex items-center gap-2 font-semibold"><RefreshCw className="h-5 w-5 animate-spin text-primary" /> Connecting to secure payment</p><p className="mt-2 text-sm leading-6 text-orange-900">We’re securely preparing Cashfree and will open it automatically. Keep this tab open.</p>{sessionRetryAfterSeconds > 0 && <p className="mt-2 text-sm font-medium text-orange-800">We’ll retry safely in about {sessionRetryAfterSeconds} seconds if needed.</p>}</div>}
+                  {isConfirmingCashfree && <div role="status" aria-live="polite" className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sky-950"><p className="flex items-center gap-2 font-semibold"><RefreshCw className="h-5 w-5 animate-spin text-sky-700" /> Confirming payment with Cashfree</p><p className="mt-2 text-sm leading-6 text-sky-900">We received you back from Cashfree. We’re verifying the payment and preparing your registration QR. Keep this page open and do not pay again.</p></div>}
+                  {gatewayStatus === "successful" && !isConfirmingCashfree && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950"><p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="h-5 w-5 text-emerald-600" /> Payment successful</p><p className="mt-1 text-sm leading-6 text-emerald-800">Payment is verified and your registration is confirmed.</p></div>}
                   {gatewayStatus === "paid_needs_review" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment received — verification required</p><p className="mt-1 text-sm leading-6 text-amber-800">Do not pay again. SportPass is reviewing the payment and will update this registration.</p></div>}
                   {gatewayStatus === "refund_pending" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">This booking could not be confirmed. Your full refund request is queued for manual processing; we will email you when Cashfree confirms it.</p>}
                   {gatewayStatus === "refund_needs_review" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">The refund has not completed. SportPass is reviewing the provider response. Contact support with your booking reference if needed.</p>}
@@ -1894,11 +1952,11 @@ const Checkout = () => {
                   {gatewayStatus === "session_failed" && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-950"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-700"><AlertCircle className="h-5 w-5" /></span><div><p className="text-lg font-bold">Secure checkout is not ready</p><p className="mt-1 text-sm leading-6 text-red-800">Your registration is saved, but Cashfree could not prepare the payment session. Do not register again. Retry this session from here; if it keeps failing, contact SportPass support with your registration reference.</p></div></div></div>}
                   {gatewayStatus === "user_dropped" && <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><p className="font-semibold">Payment was not completed</p><p className="mt-1 text-sm leading-6 text-blue-800">The Cashfree payment window was closed or authentication was not completed. Your registration is still reserved and you can try again.</p></div>}
                   {gatewayStatus === "expired" && <p role="status" className="rounded-2xl border p-5 leading-6">This payment session has expired. Contact SportPass support with your registration reference before starting another registration.</p>}
-                  {gatewayStatus === "verification_pending" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Your registration is saved — do not register again</p><p className="mt-1 text-sm leading-6 text-amber-900">Cashfree has not returned a final result yet. Your place remains reserved while we verify this payment.</p><ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-amber-900"><li>If your bank shows a debit, do not pay again. Tap <strong>Check payment status</strong> after a few minutes.</li><li>If your bank shows no debit, wait for Cashfree to report a failed attempt, then retry from this page.</li></ul><p className="mt-3 text-sm leading-6 text-amber-900">If the status still does not update, contact SportPass support with this registration reference.</p></div>}
-                  {!gatewayStatus || ["awaiting", "not_attempted", "session_pending"].includes(gatewayStatus) ? <p role="status" className="rounded-xl bg-muted/50 p-4 text-sm leading-6 text-muted-foreground">{sessionPollTimedOut ? "Payment setup is taking longer than expected. Your registration is saved and we are still recovering the payment handoff. Retry this payment session when available; do not register again." : sessionRetryAfterSeconds > 0 ? `A safe payment-session retry is queued. You can retry again in about ${sessionRetryAfterSeconds} seconds; do not register again.` : gatewayStatus === "session_pending" ? "Your secure payment session is being prepared. We will keep checking automatically for about 30 seconds, then recover it safely if needed." : "Your registration remains pending until Cashfree confirms payment. Keep this page open while you complete the payment."}</p> : null}
+                  {gatewayStatus === "verification_pending" && !isConfirmingCashfree && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Your registration is saved — do not register again</p><p className="mt-1 text-sm leading-6 text-amber-900">Cashfree has not returned a final result yet. Your place remains reserved while we verify this payment.</p><ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-amber-900"><li>If your bank shows a debit, do not pay again. Tap <strong>Check payment status</strong> after a few minutes.</li><li>If your bank shows no debit, wait for Cashfree to report a failed attempt, then retry from this page.</li></ul><p className="mt-3 text-sm leading-6 text-amber-900">If the status still does not update, contact SportPass support with this registration reference.</p></div>}
+                  {!isConnectingToCashfree && !isConfirmingCashfree && (!gatewayStatus || ["awaiting", "not_attempted", "session_pending"].includes(gatewayStatus)) ? <p role="status" className="rounded-xl bg-muted/50 p-4 text-sm leading-6 text-muted-foreground">{sessionPollTimedOut ? "Payment setup is taking longer than expected. Your registration is saved and we are still recovering the payment handoff. Retry this payment session when available; do not register again." : sessionRetryAfterSeconds > 0 ? `A safe payment-session retry is queued. You can retry again in about ${sessionRetryAfterSeconds} seconds; do not register again.` : gatewayStatus === "session_pending" ? "Your secure payment session is being prepared. We will keep checking automatically for about 30 seconds, then recover it safely if needed." : "Your registration remains pending until Cashfree confirms payment. Keep this page open while you complete the payment."}</p> : null}
                   <div className="flex flex-col gap-3 border-t pt-5 sm:flex-row sm:flex-wrap sm:items-center">
-                    {["", "awaiting", "not_attempted", "session_pending", "session_failed", "failed", "user_dropped"].includes(gatewayStatus || "") && <Button className="sm:order-1" onClick={() => void payWithCashfree()} disabled={loading || (["session_pending", "session_failed"].includes(gatewayStatus || "") && sessionRetryAfterSeconds > 0)}>{loading ? "Checking…" : sessionPollTimedOut || gatewayStatus === "session_failed" ? "Retry payment session" : gatewayStatus === "session_pending" ? "Check payment session" : gatewayStatus === "failed" || gatewayStatus === "user_dropped" ? "Try payment again" : "Pay online"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
-                    {["awaiting", "pending", "session_pending", "session_failed", "failed", "user_dropped", "verification_pending", "paid_needs_review", "refund_pending", "refund_needs_review"].includes(gatewayStatus || "") && <Button className="sm:order-2" variant="outline" onClick={() => void refreshCashfreeStatus()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Check payment status</Button>}
+                    {!isConnectingToCashfree && !isConfirmingCashfree && ["", "awaiting", "not_attempted", "session_pending", "session_failed", "failed", "user_dropped"].includes(gatewayStatus || "") && <Button className="sm:order-1" onClick={() => void payWithCashfree()} disabled={loading || (["session_pending", "session_failed"].includes(gatewayStatus || "") && sessionRetryAfterSeconds > 0)}>{loading ? "Checking…" : sessionPollTimedOut || gatewayStatus === "session_failed" ? "Retry payment session" : gatewayStatus === "session_pending" ? "Check payment session" : gatewayStatus === "failed" || gatewayStatus === "user_dropped" ? "Try payment again" : "Pay online"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+                    {!isConnectingToCashfree && ["awaiting", "pending", "session_pending", "session_failed", "failed", "user_dropped", "verification_pending", "paid_needs_review", "refund_pending", "refund_needs_review"].includes(gatewayStatus || "") && <Button className="sm:order-2" variant="outline" onClick={() => void refreshCashfreeStatus()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Check payment status</Button>}
                     {gatewayStatus === "successful" && <Button onClick={() => void openVerifiedConfirmation()} disabled={loading}>View registration <ArrowRight className="ml-2 h-4 w-4" /></Button>}
                     {registration.confirmationToken && <Button className="sm:order-3" variant="ghost" onClick={async () => {
                       try {

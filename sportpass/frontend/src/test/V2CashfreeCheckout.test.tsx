@@ -6,9 +6,10 @@ import { apiRequest } from "@/lib/api";
 import { launchCashfree } from "@/lib/cashfree";
 
 const location = vi.hoisted(() => ({ search: "" }));
+const navigate = vi.hoisted(() => vi.fn());
 const event = vi.hoisted(() => ({ id: "event", title: "Race", date: "2027-10-10", tiers: [], paymentCollectionMethod: "CASHFREE_MANAGED", registrationStatus: "closed" }));
 vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: location.search }), useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: location.search }), useNavigate: () => navigate }));
 vi.mock("@/hooks/useEvents", () => ({ useEvent: () => ({ data: event, isLoading: false, isError: false }) }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null, isParticipant: false, isInitialized: true }) }));
 vi.mock("@/lib/api", () => ({ apiRequest: vi.fn() }));
@@ -27,6 +28,7 @@ afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => {
   vi.useFakeTimers();
   location.search = "";
+  navigate.mockReset();
   sessionStorage.clear();
   vi.mocked(apiRequest).mockReset().mockResolvedValue(pending);
   vi.mocked(launchCashfree).mockReset().mockResolvedValue({});
@@ -71,8 +73,9 @@ it("blocks overlapping automatic/manual launches while the SDK is unresolved", a
   vi.mocked(launchCashfree).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
   render(<Checkout />);
   await tick();
-  await click("Pay online");
   expect(launchCashfree).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Connecting to secure payment")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pay online" })).not.toBeInTheDocument();
   await act(async () => finish({}));
 });
 
@@ -118,8 +121,17 @@ it.each(["captured", "needs_review", "refunded"])("stops polling and never launc
   vi.mocked(apiRequest).mockResolvedValue({ ...ready, paymentStatus });
   render(<Checkout />);
   await tick(60000);
-  expect(apiRequest).toHaveBeenCalledTimes(1);
+  expect(apiRequest).toHaveBeenCalledTimes(paymentStatus === "captured" ? 2 : 1);
   expect(launchCashfree).not.toHaveBeenCalled();
+});
+
+it("shows confirmation while capture is verified and opens the QR confirmation", async () => {
+  save();
+  vi.mocked(apiRequest).mockResolvedValue({ ...ready, paymentStatus: "captured" });
+  render(<Checkout />);
+  await tick();
+  expect(screen.getByText("Confirming payment with Cashfree")).toBeInTheDocument();
+  expect(navigate).toHaveBeenCalledWith("/confirmation", expect.objectContaining({ state: expect.objectContaining({ paymentStatus: "paid" }) }));
 });
 
 it("stops requests after unmount", async () => {
