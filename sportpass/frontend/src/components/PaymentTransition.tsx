@@ -1,7 +1,7 @@
 import { Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function PaymentTransition({ confirming = false, timedOut = false, loading = false, onAction }: { confirming?: boolean; timedOut?: boolean; loading?: boolean; onAction?: () => void }) {
+export function PaymentTransition({ confirming = false, timedOut = false, loading = false, onAction, title: customTitle, message: customMessage, actionLabel }: { confirming?: boolean; timedOut?: boolean; loading?: boolean; onAction?: () => void; title?: string; message?: string; actionLabel?: string }) {
   const title = timedOut
     ? confirming ? "Payment confirmation is taking longer" : "Payment setup is taking longer"
     : confirming ? "Confirming payment with Cashfree" : "Connecting to secure payment";
@@ -17,9 +17,9 @@ export function PaymentTransition({ confirming = false, timedOut = false, loadin
         <span aria-hidden="true" className={`absolute inset-0 rounded-full border-2 border-primary/15 ${timedOut ? "border-t-amber-500" : "animate-spin border-t-primary motion-reduce:animate-none"}`} />
         <Shield aria-hidden="true" className="h-6 w-6 text-primary" />
       </div>
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-      <p className="mt-3 text-sm leading-6 text-muted-foreground">{message}</p>
-      {timedOut && onAction && <Button variant="outline" className="mt-7" onClick={onAction} disabled={loading}>{loading ? "Checking…" : confirming ? "Check payment status" : "Retry secure payment"}</Button>}
+      <h1 className="text-2xl font-semibold tracking-tight">{customTitle ?? title}</h1>
+      <p className="mt-3 text-sm leading-6 text-muted-foreground">{customMessage ?? message}</p>
+      {timedOut && onAction && <Button variant="outline" className="mt-7" onClick={onAction} disabled={loading}>{loading ? "Checking…" : actionLabel ?? (confirming ? "Check payment status" : "Retry secure payment")}</Button>}
     </section>
   </main>;
 }

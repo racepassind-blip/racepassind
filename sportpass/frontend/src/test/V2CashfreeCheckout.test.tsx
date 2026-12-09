@@ -6,12 +6,13 @@ import { apiRequest } from "@/lib/api";
 import { launchCashfree } from "@/lib/cashfree";
 
 const location = vi.hoisted(() => ({ search: "" }));
+const auth = vi.hoisted(() => ({ user: { id: "user-1" } as { id: string } | null, isParticipant: true, isInitialized: true }));
 const navigate = vi.hoisted(() => vi.fn());
 const event = vi.hoisted(() => ({ id: "event", title: "Race", date: "2027-10-10", tiers: [], paymentCollectionMethod: "CASHFREE_MANAGED", registrationStatus: "closed" }));
 vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("react-router-dom", () => ({ useParams: () => ({ eventId: "event" }), useLocation: () => ({ pathname: "/checkout/event", search: location.search }), useNavigate: () => navigate }));
 vi.mock("@/hooks/useEvents", () => ({ useEvent: () => ({ data: event, isLoading: false, isError: false }) }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: null, isParticipant: false, isInitialized: true }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/api", () => ({ apiRequest: vi.fn() }));
 vi.mock("@/lib/cashfree", () => ({ launchCashfree: vi.fn() }));
 vi.mock("@/lib/scroll", () => ({ scrollToTop: vi.fn() }));
@@ -27,6 +28,8 @@ beforeAll(async () => {
 afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => {
   vi.useFakeTimers();
+  auth.user = { id: "user-1" };
+  auth.isInitialized = true;
   location.search = "";
   navigate.mockReset();
   sessionStorage.clear();
@@ -152,4 +155,61 @@ it("stops requests after unmount", async () => {
   view.unmount();
   await tick(60000);
   expect(apiRequest).toHaveBeenCalledTimes(1);
+});
+
+it("waits for account restoration before verifying a return", async () => {
+  save();
+  location.search = "?cashfree_return=1";
+  auth.isInitialized = false;
+  auth.user = null;
+  const view = render(<Checkout />);
+  await tick(10000);
+  expect(apiRequest).not.toHaveBeenCalled();
+  auth.isInitialized = true;
+  auth.user = { id: "user-1" };
+  view.rerender(<Checkout />);
+  await tick();
+  expect(apiRequest).toHaveBeenCalledWith("/registrations/registration-1/reconcile", { method: "POST" });
+  expect(launchCashfree).not.toHaveBeenCalled();
+});
+
+it("preserves the booking and return destination when sign-in is needed", async () => {
+  save();
+  auth.user = null;
+  location.search = "?cashfree_return=1";
+  render(<Checkout />);
+  await tick();
+  expect(apiRequest).not.toHaveBeenCalled();
+  await click("Sign in to continue");
+  expect(navigate).toHaveBeenCalledWith("/login", { state: { from: "/checkout/event?cashfree_return=1" } });
+  expect(sessionStorage.getItem("sportpass_cashfree_checkout_event")).toContain("registration-1");
+});
+
+it("verifies guest returns without an account and recovers from reconciliation failure", async () => {
+  save(true);
+  auth.user = null;
+  location.search = "?cashfree_return=1";
+  vi.mocked(apiRequest).mockRejectedValue(new Error("offline"));
+  render(<Checkout />);
+  await tick();
+  expect(screen.getByText("Unable to check payment status")).toBeInTheDocument();
+  vi.mocked(apiRequest).mockImplementation(async (path) => {
+    if (path.endsWith("/reconcile")) throw new Error("unavailable");
+    return { ...ready, paymentStatus: "captured" };
+  });
+  await click("Check payment status");
+  expect(navigate).toHaveBeenCalledWith("/confirmation", expect.anything());
+  expect(launchCashfree).not.toHaveBeenCalled();
+});
+
+it("restarts bounded polling after a manual check without reopening Cashfree", async () => {
+  save();
+  location.search = "?cashfree_return=1";
+  render(<Checkout />);
+  await tick(60000);
+  await click("Check payment status");
+  const count = vi.mocked(apiRequest).mock.calls.length;
+  await tick(1000);
+  expect(vi.mocked(apiRequest).mock.calls.length).toBeGreaterThan(count);
+  expect(launchCashfree).not.toHaveBeenCalled();
 });

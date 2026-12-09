@@ -219,3 +219,14 @@ Payments, and Notifications service definitions and handlers now implement this
 boundary as separate Serverless stacks. Managed-environment deployment,
 permissions, and end-to-end delivery still require staging verification.
 
+
+### Cashfree browser return recovery
+
+Account checkout recovery waits for authentication initialization and preserves the
+saved registration and return destination when sign-in is required. Guest recovery
+continues using its scoped confirmation credential. Status lookup failures are
+shown separately from a verified pending result. Manual checks read Core status
+even if requesting reconciliation fails and restart bounded polling; provider
+returns never automatically launch another checkout. Confirmation navigation still
+requires authoritative Core capture/confirmation. Local regression coverage does
+not establish deployed provider or queue health.
