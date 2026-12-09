@@ -96,6 +96,24 @@ class CreatePaymentCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ReconcilePaymentCommand:
+    """Ask the provider for the authoritative result of an existing payment."""
+
+    payment_id: str
+    product_order_id: str
+    amount_paise: int
+    currency: str
+
+    def __post_init__(self) -> None:
+        for name in ("payment_id", "product_order_id", "currency"):
+            _require_text(name, getattr(self, name), 1, 256)
+        if not isinstance(self.amount_paise, int) or isinstance(self.amount_paise, bool) or self.amount_paise < 1:
+            raise InvalidPaymentCommand("amount_paise must be a positive integer")
+        if self.currency != "INR":
+            raise InvalidPaymentCommand("only INR payment intents are enabled")
+
+
+@dataclass(frozen=True, slots=True)
 class RequestRefundCommand:
     """Trusted product-side request to reserve and submit a refund."""
 

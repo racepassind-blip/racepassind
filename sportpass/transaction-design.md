@@ -64,6 +64,13 @@ it must never release stock or validate a session by itself.
    event checkout with a `cashfree_return` marker, and rechecks the existing
    registration/order. If the pointer is unavailable, the UI gives recovery
    guidance and does not create another registration or payment session.
+   A browser return or explicit status check also queues a bounded
+   `ReconcilePayment` command for the existing payment ID. Payments queries
+   Cashfree's server API for the saved provider order and accepts only a
+   normalized, amount/currency/account/environment-bound `SUCCESS` capture;
+   the browser return itself is never evidence. Cashfree webhook delivery is
+   configured to the Payments `/webhooks/cashfree` endpoint, while the status
+   query remains the recovery path for delayed or missed webhook delivery.
 3. Payments verifies webhook raw signature and binding; durably records receipt
    before ACK. Queue processing. Webhook receipt deduplication is distinct from
    payment-effect deduplication because providers may emit several events for one

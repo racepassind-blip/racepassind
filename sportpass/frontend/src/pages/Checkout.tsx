@@ -99,6 +99,9 @@ type V2RegistrationStatus = {
   retryQueued?: boolean;
   retryState?: "queued" | "cooldown" | "limited" | "ready" | "terminal" | string;
   retryAfterSeconds?: number;
+  reconcileQueued?: boolean;
+  reconcileState?: "queued" | "cooldown" | "limited" | "not_ready" | "terminal" | string;
+  reconcileAfterSeconds?: number;
 };
 
 const isV2Api = Boolean(import.meta.env.VITE_API_BASE_URL);
@@ -113,6 +116,19 @@ export function v2GatewayStatus(status: V2RegistrationStatus): string {
   if (status.paymentSessionStatus === "failed") return "session_failed";
   if (status.checkoutToken) return "awaiting";
   return "session_pending";
+}
+
+async function requestV2PaymentReconciliation(currentRegistration: RegistrationResponse): Promise<V2RegistrationStatus> {
+  if (!currentRegistration.v2RegistrationId) throw new Error("Registration reference is missing");
+  const path = currentRegistration.confirmationToken
+    ? `/guest/registrations/${encodeURIComponent(currentRegistration.v2RegistrationId)}/reconcile`
+    : `/registrations/${encodeURIComponent(currentRegistration.v2RegistrationId)}/reconcile`;
+  return apiRequest<V2RegistrationStatus>(path, {
+    method: "POST",
+    ...(currentRegistration.confirmationToken
+      ? { body: JSON.stringify({ confirmationToken: currentRegistration.confirmationToken }) }
+      : {}),
+  });
 }
 
 const EMERGENCY_RIDER_FIELD_IDS = ["emergency_contact_name", "emergency_contact_phone"] as const;
@@ -298,7 +314,18 @@ const Checkout = () => {
         setRegistration(savedRegistration);
         setCurrentStep(2);
         // A return from the provider must check money state before offering a retry.
-        if (isReturn) cashfreeAutoLaunchRef.current = savedRegistration.v2RegistrationId;
+        if (isReturn) {
+          cashfreeAutoLaunchRef.current = savedRegistration.v2RegistrationId;
+          // Cashfree's browser return is only a signal. Ask the backend to
+          // query Cashfree's signed server API and let the normal capture
+          // event path confirm the booking.
+          void requestV2PaymentReconciliation(savedRegistration)
+            .then((result) => {
+              if (v2GatewayStatus(result) !== "session_pending") setGatewayStatus(v2GatewayStatus(result));
+              setSessionPollRun((run) => run + 1);
+            })
+            .catch(() => setGatewayStatus("verification_pending"));
+        }
         setGatewayStatus(isReturn ? "verification_pending" : "session_pending");
         return;
       }
@@ -1217,6 +1244,7 @@ const Checkout = () => {
     setLoading(true);
     try {
       if (isV2Api && registration.v2RegistrationId) {
+        await requestV2PaymentReconciliation(registration);
         const result = await loadV2Status(registration);
         const status = v2GatewayStatus(result);
         setGatewayStatus(status);

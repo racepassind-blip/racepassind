@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 import hashlib
 import hmac
 import json
@@ -116,6 +117,34 @@ def test_cashfree_checkout_returns_session_token_not_fake_url() -> None:
     assert session.checkout_url is None
     assert json.loads(seen["request"].data)["order_amount"] == 520.0
     assert seen["request"].get_header("X-idempotency-key") == "checkout-key-123456"
+
+
+def test_cashfree_fetch_capture_accepts_only_matching_success_payment() -> None:
+    seen = {}
+
+    def opener(request, timeout):
+        seen["request"] = request
+        return _Response([
+            {
+                "order_id": "sp_pay_12345678901234567890123456789012",
+                "cf_payment_id": "cf-success-1",
+                "payment_status": "SUCCESS",
+                "payment_amount": 520.0,
+                "payment_currency": "INR",
+                "payment_time": "2026-11-16T10:00:00+05:30",
+            },
+        ])
+
+    evidence = CashfreeProvider(environment=_environment(), opener=opener).fetch_capture(
+        replace(_payment(), provider_order_id="sp_pay_12345678901234567890123456789012")
+    )
+
+    assert evidence is not None
+    assert evidence.provider_payment_id == "cf-success-1"
+    assert evidence.amount_paise == 52_000
+    assert evidence.provider_order_id == "sp_pay_12345678901234567890123456789012"
+    assert seen["request"].method == "GET"
+    assert seen["request"].full_url.endswith("/pg/orders/sp_pay_12345678901234567890123456789012/payments")
 
 
 def test_cashfree_ip_allowlist_failure_is_retryable_and_preserves_code() -> None:

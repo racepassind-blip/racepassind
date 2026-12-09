@@ -50,6 +50,9 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
     if job_type == "RECORD_MANUAL_REFUND":
         _publish_manual_refund_command(client, table_name, image)
         return
+    if job_type == "RECONCILE_PAYMENT_STATUS":
+        _publish_reconcile_command(client, table_name, image)
+        return
     if job_type != "CREATE_PAYMENT_SESSION":
         return
     org_id = _text(image, "orgId")
@@ -248,6 +251,67 @@ def _publish_manual_refund_command(client: Any, table_name: str, image: dict[str
             separators=(",", ":"),
         ),
     )
+    _mark_dispatched(client, table_name, image)
+
+
+def _publish_reconcile_command(client: Any, table_name: str, image: dict[str, Any]) -> None:
+    """Ask Payments to query Cashfree for an existing provider order."""
+
+    org_id = _text(image, "orgId")
+    order_id = _text(image, "aggregateId")
+    order = _get(client, table_name, order_meta_key(org_id, order_id))
+    payment_id = _text(image, "paymentId")
+    if _optional_text(order, "paymentId") != payment_id:
+        raise RuntimeError("reconcile job does not match the order payment")
+    provider_order_id = _text(image, "providerOrderId")
+    if _optional_text(order, "providerOrderId") != provider_order_id:
+        raise RuntimeError("reconcile job does not match the provider order")
+    amount_paise = _number(image, "amountPaise")
+    currency = _text(image, "currency")
+    registration_id = _text(image, "registrationId")
+    outbox_id = _text(image, "outboxId")
+    payload = {
+        "orderId": order_id,
+        "registrationId": registration_id,
+        "paymentId": payment_id,
+        "providerOrderId": provider_order_id,
+        "amountPaise": amount_paise,
+        "currency": currency,
+    }
+    payload_digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    envelope = {
+        "schema_version": 1,
+        "message_id": f"sportpass-payment-reconcile-{outbox_id}",
+        "product_id": "sportpass",
+        "tenant_id": org_id,
+        "correlation_id": order_id,
+        "causation_id": outbox_id,
+        "occurred_at_epoch": int(time.time()),
+        "idempotency_key": f"reconcile-{payment_id}-{outbox_id}",
+        "payload_digest": payload_digest,
+        "payload": payload,
+    }
+    command = {
+        "payment_id": payment_id,
+        "product_order_id": order_id,
+        "amount_paise": amount_paise,
+        "currency": currency,
+    }
+    import boto3
+
+    boto3.client("sqs").send_message(
+        QueueUrl=_required_environment("PAYMENT_COMMAND_QUEUE_URL"),
+        MessageBody=json.dumps(
+            {"command_type": "ReconcilePayment", "envelope": envelope, "command": command},
+            separators=(",", ":"),
+        ),
+    )
+    print(json.dumps({
+        "event": "payment_reconcile_command_published",
+        "correlationId": order_id,
+        "paymentId": payment_id,
+        "causationId": outbox_id,
+    }))
     _mark_dispatched(client, table_name, image)
 
 

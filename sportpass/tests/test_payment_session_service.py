@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from backend.domain.errors import RegistrationUnavailable
-from backend.persistence.payment_session_service import recover_stale_payment_session, queue_payment_session_retry
+from backend.persistence.payment_session_service import recover_stale_payment_session, queue_payment_reconciliation, queue_payment_session_retry
 
 
 def _s(value: str) -> dict[str, str]:
@@ -41,7 +41,7 @@ def _client(*, owner: str = "user-1", **order_values: dict[str, dict[str, str]])
         _key("ORG#org-1#ORDER#order-1", "META"): {
             "orgId": _s("org-1"), "eventId": _s("event-1"), "ticketId": _s("ticket-1"),
             "status": _s("awaiting_payment"), "paymentStatus": _s("pending"),
-            "participantPayablePaise": _n(2000), "version": _n(3), **order_values,
+            "participantPayablePaise": _n(2000), "currency": _s("INR"), "version": _n(3), **order_values,
         },
     }
     return FakeDynamo(items)
@@ -66,6 +66,44 @@ def test_retry_reconstructs_a_pending_core_job_without_client_amounts() -> None:
     assert update["Update"]["ExpressionAttributeValues"][":retryCount"] == {"N": "1"}
     assert outbox["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
     assert outbox["Put"]["Item"]["aggregateId"] == {"S": "order-1"}
+
+
+def test_reconciliation_queues_provider_lookup_for_existing_payment_only() -> None:
+    client = _client(paymentId=_s("payment-1"), providerOrderId=_s("sp-payment-1"))
+
+    result = queue_payment_reconciliation(
+        client,
+        core_table_name="core",
+        registration_id="registration-1",
+        owner_type="account",
+        owner_id="user-1",
+        now_epoch=1_700_000_000,
+    )
+
+    assert result["reconcileQueued"] is True
+    assert result["reconcileAfterSeconds"] == 10
+    update, outbox = client.transactions[0]
+    assert update["Update"]["ExpressionAttributeValues"][":paymentId"] == {"S": "payment-1"}
+    assert outbox["Put"]["Item"]["jobType"] == {"S": "RECONCILE_PAYMENT_STATUS"}
+    assert outbox["Put"]["Item"]["providerOrderId"] == {"S": "sp-payment-1"}
+
+
+def test_reconciliation_respects_cooldown_and_does_not_create_another_payment() -> None:
+    client = _client(
+        paymentId=_s("payment-1"),
+        providerOrderId=_s("sp-payment-1"),
+        paymentReconciliationAtEpoch=_n(1_700_000_000),
+    )
+    result = queue_payment_reconciliation(
+        client,
+        core_table_name="core",
+        registration_id="registration-1",
+        owner_type="account",
+        owner_id="user-1",
+        now_epoch=1_700_000_005,
+    )
+    assert result["reconcileState"] == "cooldown"
+    assert client.transactions == []
 
 
 def test_retry_requires_the_registered_owner() -> None:

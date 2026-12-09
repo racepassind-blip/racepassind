@@ -55,6 +55,7 @@ def test_guest_routes_are_distinct_public_contracts() -> None:
     assert _route({"routeKey": "POST /guest/events/{eventId}/registrations"}) == "POST /guest/events/{eventId}/registrations"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/status"}) == "POST /guest/registrations/{registrationId}/status"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/resume"}) == "POST /guest/registrations/{registrationId}/resume"
+    assert _route({"routeKey": "POST /guest/registrations/{registrationId}/reconcile"}) == "POST /guest/registrations/{registrationId}/reconcile"
     assert _route({"routeKey": "POST /guest/registrations/{registrationId}/ticket"}) == "POST /guest/registrations/{registrationId}/ticket"
     assert _route({"routeKey": "POST /public/tickets/{registrationId}/access"}) == "POST /public/tickets/{registrationId}/access"
 

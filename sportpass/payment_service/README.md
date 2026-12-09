@@ -33,8 +33,10 @@ deduplicated `PaymentSessionReady` replay event so a lost result delivery can be
 repaired. After the queue's bounded temporary-error retries, Payments records a
 sanitized `provider_unavailable` failure event instead of leaving Core pending
 forever. The DynamoDB store and command SQS event-source handler are connected
-for both CreatePayment and RequestRefund; provider reconciliation and
-operational tooling remain.
+for CreatePayment, ReconcilePayment and RequestRefund. Reconciliation queries
+Cashfree's server API for the saved provider order and feeds only normalized
+success evidence through the same capture state machine used by signed
+webhooks.
 
 The SQS `commandWorker` and `DynamoPaymentStore` are now connected. Malformed
 commands leave the retry loop, unexpected storage/provider failures request a
@@ -58,13 +60,12 @@ intents, provider verification, manual refund evidence and reconciliation used b
 and future products.
 
 The current implementation contains provider-neutral contracts, pure state
-transitions, the Cashfree adapter, checkout/refund workers, signed webhook
-ingress and webhook consumer. It has not been deployed and is not production
-ready: remaining milestones are provider reconciliation, cross-stack
-authorization configuration, organizer/event-wide cancellation workflows,
-identity integration and sandbox acceptance testing. Provider adapters must bind
+transitions, the Cashfree adapter, checkout/refund/reconciliation workers,
+signed webhook ingress and webhook consumer. Provider adapters bind
 amount/currency/account/environment/order to the saved intent and reconcile
-ambiguous outcomes.
+ambiguous outcomes. Deployment acceptance still requires cross-stack
+authorization configuration, organizer/event-wide cancellation workflows,
+identity integration and sandbox acceptance testing.
 
 The service receives trusted backend commands through an authenticated queue or
 service interface. Browsers never supply the authoritative amount, merchant

@@ -53,6 +53,53 @@ class CheckoutWorkResult:
     payment: PaymentAggregate
 
 
+@dataclass(frozen=True, slots=True)
+class ReconcileJob:
+    payment_id: str
+    product_order_id: str
+    amount_paise: int
+    currency: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileWorkResult:
+    status: str
+    evidence: object | None = None
+
+
+class ReconcileWorker:
+    """Query the provider after a browser return or missed webhook.
+
+    A provider success is still passed through the existing payment store and
+    state machine. The browser can request this work, but it can never supply
+    the capture evidence itself.
+    """
+
+    def __init__(self, store: "ReconcileStore", provider: PaymentProvider) -> None:
+        self._store = store
+        self._provider = provider
+
+    def process(self, job: ReconcileJob) -> ReconcileWorkResult:
+        payment = self._store.get_payment(job.payment_id)
+        if (
+            payment.product_order_id != job.product_order_id
+            or payment.amount_paise != job.amount_paise
+            or payment.currency != job.currency
+        ):
+            raise PaymentMismatch("reconcile command does not match the saved payment")
+        if payment.status.value == "captured":
+            return ReconcileWorkResult("already_captured")
+        evidence = self._provider.fetch_capture(payment)
+        if evidence is None:
+            return ReconcileWorkResult("pending")
+        result = self._store.apply_capture(evidence, now_epoch=int(time.time()))
+        return ReconcileWorkResult(result, evidence)
+
+
+class ReconcileStore(PaymentStore, Protocol):
+    def apply_capture(self, evidence, *, now_epoch: int | None = None) -> str: ...
+
+
 class CheckoutWorker:
     """Provider call outside the DB transaction, with safe replay semantics."""
 

@@ -6,7 +6,7 @@ from botocore.exceptions import ClientError
 import pytest
 
 from payment_service.handlers import command as command_handler
-from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderTemporaryError, ProviderRefundStatus, RefundEvidence
+from payment_service.payment_domain import CaptureEvidence, PaymentAggregate, ProviderPermanentError, ProviderTemporaryError, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_persistence.dynamodb_store import StoredRefund
 
 
@@ -129,6 +129,44 @@ class ReadyReplayStore(CheckoutFailureStore):
         return "replayed"
 
 
+class ReconcileStore:
+    def __init__(self) -> None:
+        self.payment = PaymentAggregate(
+            payment_id="payment-1",
+            product_id="sportpass",
+            tenant_id="org-1",
+            product_order_id="order-1",
+            amount_paise=2_000,
+            currency="INR",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            merchant_reference="sportpass-payment-1",
+            provider_order_id="sp-payment-1",
+        )
+        self.evidence = None
+
+    def get_payment(self, payment_id):
+        assert payment_id == "payment-1"
+        return self.payment
+
+    def apply_capture(self, evidence, *, now_epoch=None):
+        self.evidence = evidence
+        return "PaymentCaptured"
+
+
+class ReconcileProvider:
+    def fetch_capture(self, payment):
+        return CaptureEvidence(
+            provider_payment_id="cf-payment-1",
+            amount_paise=2_000,
+            currency="INR",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            captured_at_epoch=1_700_000_000,
+            provider_order_id="sp-payment-1",
+        )
+
+
 def test_command_handler_durably_records_permanent_checkout_provider_failure(monkeypatch) -> None:
     store = CheckoutFailureStore()
     monkeypatch.setattr(
@@ -194,6 +232,29 @@ def test_command_handler_replays_ready_session_for_duplicate_command(monkeypatch
     store = ReadyReplayStore()
     command_handler._process_record(store, {"body": json.dumps(_checkout_body())})
     assert store.replay == ("payment-1", "outbox-1")
+
+
+def test_command_handler_reconciles_existing_payment_from_provider(monkeypatch) -> None:
+    store = ReconcileStore()
+    monkeypatch.setattr(command_handler, "_provider", lambda: ReconcileProvider())
+    body = {
+        "command_type": "ReconcilePayment",
+        "envelope": {
+            "schema_version": 1, "message_id": "reconcile-message-1", "product_id": "sportpass",
+            "tenant_id": "org-1", "correlation_id": "order-1", "causation_id": "reconcile-1",
+            "occurred_at_epoch": 1_700_000_000, "idempotency_key": "reconcile-payment-1-reconcile-1",
+            "payload_digest": "reconcile-digest-1",
+        },
+        "command": {
+            "payment_id": "payment-1", "product_order_id": "order-1",
+            "amount_paise": 2_000, "currency": "INR",
+        },
+    }
+
+    command_handler._process_record(store, {"body": json.dumps(body)})
+
+    assert store.evidence is not None
+    assert store.evidence.provider_payment_id == "cf-payment-1"
 
 
 def test_temporary_provider_failure_becomes_durable_after_queue_limit(monkeypatch) -> None:

@@ -25,7 +25,7 @@ from backend.persistence.cancellation_service import canonical_cancellation_dige
 from backend.persistence.registration_status_service import get_registration_status
 from backend.persistence.waitlist_service import join_waitlist, resolve_offer
 from backend.persistence.guest_registration_service import claim_guest_registration, get_guest_records, get_guest_status, guest_owner_id
-from backend.persistence.payment_session_service import queue_payment_session_retry
+from backend.persistence.payment_session_service import queue_payment_reconciliation, queue_payment_session_retry
 from backend.secrets import ticket_signing_secret
 
 
@@ -174,6 +174,37 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             )
             return _response(200, {**status, **retry}, request_id)
 
+        if route == "POST /guest/registrations/{registrationId}/reconcile":
+            import boto3
+
+            body = _json_body(event)
+            if set(body) != {"confirmationToken"}:
+                raise ValueError("body must contain only confirmationToken")
+            client = boto3.client("dynamodb")
+            table = _required_environment("CORE_TABLE_NAME")
+            registration_id = _path_value(event, "registrationId")
+            token = _bounded_text(body.get("confirmationToken"), "confirmationToken", 40, 200)
+            lookup, _, _ = get_guest_records(
+                client,
+                core_table_name=table,
+                registration_id=registration_id,
+                confirmation_token=token,
+            )
+            guest_owner = _optional_text(lookup, "participantId")
+            if guest_owner is None:
+                raise RegistrationUnavailable("registration is not available")
+            reconcile = queue_payment_reconciliation(
+                client,
+                core_table_name=table,
+                registration_id=registration_id,
+                owner_type="guest",
+                owner_id=guest_owner,
+            )
+            status = get_guest_status(
+                client, core_table_name=table, registration_id=registration_id, confirmation_token=token,
+            )
+            return _response(200, {**status, **reconcile}, request_id)
+
         if route == "POST /guest/registrations/{registrationId}/ticket":
             import boto3
 
@@ -278,6 +309,27 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 )
                 return _response(200, {**status, **retry}, request_id)
             return _response(200, {**status, "confirmationToken": token, "v2RegistrationId": status["registrationId"]}, request_id)
+        if route == "POST /registrations/{registrationId}/reconcile":
+            status = get_registration_status(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                caller_id=caller_id,
+                registration_id=_path_value(event, "registrationId"),
+            )
+            reconcile = queue_payment_reconciliation(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                registration_id=_path_value(event, "registrationId"),
+                owner_type="account",
+                owner_id=caller_id,
+            )
+            status = get_registration_status(
+                boto3.client("dynamodb"),
+                core_table_name=_required_environment("CORE_TABLE_NAME"),
+                caller_id=caller_id,
+                registration_id=_path_value(event, "registrationId"),
+            )
+            return _response(200, {**status, **reconcile}, request_id)
         if route == "POST /registrations/{registrationId}/refund-request":
             body = _json_body(event)
             if set(body) - {"refund_reason", "participant_comments"} or "refund_reason" not in body:
@@ -629,6 +681,8 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /guest/registrations/{registrationId}/status"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/resume"):
         return "POST /guest/registrations/{registrationId}/resume"
+    if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/reconcile"):
+        return "POST /guest/registrations/{registrationId}/reconcile"
     if method == "POST" and isinstance(path, str) and path.startswith("/guest/registrations/") and path.endswith("/ticket"):
         return "POST /guest/registrations/{registrationId}/ticket"
     if method == "POST" and isinstance(path, str) and path.startswith("/public/tickets/") and path.endswith("/access"):
@@ -643,6 +697,8 @@ def _route(event: dict[str, Any]) -> str:
         return "GET /registrations/{registrationId}"
     if method == "POST" and isinstance(path, str) and path.startswith("/registrations/") and path.endswith("/resume"):
         return "POST /registrations/{registrationId}/resume"
+    if method == "POST" and isinstance(path, str) and path.startswith("/registrations/") and path.endswith("/reconcile"):
+        return "POST /registrations/{registrationId}/reconcile"
     if method == "POST" and isinstance(path, str) and path.startswith("/registrations/") and path.endswith("/refund-request"):
         return "POST /registrations/{registrationId}/refund-request"
     if method == "POST" and isinstance(path, str) and path.startswith("/refunds/") and path.endswith("/confirm-received"):

@@ -22,6 +22,9 @@ RETRY_COOLDOWN_SECONDS = 15
 RETRY_WINDOW_SECONDS = 10 * 60
 MAX_RETRIES_PER_WINDOW = 5
 STALE_SESSION_SECONDS = 30
+RECONCILE_COOLDOWN_SECONDS = 10
+RECONCILE_WINDOW_SECONDS = 10 * 60
+MAX_RECONCILES_PER_WINDOW = 6
 
 
 class PaymentSessionClient(Protocol):
@@ -210,6 +213,136 @@ def recover_stale_payment_session(
         if _is_conditional_failure(error):
             return {"retryQueued": False, "retryState": "raced"}
         raise
+
+
+def queue_payment_reconciliation(
+    client: PaymentSessionClient,
+    *,
+    core_table_name: str,
+    registration_id: str,
+    owner_type: str,
+    owner_id: str,
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    """Queue a bounded provider-status lookup for an existing payment.
+
+    This path never creates a registration or a checkout session. It only
+    asks Payments to query the provider for the already-bound payment order.
+    """
+
+    resolved = resolve_registration_lookup(client, core_table_name, registration_id)
+    if resolved is None:
+        raise RegistrationUnavailable("registration is not available")
+    canonical_id, lookup = resolved
+    if _text(lookup, "ownerType") != owner_type or _text(lookup, "participantId") != owner_id:
+        raise RegistrationUnavailable("registration is not available")
+    org_id = _text(lookup, "orgId")
+    order_id = _text(lookup, "orderId")
+    registration = _get(client, core_table_name, registration_meta_key(org_id, canonical_id))
+    order = _get(client, core_table_name, order_meta_key(org_id, order_id))
+    if registration is None or order is None:
+        raise RegistrationUnavailable("registration is not available")
+
+    if _optional_text(order, "paymentStatus") != "pending":
+        return {"reconcileQueued": False, "reconcileState": "terminal", "reconcileAfterSeconds": 0}
+    payment_id = _optional_text(order, "paymentId")
+    provider_order_id = _optional_text(order, "providerOrderId")
+    if not payment_id or not provider_order_id:
+        return {"reconcileQueued": False, "reconcileState": "not_ready", "reconcileAfterSeconds": 0}
+    if _optional_text(order, "status") != "awaiting_payment":
+        return {"reconcileQueued": False, "reconcileState": "terminal", "reconcileAfterSeconds": 0}
+
+    now = int(time.time()) if now_epoch is None else now_epoch
+    last_request = _optional_number(order, "paymentReconciliationAtEpoch")
+    if last_request is not None and now < last_request + RECONCILE_COOLDOWN_SECONDS:
+        return {
+            "reconcileQueued": False,
+            "reconcileState": "cooldown",
+            "reconcileAfterSeconds": last_request + RECONCILE_COOLDOWN_SECONDS - now,
+        }
+    window_started = _optional_number(order, "paymentReconciliationWindowStartEpoch")
+    reconcile_count = _optional_number(order, "paymentReconciliationCount") or 0
+    if window_started is None or now - window_started >= RECONCILE_WINDOW_SECONDS:
+        window_started = now
+        reconcile_count = 0
+    if reconcile_count >= MAX_RECONCILES_PER_WINDOW:
+        return {
+            "reconcileQueued": False,
+            "reconcileState": "limited",
+            "reconcileAfterSeconds": max(1, window_started + RECONCILE_WINDOW_SECONDS - now),
+        }
+
+    outbox_id = f"payment-reconcile-{order_id}-{uuid.uuid4().hex}"
+    outbox_key = {"PK": f"ORG#{org_id}#OUTBOX#{outbox_id}", "SK": "META"}
+    next_count = reconcile_count + 1
+    client.transact_write_items(
+        TransactItems=[
+            {
+                "Update": {
+                    "TableName": core_table_name,
+                    "Key": _typed_key(order_meta_key(org_id, order_id)),
+                    "UpdateExpression": (
+                        "SET paymentReconciliationAtEpoch = :now, "
+                        "paymentReconciliationWindowStartEpoch = :windowStarted, "
+                        "paymentReconciliationCount = :count, "
+                        "updatedAtEpoch = :now, version = version + :one"
+                    ),
+                    "ConditionExpression": (
+                        "#status = :awaiting AND #paymentStatus = :pending AND version = :version "
+                        "AND paymentId = :paymentId AND providerOrderId = :providerOrderId "
+                        "AND (attribute_not_exists(paymentReconciliationAtEpoch) "
+                        "OR paymentReconciliationAtEpoch <= :eligibleAt)"
+                    ),
+                    "ExpressionAttributeNames": {"#status": "status", "#paymentStatus": "paymentStatus"},
+                    "ExpressionAttributeValues": {
+                        ":awaiting": {"S": "awaiting_payment"},
+                        ":pending": {"S": "pending"},
+                        ":version": {"N": str(_number(order, "version"))},
+                        ":paymentId": {"S": payment_id},
+                        ":providerOrderId": {"S": provider_order_id},
+                        ":eligibleAt": {"N": str(now - RECONCILE_COOLDOWN_SECONDS)},
+                        ":now": {"N": str(now)},
+                        ":windowStarted": {"N": str(window_started)},
+                        ":count": {"N": str(next_count)},
+                        ":one": {"N": "1"},
+                    },
+                }
+            },
+            {
+                "Put": {
+                    "TableName": core_table_name,
+                    "Item": {
+                        **_typed_key(outbox_key),
+                        "entityType": {"S": "JOB_INTENT"},
+                        "schemaVersion": {"N": "1"},
+                        "jobType": {"S": "RECONCILE_PAYMENT_STATUS"},
+                        "aggregateType": {"S": "ORDER"},
+                        "aggregateId": {"S": order_id},
+                        "outboxId": {"S": outbox_id},
+                        "orgId": {"S": org_id},
+                        "registrationId": {"S": canonical_id},
+                        "paymentId": {"S": payment_id},
+                        "providerOrderId": {"S": provider_order_id},
+                        "amountPaise": {"N": str(_number(order, "participantPayablePaise"))},
+                        "currency": {"S": _text(order, "currency")},
+                        "status": {"S": "pending"},
+                        "attempts": {"N": "0"},
+                        "availableAtEpoch": {"N": str(now)},
+                        "createdAtEpoch": {"N": str(now)},
+                        "G3PK": {"S": _payment_work_partition(outbox_id, now)},
+                        "G3SK": {"S": f"{now}#{outbox_id}"},
+                    },
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
+        ]
+    )
+    return {
+        "reconcileQueued": True,
+        "reconcileState": "queued",
+        "reconcileAfterSeconds": RECONCILE_COOLDOWN_SECONDS,
+        "registrationId": canonical_id,
+    }
 
 
 def _payment_work_partition(outbox_id: str, now_epoch: int) -> str:

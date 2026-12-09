@@ -96,6 +96,47 @@ def test_registration_outbox_publishes_idempotent_payment_command(monkeypatch):
     assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
 
 
+def test_reconciliation_outbox_publishes_existing_payment_lookup(monkeypatch):
+    monkeypatch.setenv("CORE_TABLE_NAME", "core")
+    monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "queue")
+    order = {
+        "paymentId": {"S": "payment-1"},
+        "providerOrderId": {"S": "sp-payment-1"},
+        "status": {"S": "awaiting_payment"},
+        "paymentStatus": {"S": "pending"},
+        "participantPayablePaise": {"N": "2000"},
+        "currency": {"S": "INR"},
+    }
+    core = _CoreClient(order, {})
+    sqs = _SQS()
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: sqs))
+    _process_record(
+        core,
+        {
+            "eventName": "INSERT",
+            "dynamodb": {"NewImage": {
+                "PK": {"S": "ORG#org-1#OUTBOX#reconcile-1"},
+                "SK": {"S": "META"},
+                "entityType": {"S": "JOB_INTENT"},
+                "jobType": {"S": "RECONCILE_PAYMENT_STATUS"},
+                "status": {"S": "pending"},
+                "orgId": {"S": "org-1"},
+                "aggregateId": {"S": "order-1"},
+                "outboxId": {"S": "reconcile-1"},
+                "registrationId": {"S": "registration-1"},
+                "paymentId": {"S": "payment-1"},
+                "providerOrderId": {"S": "sp-payment-1"},
+                "amountPaise": {"N": "2000"},
+                "currency": {"S": "INR"},
+            }},
+        },
+    )
+    message = json.loads(sqs.messages[0]["MessageBody"])
+    assert message["command_type"] == "ReconcilePayment"
+    assert message["command"]["payment_id"] == "payment-1"
+    assert core.updates[0]["ExpressionAttributeValues"][":dispatched"] == {"S": "dispatched"}
+
+
 def test_cancellation_outbox_publishes_request_refund_command(monkeypatch):
     monkeypatch.setenv("CORE_TABLE_NAME", "core")
     monkeypatch.setenv("PAYMENT_COMMAND_QUEUE_URL", "queue")

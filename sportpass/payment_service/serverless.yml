@@ -35,7 +35,13 @@ provider:
     PAYMENT_REFUND_MODE: ${env:PAYMENT_REFUND_MODE, 'manual'}
     CASHFREE_API_VERSION: ${env:CASHFREE_API_VERSION, '2026-01-01'}
     CASHFREE_SECRET_NAME: ${env:CASHFREE_SECRET_NAME, ''}
-    CASHFREE_WEBHOOK_URL: ${env:CASHFREE_WEBHOOK_URL, ''}
+    # Keep Cashfree webhook delivery enabled even when the deployment variable
+    # is absent. The fallback is the API endpoint created by this stack.
+    CASHFREE_WEBHOOK_URL:
+      Fn::If:
+        - HasCashfreeWebhookOverride
+        - ${env:CASHFREE_WEBHOOK_URL, ''}
+        - Fn::Sub: 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhooks/cashfree'
 
 package:
   patterns:
@@ -128,6 +134,12 @@ functions:
           functionResponseType: ReportBatchItemFailures
 
 resources:
+  Conditions:
+    HasCashfreeWebhookOverride:
+      Fn::Not:
+        - Fn::Equals:
+            - ${env:CASHFREE_WEBHOOK_URL, ''}
+            - ''
   Resources:
     PaymentWorkerRole:
       Type: AWS::IAM::Role

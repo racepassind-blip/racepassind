@@ -118,8 +118,11 @@ secret name pattern. The secret loader caches the value for the lifetime of a
 Lambda execution environment and never logs it.
 
 Non-secret configuration remains normal deployment configuration: AWS region,
-stage, API origin, Cashfree sandbox/production mode, webhook URL, Cashfree
-merchant account identifier, and payment return URL. Set
+stage, API origin, Cashfree sandbox/production mode, Cashfree merchant account
+identifier, and payment return URL. The Payments stack derives its default
+webhook URL from its own API Gateway endpoint (`/webhooks/cashfree`); an
+explicit `CASHFREE_WEBHOOK_URL` may still override it for a custom endpoint.
+Set
 `SPORTPASS_DEV_PAYMENT_MERCHANT_ACCOUNT_ID` to the same value as
 `CASHFREE_CLIENT_ID` in the `CASHFREE_SECRET_NAME` document. The core stack
 uses that identifier only to bind its payment command to the payment-service

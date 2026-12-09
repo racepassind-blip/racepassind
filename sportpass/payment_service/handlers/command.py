@@ -10,20 +10,20 @@ import time
 from typing import Any
 
 try:
-    from payment_service.payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_service.payment_domain.contracts import CreatePaymentCommand, ReconcilePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
     from payment_service.payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
     from payment_service.payment_persistence.dynamodb_store import DynamoPaymentStore
     from payment_service.payment_providers.cashfree import CashfreeProvider
-    from payment_service.payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
+    from payment_service.payment_worker import CheckoutJob, CheckoutWorker, ReconcileJob, ReconcileWorker, RefundJob, RefundWorker
     from payment_service.secrets import SecretConfigurationError, SecretManagerError, cashfree_environment
 except ModuleNotFoundError:  # Serverless packages this directory as the service root.
-    from payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
+    from payment_domain.contracts import CreatePaymentCommand, ReconcilePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
     from payment_domain.providers import ProviderPermanentError, ProviderTemporaryError
     from payment_persistence.dynamodb_store import DynamoPaymentStore
     from payment_providers.cashfree import CashfreeProvider
-    from payment_worker import CheckoutJob, CheckoutWorker, RefundJob, RefundWorker
+    from payment_worker import CheckoutJob, CheckoutWorker, ReconcileJob, ReconcileWorker, RefundJob, RefundWorker
     from secrets import SecretConfigurationError, SecretManagerError, cashfree_environment
 
 
@@ -44,6 +44,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str
             # leave the retry loop and retain only a sanitized diagnostic.
             print(json.dumps({
                 "event": "payment_command_rejected",
+                "messageId": message_id,
+                "errorType": type(error).__name__,
+            }))
+        except PaymentMismatch as error:
+            print(json.dumps({
+                "event": "payment_command_review",
                 "messageId": message_id,
                 "errorType": type(error).__name__,
             }))
@@ -84,6 +90,9 @@ def _process_record(store: DynamoPaymentStore, record: dict[str, Any]) -> None:
         return
     if command_type == "RecordManualRefund":
         _process_manual_refund_record(store, envelope, decoded.get("command"))
+        return
+    if command_type == "ReconcilePayment":
+        _process_reconcile_record(store, envelope, decoded.get("command"))
         return
     if command_type != "CreatePayment":
         raise InvalidPaymentCommand("unsupported payment command type")
@@ -302,6 +311,43 @@ def _process_refund_record(
         raise ProviderTemporaryError("provider refund requires queue retry")
 
 
+def _process_reconcile_record(
+    store: DynamoPaymentStore,
+    envelope: ServiceEnvelope,
+    value: Any,
+) -> None:
+    command = _reconcile_command(value)
+    payment = store.get_payment(command.payment_id)
+    if (
+        payment.product_id != envelope.product_id
+        or payment.tenant_id != envelope.tenant_id
+        or payment.product_order_id != command.product_order_id
+        or payment.amount_paise != command.amount_paise
+        or payment.currency != command.currency
+    ):
+        raise PaymentMismatch("reconcile command does not match the saved payment")
+    try:
+        provider = _provider()
+    except ProviderPermanentError:
+        # Configuration errors are surfaced through logs and the next explicit
+        # status request. They must not cause an unbounded SQS retry loop.
+        raise
+    result = ReconcileWorker(store, provider).process(
+        ReconcileJob(
+            payment_id=command.payment_id,
+            product_order_id=command.product_order_id,
+            amount_paise=command.amount_paise,
+            currency=command.currency,
+        )
+    )
+    print(json.dumps({
+        "event": "payment_reconcile_result",
+        "correlationId": payment.product_order_id,
+        "paymentId": payment.payment_id,
+        "result": result.status,
+    }))
+
+
 def _process_manual_refund_record(
     store: DynamoPaymentStore,
     envelope: ServiceEnvelope,
@@ -364,6 +410,17 @@ def _command(value: Any) -> CreatePaymentCommand:
         customer_email=value.get("customer_email"),
         customer_name=value.get("customer_name"),
         return_url=value.get("return_url"),
+    )
+
+
+def _reconcile_command(value: Any) -> ReconcilePaymentCommand:
+    if not isinstance(value, dict):
+        raise InvalidPaymentCommand("command must be an object")
+    return ReconcilePaymentCommand(
+        payment_id=value.get("payment_id"),
+        product_order_id=value.get("product_order_id"),
+        amount_paise=value.get("amount_paise"),
+        currency=value.get("currency"),
     )
 
 

@@ -401,6 +401,15 @@ adapter, frontend config, selector entry, and contract/regression tests.
   then performs the normal authoritative status check. A missing browser
   pointer shows recovery guidance and never starts a new registration or
   payment order.
+  A browser return or explicit status check may also enqueue one bounded
+  `ReconcilePayment` command for the existing payment ID. Payments queries
+  Cashfree's server API with the saved provider order, amount, currency,
+  merchant account and environment; only normalized `SUCCESS` evidence enters
+  the existing capture state machine. A browser return, Cashfree SDK result, or
+  provider dashboard result is never treated as capture evidence. The Payments
+  stack must set Cashfree's signed webhook notify URL to its
+  `/webhooks/cashfree` endpoint; reconciliation remains the recovery path for
+  delayed or missed webhook delivery.
 - Payment amounts are integer paise with INR currency at the domain boundary.
   Preserve exact amount, order, provider account/environment, and payment ID
   bindings across checkout, reconciliation, and refunds.

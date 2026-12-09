@@ -2,6 +2,7 @@
 
 from .contracts import (
     CreatePaymentCommand,
+    ReconcilePaymentCommand,
     PaymentEvent,
     PaymentEventType,
     RecordManualRefundCommand,
@@ -43,6 +44,7 @@ __all__ = [
     "CaptureEvidence",
     "CheckoutSession",
     "CreatePaymentCommand",
+    "ReconcilePaymentCommand",
     "InvalidPaymentCommand",
     "PaymentAggregate",
     "PaymentEvent",

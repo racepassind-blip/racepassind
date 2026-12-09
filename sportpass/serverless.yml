@@ -857,6 +857,11 @@ functions:
             name: sportpassJwt
       - httpApi:
           method: POST
+          path: /registrations/{registrationId}/reconcile
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
           path: /registrations/{registrationId}/refund-request
           authorizer:
             name: sportpassJwt
@@ -880,6 +885,9 @@ functions:
       - httpApi:
           method: POST
           path: /guest/registrations/{registrationId}/resume
+      - httpApi:
+          method: POST
+          path: /guest/registrations/{registrationId}/reconcile
       - httpApi:
           method: POST
           path: /guest/registrations/{registrationId}/ticket
