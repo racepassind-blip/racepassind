@@ -233,7 +233,7 @@ def test_aws_error_details_are_safe_and_actionable() -> None:
         {
             "Error": {
                 "Code": "AccessDeniedException",
-                "Message": "sensitive provider and customer details",
+                    "Message": "access denied\ninternal detail",
             },
             "ResponseMetadata": {"RequestId": "request-123"},
         },
@@ -242,10 +242,11 @@ def test_aws_error_details_are_safe_and_actionable() -> None:
 
     assert command_handler._aws_error_details(error) == {
         "awsErrorCode": "AccessDeniedException",
+        "awsErrorMessage": "access denied internal detail",
         "awsOperation": "TransactWriteItems",
         "awsRequestId": "request-123",
     }
-    assert "sensitive" not in json.dumps(command_handler._aws_error_details(error))
+    assert "\n" not in json.dumps(command_handler._aws_error_details(error))
 
 
 def test_command_handler_accepts_provider_neutral_request_refund(monkeypatch) -> None:

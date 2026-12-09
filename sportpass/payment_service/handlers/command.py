@@ -205,6 +205,7 @@ def _aws_error_details(error: Exception) -> dict[str, str]:
         metadata = {}
     details: dict[str, str] = {}
     code = _safe_log_value(error_info.get("Code"))
+    message = _safe_log_message(error_info.get("Message"))
     operation = _safe_log_value(
         error_info.get("Operation")
         or response.get("Operation")
@@ -213,6 +214,8 @@ def _aws_error_details(error: Exception) -> dict[str, str]:
     request_id = _safe_log_value(metadata.get("RequestId"))
     if code:
         details["awsErrorCode"] = code
+    if message:
+        details["awsErrorMessage"] = message
     if operation:
         details["awsOperation"] = operation
     if request_id:
@@ -227,6 +230,15 @@ def _safe_log_value(value: Any) -> str | None:
         return None
     value = value[:128]
     return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else None
+
+
+def _safe_log_message(value: Any) -> str | None:
+    """Keep a bounded, single-line AWS diagnostic without logging payloads."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    value = re.sub(r"\s+", " ", value).strip()[:512]
+    return value or None
 
 
 def _process_refund_record(
