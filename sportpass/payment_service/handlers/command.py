@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -60,6 +61,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str
                 "event": "payment_command_retry",
                 "messageId": message_id,
                 "errorType": type(error).__name__,
+                **_aws_error_details(error),
             }))
             failures.append({"itemIdentifier": message_id})
     return {"batchItemFailures": failures}
@@ -187,6 +189,44 @@ def _max_checkout_receives() -> int:
         return max(1, int(raw))
     except ValueError:
         return 5
+
+
+def _aws_error_details(error: Exception) -> dict[str, str]:
+    """Return safe AWS metadata without logging provider or customer data."""
+
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return {}
+    error_info = response.get("Error")
+    metadata = response.get("ResponseMetadata")
+    if not isinstance(error_info, dict):
+        error_info = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    details: dict[str, str] = {}
+    code = _safe_log_value(error_info.get("Code"))
+    operation = _safe_log_value(
+        error_info.get("Operation")
+        or response.get("Operation")
+        or getattr(error, "operation_name", None)
+    )
+    request_id = _safe_log_value(metadata.get("RequestId"))
+    if code:
+        details["awsErrorCode"] = code
+    if operation:
+        details["awsOperation"] = operation
+    if request_id:
+        details["awsRequestId"] = request_id
+    return details
+
+
+def _safe_log_value(value: Any) -> str | None:
+    """Keep only bounded identifier-like values suitable for structured logs."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    value = value[:128]
+    return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else None
 
 
 def _process_refund_record(

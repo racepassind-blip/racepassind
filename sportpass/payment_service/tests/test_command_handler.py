@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 
-from payment_service.handlers import command as command_handler
+from botocore.exceptions import ClientError
 import pytest
 
+from payment_service.handlers import command as command_handler
 from payment_service.payment_domain import PaymentAggregate, ProviderPermanentError, ProviderTemporaryError, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_persistence.dynamodb_store import StoredRefund
 
@@ -225,6 +226,26 @@ def test_temporary_provider_failure_is_retried_before_queue_limit(monkeypatch) -
             {"body": json.dumps(_checkout_body()), "attributes": {"ApproximateReceiveCount": "4"}},
         )
     assert store.failure is None
+
+
+def test_aws_error_details_are_safe_and_actionable() -> None:
+    error = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": "sensitive provider and customer details",
+            },
+            "ResponseMetadata": {"RequestId": "request-123"},
+        },
+        "TransactWriteItems",
+    )
+
+    assert command_handler._aws_error_details(error) == {
+        "awsErrorCode": "AccessDeniedException",
+        "awsOperation": "TransactWriteItems",
+        "awsRequestId": "request-123",
+    }
+    assert "sensitive" not in json.dumps(command_handler._aws_error_details(error))
 
 
 def test_command_handler_accepts_provider_neutral_request_refund(monkeypatch) -> None:
