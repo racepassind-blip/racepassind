@@ -149,6 +149,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - dynamodb:GetItem
+                    - dynamodb:PutItem
                     - dynamodb:Query
                     - dynamodb:UpdateItem
                     - dynamodb:TransactWriteItems

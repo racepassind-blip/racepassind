@@ -178,7 +178,7 @@ def audit_integrations(root: str | Path = ".") -> list[AuditIssue]:
         ("backend/integration/notification_result_consumer.py", core_path, core, "NotificationResultConsumerRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
         ("backend/integration/ticket_command_publisher.py", core_path, core, "TicketCommandPublisherRole", ("dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
         ("backend/integration/ticket_worker.py", core_path, core, "TicketWorkerRole", ("dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
-        ("payment_service/handlers/command.py", payment_path, payments, "PaymentWorkerRole", ("dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
+        ("payment_service/handlers/command.py", payment_path, payments, "PaymentWorkerRole", ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems", "sqs:ReceiveMessage", "sqs:DeleteMessage")),
         ("payment_service/handlers/webhook.py", payment_path, payments, "PaymentWebhookIngressRole", ("dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "sqs:SendMessage")),
         ("payment_service/handlers/webhook_consumer.py", payment_path, payments, "PaymentWorkerRole", ("dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems")),
         ("payment_service/handlers/event_publisher.py", payment_path, payments, "PaymentEventPublisherRole", ("dynamodb:UpdateItem", "dynamodb:DescribeStream", "sqs:SendMessage")),
