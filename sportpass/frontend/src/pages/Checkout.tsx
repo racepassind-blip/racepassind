@@ -20,7 +20,7 @@ import { scrollToTop } from "@/lib/scroll";
 import { computeSportPassFeePaise, formatPaise } from "@/lib/platform-fee";
 import { launchCashfree } from "@/lib/cashfree";
 import { ageOnDate, formatBirthDateRange, matchingAgeCategories, type AgeCategoryRule } from "@/lib/age-categories";
-import { CASHFREE_RETURN_EVENT_KEY, CASHFREE_CHECKOUT_PREFIX } from "@/pages/CashfreeReturn";
+import { CASHFREE_RETURN_EVENT_KEY, CASHFREE_CHECKOUT_PREFIX, clearCashfreeCheckout } from "@/pages/CashfreeReturn";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
@@ -109,6 +109,7 @@ type V2RegistrationStatus = {
 };
 
 const isV2Api = Boolean(import.meta.env.VITE_API_BASE_URL);
+const maxTicketsPerTransaction = isV2Api ? 1 : MAX_TICKETS_PER_TRANSACTION;
 const V2_SESSION_POLL_ATTEMPTS = 6;
 // Check quickly while the payment worker is likely to be finishing, then back
 // off so a slow provider does not turn the checkout page into a tight loop.
@@ -333,6 +334,22 @@ const Checkout = () => {
       const savedRegistration = saved ? JSON.parse(saved) as BatchRegistrationResponse : null;
       const isReturn = new URLSearchParams(location.search).has("cashfree_return");
       if (isV2Api && savedRegistration?.v2RegistrationId) {
+        // A confirmed booking is kept separately for the confirmation page.
+        // Do not let that old payment session hijack a later visit to the
+        // event and skip the participant form.
+        let savedConfirmation: { event?: { id?: string }; v2RegistrationId?: string; status?: string; paymentStatus?: string } | null = null;
+        try {
+          savedConfirmation = JSON.parse(sessionStorage.getItem(V2_CONFIRMATION_KEY) ?? "null");
+        } catch {
+          savedConfirmation = null;
+        }
+        const savedIsConfirmed = savedConfirmation?.event?.id === eventId
+          && savedConfirmation.v2RegistrationId === savedRegistration.v2RegistrationId
+          && (savedConfirmation.status === "confirmed" || savedConfirmation.status === "checked_in" || savedConfirmation.paymentStatus === "paid");
+        if (!isReturn && savedIsConfirmed) {
+          clearCashfreeCheckout(eventId);
+          return;
+        }
         if (!savedRegistration.confirmationToken && !isInitialized) return;
         setRegistration(savedRegistration);
         setCurrentStep(2);
@@ -993,7 +1010,7 @@ const Checkout = () => {
   if (eventEnded && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Event ended</h1><p className="mt-3 text-muted-foreground">This event has finished, so new registrations are no longer accepted.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
   if (event.registrationStatus === "closed" && !registration) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Registration is closed</h1><p className="mt-3 text-muted-foreground">The organizer is not accepting new responses for {event.title}.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Back to event</Button></div></Layout>;
 
-  if (cart.reduce((sum, line) => sum + line.quantity, 0) > MAX_TICKETS_PER_TRANSACTION) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">Maximum {MAX_TICKETS_PER_TRANSACTION} tickets per transaction</h1><p className="mt-3 text-muted-foreground">Your selection exceeds the limit. Reduce your selection before entering participant details.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Change ticket selection</Button></div></Layout>;
+  if (cart.reduce((sum, line) => sum + line.quantity, 0) > maxTicketsPerTransaction) return <Layout><div className="mx-auto max-w-2xl px-4 py-20 text-center"><h1 className="text-2xl font-extrabold">One ticket per checkout</h1><p className="mt-3 text-muted-foreground">Complete this booking first, then return to the event to register another participant.</p><Button className="mt-6" onClick={() => navigate(`/event/${event.id}`)}>Change ticket selection</Button></div></Layout>;
 
   const createRegistration = async () => {
     setValidationAttempted(true);
@@ -1372,6 +1389,7 @@ const Checkout = () => {
         const child = registration.registrations[0] ?? registration;
         const confirmed = { ...child, status: "confirmed", paymentStatus: "paid", v2RegistrationId: registration.v2RegistrationId };
         sessionStorage.setItem(V2_CONFIRMATION_KEY, JSON.stringify({ ...registration, ...confirmed, registrations: [confirmed] }));
+        if (eventId) clearCashfreeCheckout(eventId);
         navigate("/confirmation", { state: { ...registration, ...confirmed, registrations: [confirmed] } });
         return;
       }

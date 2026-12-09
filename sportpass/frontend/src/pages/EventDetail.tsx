@@ -114,20 +114,22 @@ const EventDetail = () => {
   }
 
   const registrationClosed = event.registrationStatus === "closed";
+  const v2SingleTicketCheckout = Boolean(import.meta.env.VITE_API_BASE_URL);
+  const maxTicketsPerTransaction = v2SingleTicketCheckout ? 1 : MAX_TICKETS_PER_TRANSACTION;
   const eventEnded = Boolean(event.eventEnded) || hasEventEnded(event.date, event.endDate);
   const registrationUnavailable = eventEnded || registrationClosed;
   const allTiersSoldOut = event.tiers.length > 0 && event.tiers.every((tier) => tier.available <= 0);
   const waitlistAvailable = event.waitlistEnabled && event.waitlistOpen && !registrationUnavailable;
   // Team categories: only one team entry can be registered at a time.
   const tierMaxQty = (tier?: { entryType?: string; available: number }) =>
-    tier?.entryType === "team" ? Math.min(tier.available, 1) : Math.min(tier?.available ?? 0, 10);
+    tier?.entryType === "team" || v2SingleTicketCheckout ? Math.min(tier?.available ?? 0, 1) : Math.min(tier?.available ?? 0, 10);
   const updateQty = (tierId: string, delta: number) => {
     if (registrationUnavailable) return;
     setQuantities((prev) => {
       const tier = event.tiers.find((t) => t.id === tierId);
       const current = prev[tierId] || 0;
       const otherTickets = Object.values(prev).reduce((sum, quantity) => sum + quantity, 0) - current;
-      const next = Math.max(0, Math.min(current + delta, tierMaxQty(tier), MAX_TICKETS_PER_TRANSACTION - otherTickets));
+      const next = Math.max(0, Math.min(current + delta, tierMaxQty(tier), maxTicketsPerTransaction - otherTickets));
       return { ...prev, [tierId]: next };
     });
   };
@@ -206,7 +208,7 @@ const EventDetail = () => {
     : eventSportConfig.result_type === "match_score" && Boolean(publicMatchResults.data?.matches.some((match) => match.status === "completed")));
 
   const continueToRegistration = () => {
-    if (registrationUnavailable || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION) return;
+    if (registrationUnavailable || totalTickets === 0 || totalTickets > maxTicketsPerTransaction) return;
     const cart = Object.entries(quantities).filter(([, quantity]) => quantity > 0).map(([ticketId, quantity]) => ({ ticketId, quantity }));
     sessionStorage.setItem(`sportpass_cart_${event.id}`, JSON.stringify(cart));
     navigate(`/checkout/${event.id}`);
@@ -379,7 +381,8 @@ const EventDetail = () => {
 
               <div className="space-y-4 p-4 sm:p-5">
                 <AgeCategoryHelper eventDate={event.date} categories={event.tiers.map((tier) => ({ name: tier.categoryName ?? tier.name, categoryId: tier.categoryId, ageMin: tier.ageMin, ageMax: tier.ageMax }))} />
-                {totalTickets >= MAX_TICKETS_PER_TRANSACTION && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {MAX_TICKETS_PER_TRANSACTION} tickets reached for this transaction.</p>}
+                {v2SingleTicketCheckout && <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950" role="status">One ticket per checkout. Complete this booking, then start another registration for an additional participant.</p>}
+                {!v2SingleTicketCheckout && totalTickets >= maxTicketsPerTransaction && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">Maximum of {maxTicketsPerTransaction} tickets reached for this transaction.</p>}
                 <div className="event-ticket-list space-y-3">
                   {event.tiers.map((tier) => {
                     const qty = quantities[tier.id] || 0;
@@ -402,7 +405,7 @@ const EventDetail = () => {
                         <div className={`event-ticket-quantity flex items-center rounded-lg border bg-card ${qty === 0 ? "event-ticket-quantity--empty" : ""}`} aria-label={`Quantity for ${tier.name}`}>
                           {qty > 0 && <button aria-label={`Remove one ${tier.name}`} onClick={() => updateQty(tier.id, -1)} disabled={registrationUnavailable} className="flex h-9 w-9 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-30"><Minus className="h-4 w-4" /></button>}
                           {qty > 0 && <span className="w-9 text-center text-sm font-bold" aria-live="polite">{qty}</span>}
-                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationUnavailable || soldOut || qty >= tierMaxQty(tier) || totalTickets >= MAX_TICKETS_PER_TRANSACTION} className={`flex h-10 items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${qty === 0 ? "bg-primary px-4 text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2" : "w-10 rounded-r-lg text-muted-foreground hover:bg-muted"}`}><Plus className="h-4 w-4" />{qty === 0 && <span className="text-sm">Add entry</span>}</button>
+                          <button aria-label={`Add one ${tier.name}`} onClick={() => updateQty(tier.id, 1)} disabled={registrationUnavailable || soldOut || qty >= tierMaxQty(tier) || totalTickets >= maxTicketsPerTransaction} className={`flex h-10 items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${qty === 0 ? "bg-primary px-4 text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2" : "w-10 rounded-r-lg text-muted-foreground hover:bg-muted"}`}><Plus className="h-4 w-4" />{qty === 0 && <span className="text-sm">Add entry</span>}</button>
                         </div>
                       </div>
                     </div>;
@@ -417,7 +420,7 @@ const EventDetail = () => {
                   </div> : <div className="flex items-center justify-between"><div><p className="text-xs text-muted-foreground">{totalTickets} {totalTickets === 1 ? "entry" : "entries"} selected</p><p className="font-bold">Total</p></div><span key={baseTotalPaise} className="event-detail-total text-xl font-extrabold">{formatPaise(baseTotalPaise)}</span></div>}
                 </div>
 
-                {allTiersSoldOut && waitlistAvailable ? <Button asChild className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg"><a href="#waitlist-form">{waitlistResult ? "View waiting-list details" : "Join the waiting list"} <ArrowRight className="h-4 w-4" /></a></Button> : <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > MAX_TICKETS_PER_TRANSACTION || allTiersSoldOut} onClick={continueToRegistration}>
+                {allTiersSoldOut && waitlistAvailable ? <Button asChild className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg"><a href="#waitlist-form">{waitlistResult ? "View waiting-list details" : "Join the waiting list"} <ArrowRight className="h-4 w-4" /></a></Button> : <Button className="h-auto min-h-12 w-full whitespace-normal px-3 py-3 text-base" size="lg" disabled={registrationClosed || totalTickets === 0 || totalTickets > maxTicketsPerTransaction || allTiersSoldOut} onClick={continueToRegistration}>
                   {eventEnded ? "Event ended" : registrationClosed ? "Registration closed" : allTiersSoldOut ? "No entries available" : totalTickets === 0 ? "Select an entry to continue" : <>Continue to registration <ArrowRight className="h-4 w-4" /></>}
                 </Button>}
                 {waitlistAvailable && <div id="waitlist-form" className="scroll-mt-28 rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50 via-amber-50 to-orange-50 p-4 text-amber-950 shadow-sm sm:p-5">

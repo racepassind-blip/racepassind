@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Clock3, Copy, FileDown, KeyRound, LayoutDashboard, MessageCircle, QrCode, Share2, XCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, Copy, FileDown, KeyRound, LayoutDashboard, MessageCircle, QrCode, Share2, XCircle } from "lucide-react";
 
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { apiRequest, ApiError, API_BASE, downloadGuestTicket, downloadPrivateTicket, resolveCsrfToken, trackApiRequest } from "@/lib/api";
 import { formatPaise } from "@/lib/platform-fee";
 import { isConfirmationReadRetryableError, isTicketNotReadyError } from "@/lib/registration-ticket";
+import { clearCashfreeCheckout } from "@/pages/CashfreeReturn";
 
 const CONFIRMATION_TOKEN_KEY = "sportpass_confirmation_token";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
@@ -43,6 +44,7 @@ interface ConfirmationRegistration {
 
 interface ConfirmationState extends ConfirmationRegistration {
   event: {
+    id?: string;
     name: string;
     date: string;
     location: string;
@@ -116,6 +118,17 @@ const Confirmation = () => {
   const [registrationCopied, setRegistrationCopied] = useState(false);
   const [pdfDownloaded, setPdfDownloaded] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<"shared" | "copied" | null>(null);
+
+  useEffect(() => {
+    const eventId = confirmation?.event?.id;
+    const completed = confirmation?.status === "confirmed"
+      || confirmation?.status === "checked_in"
+      || confirmation?.paymentStatus === "paid"
+      || confirmation?.paymentStatus === "not_required";
+    if (eventId && confirmation?.v2RegistrationId && completed) {
+      clearCashfreeCheckout(eventId);
+    }
+  }, [confirmation]);
 
   useEffect(() => {
     const isV2 = Boolean(initialState?.v2RegistrationId);
@@ -449,6 +462,9 @@ const Confirmation = () => {
           <Button size="lg" variant="outline" className="w-full gap-2 sm:w-auto" onClick={() => navigate(-1)}>
             <ArrowLeft className="h-4 w-4" /> Back
           </Button>
+          {isConfirmed && !isBatch && confirmation.event.id && <Button size="lg" variant="outline" className="w-full gap-2 sm:w-auto" onClick={() => navigate(`/event/${encodeURIComponent(confirmation.event.id!)}`)}>
+            Register another participant <ArrowRight className="h-4 w-4" />
+          </Button>}
           <Button size="lg" variant={isConfirmed ? "default" : "secondary"} className="w-full gap-2 sm:w-auto" onClick={() => navigate("/dashboard")}>
             <LayoutDashboard className="h-4 w-4" /> View dashboard
           </Button>

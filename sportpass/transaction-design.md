@@ -205,6 +205,12 @@ the original event was lost or dead-lettered. The replay carries only the
 persisted, provider-verified capture evidence, never a browser assertion or a
 new provider charge, and Core processes it idempotently.
 
+The current V2/Core registration contract intentionally accepts one ticket per
+checkout. The event page and checkout enforce that limit instead of exposing a
+quantity control that the backend cannot safely settle. A future multi-ticket
+flow must introduce an atomic batch order and payment allocation before the
+limit is raised.
+
 ## Sources
 
 - [Transactions and idempotency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)

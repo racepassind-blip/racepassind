@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import CashfreeReturn, { findCashfreeReturnEventId } from "@/pages/CashfreeReturn";
+import CashfreeReturn, { clearCashfreeCheckout, findCashfreeReturnEventId } from "@/pages/CashfreeReturn";
 
 vi.mock("@/components/Layout", () => ({ Layout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 
@@ -39,4 +39,16 @@ it("shows recovery guidance when the browser no longer has the saved checkout", 
   );
 
   expect(await screen.findByRole("alert")).toHaveTextContent("could not reopen this payment");
+});
+
+it("clears the completed checkout and only its matching return marker", () => {
+  sessionStorage.setItem("sportpass_cashfree_checkout_event-1", JSON.stringify({ v2RegistrationId: "registration-1" }));
+  sessionStorage.setItem("sportpass_cashfree_checkout_event-2", JSON.stringify({ v2RegistrationId: "registration-2" }));
+  sessionStorage.setItem("sportpass_cashfree_return_event_id", "event-1");
+
+  clearCashfreeCheckout("event-1");
+
+  expect(sessionStorage.getItem("sportpass_cashfree_checkout_event-1")).toBeNull();
+  expect(sessionStorage.getItem("sportpass_cashfree_checkout_event-2")).not.toBeNull();
+  expect(sessionStorage.getItem("sportpass_cashfree_return_event_id")).toBeNull();
 });

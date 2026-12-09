@@ -9,6 +9,14 @@ export const CASHFREE_RETURN_EVENT_KEY = "sportpass_cashfree_return_event_id";
 export const CASHFREE_CHECKOUT_PREFIX = "sportpass_cashfree_checkout_";
 const V2_CONFIRMATION_KEY = "sportpass_v2_confirmation";
 
+/** Remove a completed checkout so a later event visit starts a fresh booking. */
+export function clearCashfreeCheckout(eventId: string, storage: Storage = sessionStorage): void {
+  storage.removeItem(`${CASHFREE_CHECKOUT_PREFIX}${eventId}`);
+  if (storage.getItem(CASHFREE_RETURN_EVENT_KEY) === eventId) {
+    storage.removeItem(CASHFREE_RETURN_EVENT_KEY);
+  }
+}
+
 function safeEventId(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   if (!trimmed || trimmed.length > 200 || /[/?#]/.test(trimmed)) return null;

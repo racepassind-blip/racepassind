@@ -730,3 +730,8 @@ create a uniquely keyed `PaymentCaptured` replay outbox event. This repairs
 delivery after a stream, consumer, or dead-letter failure without contacting
 Cashfree again; Core remains idempotent and opens tickets only after its own
 authoritative transaction succeeds.
+
+The V2 event flow enforces one ticket per checkout until an atomic batch order
+and payment-allocation contract exists. After authoritative confirmation, the
+completed browser checkout session is cleared so a later visit to the event
+cannot reuse the prior booking or skip the participant form.

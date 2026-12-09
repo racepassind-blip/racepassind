@@ -146,6 +146,24 @@ it("shows confirmation while capture is verified and opens the QR confirmation",
   await tick();
   expect(screen.getByText("Confirming payment with Cashfree")).toBeInTheDocument();
   expect(navigate).toHaveBeenCalledWith("/confirmation", expect.objectContaining({ state: expect.objectContaining({ paymentStatus: "paid" }) }));
+  expect(sessionStorage.getItem("sportpass_cashfree_checkout_event")).toBeNull();
+});
+
+it("does not restore a completed checkout when returning to the event", async () => {
+  save();
+  sessionStorage.setItem("sportpass_v2_confirmation", JSON.stringify({
+    event: { id: "event" },
+    v2RegistrationId: "registration-1",
+    status: "confirmed",
+    paymentStatus: "paid",
+  }));
+
+  render(<Checkout />);
+  await tick();
+
+  expect(sessionStorage.getItem("sportpass_cashfree_checkout_event")).toBeNull();
+  expect(launchCashfree).not.toHaveBeenCalled();
+  expect(screen.queryByText("Pay securely with Cashfree")).not.toBeInTheDocument();
 });
 
 it("stops requests after unmount", async () => {
