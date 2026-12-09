@@ -141,8 +141,8 @@ def test_atomic_transaction_budget_includes_reference_alias():
     from backend.domain.errors import InvalidRegistrationCommand
 
     values = _transaction_input()
-    values = replace(values, participants=(values.participant,) * 90, reservation=replace(values.reservation, participant_count=90))
+    values = replace(values, participants=(values.participant,) * 89, reservation=replace(values.reservation, participant_count=89))
     assert len(build_registration_transaction(values).transact_items) == 100
-    values = replace(values, participants=(values.participant,) * 91, reservation=replace(values.reservation, participant_count=91))
+    values = replace(values, participants=(values.participant,) * 90, reservation=replace(values.reservation, participant_count=90))
     with pytest.raises(InvalidRegistrationCommand, match="item limit"):
         build_registration_transaction(values)

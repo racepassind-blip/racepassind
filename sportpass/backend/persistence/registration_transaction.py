@@ -450,6 +450,40 @@ def build_registration_transaction(
         }
     }
 
+    hold_expiry_job_id = f"registration-hold-expiry-{values.registration_id}"
+    hold_expiry_key = {
+        "PK": f"ORG#{values.org_id}#OUTBOX#{hold_expiry_job_id}",
+        "SK": "META",
+    }
+    hold_expiry_put = {
+        "Put": {
+            "TableName": "__CORE_TABLE_NAME__",
+            "Item": {
+                **_item_key(hold_expiry_key),
+                "entityType": _s("JOB_INTENT"),
+                "schemaVersion": _n(1),
+                "jobType": _s("EXPIRE_REGISTRATION_HOLD"),
+                "aggregateType": _s("REGISTRATION"),
+                "aggregateId": _s(values.registration_id),
+                "outboxId": _s(hold_expiry_job_id),
+                "orgId": _s(values.org_id),
+                "eventId": _s(values.event_id),
+                "registrationId": _s(values.registration_id),
+                "orderId": _s(values.order_id),
+                "ticketId": _s(values.ticket_id),
+                "participantCount": _n(participant_count),
+                "holdExpiresAtEpoch": _n(values.reservation.hold_expires_at_epoch),
+                "status": _s("pending"),
+                "attempts": _n(0),
+                "availableAtEpoch": _n(values.reservation.hold_expires_at_epoch),
+                "createdAtEpoch": _n(values.now_epoch),
+                "G3PK": _s(_registration_hold_work_partition(hold_expiry_job_id, values.reservation.hold_expires_at_epoch)),
+                "G3SK": _s(f"{values.reservation.hold_expires_at_epoch}#{hold_expiry_job_id}"),
+            },
+            "ConditionExpression": "attribute_not_exists(PK)",
+        }
+    }
+
     ticket_put = build_ticket_intent(
         registration_reference=registration_reference,
         org_id=values.org_id,
@@ -474,6 +508,7 @@ def build_registration_transaction(
         ]
     if not free_checkout:
         actions.insert(-1, outbox_put)
+        actions.insert(-1, hold_expiry_put)
     else:
         actions.insert(-1, ticket_put)
     if len(actions) > 100:
@@ -567,3 +602,11 @@ def _payment_work_partition(outbox_id: str, now_epoch: int) -> str:
     bucket = now_epoch // 60
     shard = int(hashlib.sha256(outbox_id.encode("utf-8")).hexdigest()[:2], 16) % 16
     return f"WORK#PAYMENT#{bucket}#{shard:02d}"
+
+
+def _registration_hold_work_partition(job_id: str, hold_expires_at_epoch: int) -> str:
+    shard = int(hashlib.sha256(job_id.encode("utf-8")).hexdigest()[:2], 16) % 16
+    # Unlike payment-session recovery, hold expiry must also recover holds
+    # that outlived a scheduler outage.  The due timestamp remains the GSI sort
+    # key, while the shard stays stable until the job is completed and removed.
+    return f"WORK#REGISTRATION_HOLD#{shard:02d}"

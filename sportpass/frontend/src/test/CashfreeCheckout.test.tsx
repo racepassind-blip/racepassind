@@ -22,6 +22,7 @@ it("maps V2 checkout-session states separately from captured payment", () => {
   expect(v2GatewayStatus({ registrationId: "r", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "failed", paymentSessionFailureCode: "provider_configuration" })).toBe("session_failed");
   expect(v2GatewayStatus({ registrationId: "r", status: "awaiting_payment", paymentStatus: "pending", paymentSessionStatus: "ready", checkoutToken: "session-1" })).toBe("awaiting");
   expect(v2GatewayStatus({ registrationId: "r", status: "pending_payment", paymentStatus: "pending", paymentSessionStatus: "failed" })).not.toBe("failed");
+  expect(v2GatewayStatus({ registrationId: "r", status: "expired", paymentStatus: "expired", paymentSessionStatus: "failed" })).toBe("expired");
 });
 
 it("preserves the payment-link credential when confirmation omits it", async () => {

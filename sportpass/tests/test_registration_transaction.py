@@ -71,7 +71,7 @@ def _transaction_input() -> RegistrationTransactionInput:
 def test_registration_transaction_is_bounded_and_atomic() -> None:
     transaction = build_registration_transaction(_transaction_input())
 
-    assert len(transaction.transact_items) == 11
+    assert len(transaction.transact_items) == 12
     assert "ConditionCheck" in transaction.transact_items[0]
     assert "ConditionCheck" in transaction.transact_items[1]
     assert transaction.transact_items[2]["Update"]["ConditionExpression"] == (
@@ -82,7 +82,8 @@ def test_registration_transaction_is_bounded_and_atomic() -> None:
     assert transaction.transact_items[7]["Put"]["Item"]["flow"] == {"S": "registration.create"}
     assert transaction.transact_items[8]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_LOOKUP"}
     assert transaction.transact_items[9]["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
-    assert transaction.transact_items[10]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_REFERENCE_LOOKUP"}
+    assert transaction.transact_items[10]["Put"]["Item"]["jobType"] == {"S": "EXPIRE_REGISTRATION_HOLD"}
+    assert transaction.transact_items[11]["Put"]["Item"]["entityType"] == {"S": "REGISTRATION_REFERENCE_LOOKUP"}
 
 
 def test_registration_transaction_uses_typed_dynamodb_keys() -> None:

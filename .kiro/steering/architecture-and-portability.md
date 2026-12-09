@@ -410,6 +410,14 @@ adapter, frontend config, selector entry, and contract/regression tests.
   amount/order/provider binding and capture transaction; capture clears the
   failed-attempt marker. Pending or mixed provider attempts remain unknown and
   are never converted into a failure merely because the browser returned.
+  Paid registration holds also carry a durable expiry job in the Core
+  WorkIndex. A scheduled worker releases expired pending-payment holds and
+  returns their event/ticket inventory atomically only when the order and
+  registration are still pending. A concurrent capture or cancellation wins
+  the same version/status race; a late provider result cannot issue a ticket
+  from released inventory and is routed to payment review. Expired checkout
+  state is terminal and requires a new registration rather than reusing the
+  old payment session.
   Cashfree may return to the stable frontend `/checkout` path rather than an
   event-specific route. The frontend keeps the event-scoped saved checkout
   pointer, resolves that return to `/checkout/<eventId>?cashfree_return=1`, and

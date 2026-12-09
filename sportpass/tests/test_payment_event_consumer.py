@@ -187,6 +187,42 @@ def test_payment_capture_binds_ticket_intent_to_core_table(monkeypatch) -> None:
     assert ticket_put["TableName"] == "CoreTable"
 
 
+def test_capture_after_expired_hold_is_sent_to_review() -> None:
+    from backend.integration.payment_event_consumer import _apply_capture
+
+    order = {
+        **{name: _s(value) for name, value in order_meta_key("org-1", "order-1").items()},
+        "orgId": _s("org-1"),
+        "eventId": _s("event-1"),
+        "ticketId": _s("ticket-1"),
+        "registrationId": _s("registration-1"),
+        "paymentId": _s("pay-1"),
+        "paymentStatus": _s("expired"),
+        "status": _s("expired"),
+        "participantPayablePaise": _n(2000),
+        "currency": _s("INR"),
+        "version": _n(4),
+    }
+
+    with pytest.raises(PaymentEventReview, match="order is not awaiting payment"):
+        _apply_capture(
+            _Dynamo([order]),
+            "CoreTable",
+            {
+                "tenant_id": "org-1",
+                "event_id": "payment-event-late",
+                "event_type": "PaymentCaptured",
+                "product_order_id": "order-1",
+                "payment_id": "pay-1",
+                "provider_order_id": "sp-pay-1",
+                "provider_payment_id": "cf-pay-1",
+                "amount_paise": 2000,
+                "currency": "INR",
+            },
+            order,
+        )
+
+
 def test_session_failure_keeps_order_pending_without_inventory_release(monkeypatch) -> None:
     org_id, order_id = "org-1", "order-1"
     order = {

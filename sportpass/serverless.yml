@@ -159,6 +159,7 @@ package:
     - backend/integration/__init__.py
     - backend/integration/payment_command_publisher.py
     - backend/integration/payment_session_recovery.py
+    - backend/integration/registration_hold_expiry.py
     - backend/integration/notification_intent.py
     - backend/integration/notification_command_publisher.py
     - backend/integration/notification_result_consumer.py
@@ -1325,6 +1326,17 @@ functions:
           functionResponseType: ReportBatchItemFailures
   paymentSessionRecovery:
     handler: backend.integration.payment_session_recovery.handler
+    role:
+      Fn::GetAtt:
+        - PaymentSessionRecoveryRole
+        - Arn
+    timeout: 30
+    events:
+      - schedule:
+          rate: rate(1 minute)
+          enabled: true
+  registrationHoldExpiry:
+    handler: backend.integration.registration_hold_expiry.handler
     role:
       Fn::GetAtt:
         - PaymentSessionRecoveryRole
