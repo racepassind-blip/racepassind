@@ -44,6 +44,18 @@ class RefundEvidence:
     provider_environment: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PaymentFailureEvidence:
+    """Provider-confirmed failure of a payment attempt, not a capture."""
+
+    failure_code: str
+    failed_at_epoch: int
+    provider_order_id: str
+    merchant_account_id: str
+    provider_environment: str
+    provider_payment_id: str | None = None
+
+
 class WebhookEventType(StrEnum):
     CAPTURE = "capture"
     REFUND = "refund"
@@ -75,7 +87,7 @@ class PaymentProvider(Protocol):
     def fetch_capture(
         self,
         payment: PaymentAggregate,
-    ) -> CaptureEvidence | None:
+    ) -> CaptureEvidence | PaymentFailureEvidence | None:
         """Reconcile the stable merchant reference after timeout or missed webhook."""
 
     def verify_webhook(

@@ -401,6 +401,15 @@ adapter, frontend config, selector entry, and contract/regression tests.
   carried across the service boundary. Old failures cannot overwrite a ready
   session or a newer retry. Malformed or inaccessible secret configuration is
   a configuration failure; transient secret-service outages remain retryable.
+  After a hosted payment session exists, Cashfree `FAILED`, `USER_DROPPED`,
+  and equivalent terminal attempt results are persisted separately from
+  captured-payment state. They keep the registration and inventory reserved,
+  expose a retryable failed-attempt state, and may reopen the existing bound
+  Cashfree session without creating another registration or provider order.
+  A later success is still accepted only through the normal server-side
+  amount/order/provider binding and capture transaction; capture clears the
+  failed-attempt marker. Pending or mixed provider attempts remain unknown and
+  are never converted into a failure merely because the browser returned.
   Cashfree may return to the stable frontend `/checkout` path rather than an
   event-specific route. The frontend keeps the event-scoped saved checkout
   pointer, resolves that return to `/checkout/<eventId>?cashfree_return=1`, and

@@ -4,7 +4,7 @@ import pytest
 from botocore.session import get_session
 from botocore.validate import validate_parameters
 
-from payment_service.payment_domain.providers import ProviderRefundStatus, RefundEvidence
+from payment_service.payment_domain.providers import PaymentFailureEvidence, ProviderRefundStatus, RefundEvidence
 from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch
 from payment_service.payment_domain.contracts import RecordManualRefundCommand, ServiceEnvelope
 from payment_service.payment_domain.state_machine import CaptureEvidence
@@ -227,6 +227,31 @@ def test_store_applies_capture_and_writes_payment_event_atomically():
     transaction = client.transactions[0]["TransactItems"]
     assert transaction[0]["Update"]["ExpressionAttributeValues"][":status"] == {"S": "captured"}
     assert transaction[1]["Put"]["Item"]["eventType"] == {"S": "PaymentCaptured"}
+
+
+def test_store_records_failed_attempt_without_closing_payment_intent():
+    item = _item() | {
+        "providerOrderId": {"S": "provider-order-1"},
+        "checkoutToken": {"S": "session-1"},
+    }
+    client = FakeClient(item)
+    result = DynamoPaymentStore(client, "payments").apply_payment_failure(
+        PaymentFailureEvidence(
+            failure_code="user_dropped",
+            failed_at_epoch=1_700_000_001,
+            provider_order_id="provider-order-1",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            provider_payment_id="provider-payment-1",
+        ),
+        now_epoch=1_700_000_002,
+    )
+
+    assert result == "PaymentFailed"
+    transaction = client.transactions[0]["TransactItems"]
+    assert transaction[0]["Update"]["ExpressionAttributeValues"][":failed"] == {"S": "failed"}
+    assert transaction[0]["Update"]["ExpressionAttributeValues"][":failureCode"] == {"S": "user_dropped"}
+    assert transaction[1]["Put"]["Item"]["eventType"] == {"S": "PaymentFailed"}
 
 
 def test_store_persists_refund_evidence_and_event():

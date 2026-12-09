@@ -10,6 +10,7 @@ from typing import Protocol
 try:
     from payment_service.payment_domain.providers import (
         PaymentProvider,
+        PaymentFailureEvidence,
         ProviderPermanentError,
         ProviderTemporaryError,
     )
@@ -20,7 +21,7 @@ try:
     )
     from payment_service.payment_persistence.dynamodb_store import StoredRefund
 except ModuleNotFoundError:  # Serverless packages this directory as the service root.
-    from payment_domain.providers import PaymentProvider, ProviderPermanentError, ProviderTemporaryError
+    from payment_domain.providers import PaymentFailureEvidence, PaymentProvider, ProviderPermanentError, ProviderTemporaryError
     from payment_domain.errors import PaymentMismatch, PaymentStateConflict
     from payment_domain.state_machine import PaymentAggregate, apply_checkout_session
     from payment_persistence.dynamodb_store import StoredRefund
@@ -92,12 +93,17 @@ class ReconcileWorker:
         evidence = self._provider.fetch_capture(payment)
         if evidence is None:
             return ReconcileWorkResult("pending")
+        if isinstance(evidence, PaymentFailureEvidence):
+            result = self._store.apply_payment_failure(evidence, now_epoch=int(time.time()))
+            return ReconcileWorkResult(result, evidence)
         result = self._store.apply_capture(evidence, now_epoch=int(time.time()))
         return ReconcileWorkResult(result, evidence)
 
 
 class ReconcileStore(PaymentStore, Protocol):
     def apply_capture(self, evidence, *, now_epoch: int | None = None) -> str: ...
+
+    def apply_payment_failure(self, evidence: PaymentFailureEvidence, *, now_epoch: int | None = None) -> str: ...
 
 
 class CheckoutWorker:

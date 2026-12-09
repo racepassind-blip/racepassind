@@ -66,6 +66,17 @@ it("allows a manual retry after Cashfree returns without redirect or error", asy
   expect(launchCashfree).toHaveBeenCalledTimes(2);
 });
 
+it("reopens the existing Cashfree session after a provider-confirmed failed attempt", async () => {
+  save();
+  vi.mocked(apiRequest).mockResolvedValue({ ...ready, paymentAttemptStatus: "failed", paymentAttemptFailureCode: "user_dropped" });
+  render(<Checkout />);
+  await tick();
+  expect(screen.getByText("Payment wasn’t completed")).toBeInTheDocument();
+  await click("Try payment again");
+  expect(launchCashfree).toHaveBeenCalledWith("session-1", "sandbox");
+  expect(launchCashfree).toHaveBeenCalledTimes(1);
+});
+
 it("blocks overlapping automatic/manual launches while the SDK is unresolved", async () => {
   save();
   vi.mocked(apiRequest).mockResolvedValue(ready);

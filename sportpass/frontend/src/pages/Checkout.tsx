@@ -98,6 +98,8 @@ type V2RegistrationStatus = {
   paymentProviderEnvironment?: string | null;
   paymentSessionStatus?: "pending" | "ready" | "failed" | string | null;
   paymentSessionFailureCode?: "provider_configuration" | "provider_rejected" | "provider_unavailable" | string | null;
+  paymentAttemptStatus?: "failed" | string | null;
+  paymentAttemptFailureCode?: "payment_failed" | "user_dropped" | "cancelled" | string | null;
   retryQueued?: boolean;
   retryState?: "queued" | "cooldown" | "limited" | "ready" | "terminal" | string;
   retryAfterSeconds?: number;
@@ -118,6 +120,7 @@ export function v2GatewayStatus(status: V2RegistrationStatus): string {
   if (status.paymentStatus === "failed" || status.status === "rejected") return "failed";
   if (status.paymentStatus === "refunded" || status.status === "cancelled") return "refunded";
   if (status.paymentSessionStatus === "failed") return "session_failed";
+  if (status.paymentAttemptStatus === "failed") return "failed";
   if (status.checkoutToken) return "awaiting";
   return "session_pending";
 }
@@ -1242,7 +1245,8 @@ const Checkout = () => {
           setCashfreeFlowState("confirming");
           return;
         }
-        if (currentStatus !== "awaiting") {
+        const failedAttemptCanRetry = currentStatus === "failed" && Boolean(current.checkoutToken);
+        if (currentStatus !== "awaiting" && !failedAttemptCanRetry) {
           if (!["session_pending", "session_failed"].includes(currentStatus)) {
             setCashfreeFlowState("idle");
             return;
@@ -1978,7 +1982,7 @@ const Checkout = () => {
                   {gatewayStatus === "refund_needs_review" && <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 leading-6">The refund has not completed. SportPass is reviewing the provider response. Contact support with your booking reference if needed.</p>}
                   {gatewayStatus === "refunded" && <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 leading-6">Cashfree has confirmed a full refund for this unconfirmed booking. Your bank may take additional time to show the credit.</p>}
                   {gatewayStatus === "pending" && <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950"><p className="font-semibold">Payment is processing</p><p className="mt-1 text-sm leading-6 text-amber-800">The bank has not provided a final result yet. Do not retry payment. Check the status again shortly.</p></div>}
-                  {gatewayStatus === "failed" && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-950"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-700"><AlertCircle className="h-5 w-5" /></span><div><p className="text-lg font-bold">Payment wasn’t confirmed</p><p className="mt-1 text-sm leading-6 text-red-800">Cashfree did not confirm this attempt. Your registration is still saved, and no ticket is issued until payment is verified.</p></div></div><div className="mt-5 grid gap-3 border-t border-red-200/80 pt-4 text-sm sm:grid-cols-3"><div><p className="font-semibold text-red-950">1. Check your bank</p><p className="mt-1 text-red-800/80">If you see a debit, don’t pay again yet.</p></div><div><p className="font-semibold text-red-950">2. Check status</p><p className="mt-1 text-red-800/80">Confirm whether Cashfree received the payment.</p></div><div><p className="font-semibold text-red-950">3. Retry safely</p><p className="mt-1 text-red-800/80">Retry only if no debit is showing.</p></div></div></div>}
+                  {gatewayStatus === "failed" && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-950"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-700"><AlertCircle className="h-5 w-5" /></span><div><p className="text-lg font-bold">Payment wasn’t completed</p><p className="mt-1 text-sm leading-6 text-red-800">Cashfree confirmed that this attempt did not complete. Your registration is still saved, and no ticket is issued until payment is verified.</p></div></div><div className="mt-5 grid gap-3 border-t border-red-200/80 pt-4 text-sm sm:grid-cols-3"><div><p className="font-semibold text-red-950">1. Check your bank</p><p className="mt-1 text-red-800/80">If you see a debit, don’t pay again yet.</p></div><div><p className="font-semibold text-red-950">2. Check status</p><p className="mt-1 text-red-800/80">Confirm whether Cashfree received the payment.</p></div><div><p className="font-semibold text-red-950">3. Retry safely</p><p className="mt-1 text-red-800/80">Retry this saved payment session when ready.</p></div></div></div>}
                   {gatewayStatus === "session_failed" && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-950"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-100 text-red-700"><AlertCircle className="h-5 w-5" /></span><div><p className="text-lg font-bold">Secure checkout is not ready</p><p className="mt-1 text-sm leading-6 text-red-800">Your registration is saved, but Cashfree could not prepare the payment session. Do not register again. Retry this session from here; if it keeps failing, contact SportPass support with your registration reference.</p></div></div></div>}
                   {gatewayStatus === "user_dropped" && <div role="status" className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-blue-950"><p className="font-semibold">Payment was not completed</p><p className="mt-1 text-sm leading-6 text-blue-800">The Cashfree payment window was closed or authentication was not completed. Your registration is still reserved and you can try again.</p></div>}
                   {gatewayStatus === "expired" && <p role="status" className="rounded-2xl border p-5 leading-6">This payment session has expired. Contact SportPass support with your registration reference before starting another registration.</p>}

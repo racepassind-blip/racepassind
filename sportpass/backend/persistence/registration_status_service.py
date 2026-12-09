@@ -53,6 +53,8 @@ def get_registration_status(
         "paymentSessionPendingSinceEpoch": _number_optional(order, "paymentSessionPendingSinceEpoch", None),
         "paymentSessionUpdatedAtEpoch": _number_optional(order, "paymentSessionUpdatedAtEpoch", None),
         "paymentSessionRetryCount": _number_optional(order, "paymentSessionRetryCount", 0),
+        "paymentAttemptStatus": _optional_text(order, "paymentAttemptStatus"),
+        "paymentAttemptFailureCode": _optional_text(order, "paymentAttemptFailureCode"),
         "paymentId": _optional_text(order, "paymentId"),
         "refundStatus": _optional_text(order, "refundStatus"),
         "refundedPaise": _number_optional(order, "refundedPaise", 0),

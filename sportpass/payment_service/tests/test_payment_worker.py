@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from payment_service.payment_domain import CheckoutSession, PaymentProvider, ProviderTemporaryError
+from payment_service.payment_domain import CheckoutSession, PaymentFailureEvidence, PaymentProvider, ProviderTemporaryError
 from payment_service.payment_domain.state_machine import PaymentAggregate
 from payment_service.payment_worker import CheckoutJob, CheckoutWorker
 
@@ -59,6 +59,34 @@ class TimeoutProvider(FakeProvider):
         raise ProviderTemporaryError("ambiguous")
 
 
+class FailedAttemptProvider(FakeProvider):
+    def fetch_capture(self, payment):
+        return PaymentFailureEvidence(
+            failure_code="user_dropped",
+            failed_at_epoch=1_700_000_001,
+            provider_order_id="provider-order-1",
+            merchant_account_id="account",
+            provider_environment="sandbox",
+            provider_payment_id="provider-payment-1",
+        )
+
+
+class ReconcileFailureStore:
+    def __init__(self) -> None:
+        self.payment = replace(_payment(), provider_order_id="provider-order-1")
+        self.failure = None
+
+    def get_payment(self, payment_id):
+        return self.payment
+
+    def apply_capture(self, evidence, *, now_epoch=None):
+        raise AssertionError("a failed provider attempt must not be treated as capture")
+
+    def apply_payment_failure(self, evidence, *, now_epoch=None):
+        self.failure = evidence
+        return "PaymentFailed"
+
+
 def test_worker_saves_bound_checkout_response_once() -> None:
     store = FakeStore()
     provider = FakeProvider()
@@ -87,3 +115,15 @@ def test_provider_timeout_requests_retry_with_same_key() -> None:
     assert second.status == "retry"
     assert provider.keys == ["checkout-key-123456", "checkout-key-123456"]
     assert store.saved is None
+
+
+def test_reconcile_persists_provider_failure_without_treating_it_as_capture() -> None:
+    from payment_service.payment_worker import ReconcileJob, ReconcileWorker
+
+    store = ReconcileFailureStore()
+    result = ReconcileWorker(store, FailedAttemptProvider()).process(
+        ReconcileJob("payment-1", "order-1", 100, "INR")
+    )
+
+    assert result.status == "PaymentFailed"
+    assert store.failure.failure_code == "user_dropped"

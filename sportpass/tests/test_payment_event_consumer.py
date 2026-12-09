@@ -4,7 +4,7 @@ import pytest
 from botocore.session import get_session
 from botocore.validate import validate_parameters
 
-from backend.integration.payment_event_consumer import PaymentEventReview, _apply_refund, _apply_session, _apply_session_failed
+from backend.integration.payment_event_consumer import PaymentEventReview, _apply_payment_failed, _apply_refund, _apply_session, _apply_session_failed
 
 _DYNAMO_MODEL = get_session().get_service_model("dynamodb")
 from backend.persistence.keys import (
@@ -244,6 +244,39 @@ def test_session_failure_records_result_time_without_releasing_inventory():
     )
     update = client.transactions[0][0]["Update"]
     assert update["ExpressionAttributeValues"][":paymentSessionUpdatedAtEpoch"] == {"N": "1700000011"}
+
+
+def test_payment_failure_keeps_order_retryable_without_releasing_inventory():
+    org_id, order_id = "org-1", "order-1"
+    order = {
+        **{name: _s(value) for name, value in order_meta_key(org_id, order_id).items()},
+        "orgId": _s(org_id), "status": _s("awaiting_payment"), "paymentStatus": _s("pending"),
+        "paymentId": _s("pay-1"), "providerOrderId": _s("sp-pay-1"), "version": _n(3),
+    }
+    client = _Dynamo([order])
+    _apply_payment_failed(
+        client,
+        "CoreTable",
+        {
+            "tenant_id": org_id,
+            "event_id": "payment-failed-1",
+            "event_type": "PaymentFailed",
+            "product_order_id": order_id,
+            "payment_id": "pay-1",
+            "provider_order_id": "sp-pay-1",
+            "provider_payment_id": "cf-pay-1",
+            "failure_code": "user_dropped",
+            "failure_at_epoch": 1_700_000_010,
+        },
+        order,
+    )
+
+    update = client.transactions[0][0]["Update"]
+    assert update["ExpressionAttributeValues"][":status"] == {"S": "awaiting_payment"}
+    assert update["ExpressionAttributeValues"][":paymentStatus"] == {"S": "pending"}
+    assert update["ExpressionAttributeValues"][":paymentAttemptStatus"] == {"S": "failed"}
+    assert update["ExpressionAttributeValues"][":paymentAttemptFailureCode"] == {"S": "user_dropped"}
+    assert len(client.transactions[0]) == 2
 
 
 @pytest.mark.parametrize("extra", [

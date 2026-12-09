@@ -12,6 +12,7 @@ import pytest
 
 from payment_service.payment_domain import (
     PaymentAggregate,
+    PaymentFailureEvidence,
     ProviderPermanentError,
     WebhookEventType,
 )
@@ -145,6 +146,48 @@ def test_cashfree_fetch_capture_accepts_only_matching_success_payment() -> None:
     assert evidence.provider_order_id == "sp_pay_12345678901234567890123456789012"
     assert seen["request"].method == "GET"
     assert seen["request"].full_url.endswith("/pg/orders/sp_pay_12345678901234567890123456789012/payments")
+
+
+def test_cashfree_fetch_capture_returns_terminal_failure_only_when_no_attempt_is_pending() -> None:
+    def opener(request, timeout):
+        return _Response([
+            {
+                "order_id": "sp_pay_12345678901234567890123456789012",
+                "cf_payment_id": "cf-failed-1",
+                "payment_status": "USER_DROPPED",
+                "payment_time": "2026-11-16T10:00:00+05:30",
+            },
+        ])
+
+    evidence = CashfreeProvider(environment=_environment(), opener=opener).fetch_capture(
+        replace(_payment(), provider_order_id="sp_pay_12345678901234567890123456789012")
+    )
+
+    assert isinstance(evidence, PaymentFailureEvidence)
+    assert evidence.failure_code == "user_dropped"
+    assert evidence.provider_payment_id == "cf-failed-1"
+
+
+def test_cashfree_fetch_capture_waits_when_a_failed_attempt_is_followed_by_pending() -> None:
+    def opener(request, timeout):
+        return _Response([
+            {
+                "order_id": "sp_pay_12345678901234567890123456789012",
+                "cf_payment_id": "cf-failed-1",
+                "payment_status": "FAILED",
+            },
+            {
+                "order_id": "sp_pay_12345678901234567890123456789012",
+                "cf_payment_id": "cf-pending-1",
+                "payment_status": "PENDING",
+            },
+        ])
+
+    evidence = CashfreeProvider(environment=_environment(), opener=opener).fetch_capture(
+        replace(_payment(), provider_order_id="sp_pay_12345678901234567890123456789012")
+    )
+
+    assert evidence is None
 
 
 def test_cashfree_ip_allowlist_failure_is_retryable_and_preserves_code() -> None:

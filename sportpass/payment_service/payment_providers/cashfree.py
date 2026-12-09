@@ -25,6 +25,7 @@ try:
         ProviderPermanentError,
         ProviderRefundStatus,
         ProviderTemporaryError,
+        PaymentFailureEvidence,
         RefundEvidence,
         WebhookEventType,
         WebhookEvidence,
@@ -39,6 +40,7 @@ except ModuleNotFoundError:  # Serverless packages this directory as the service
         ProviderPermanentError,
         ProviderRefundStatus,
         ProviderTemporaryError,
+        PaymentFailureEvidence,
         RefundEvidence,
         WebhookEventType,
         WebhookEvidence,
@@ -147,7 +149,7 @@ class CashfreeProvider:
             provider_environment=self.environment,
         )
 
-    def fetch_capture(self, payment: PaymentAggregate) -> CaptureEvidence | None:
+    def fetch_capture(self, payment: PaymentAggregate) -> CaptureEvidence | PaymentFailureEvidence | None:
         if payment.provider_order_id is None:
             return None
         if payment.merchant_account_id != self.client_id or payment.provider_environment != self.environment:
@@ -155,13 +157,49 @@ class CashfreeProvider:
         response = self._request("GET", f"/pg/orders/{_path_id(payment.provider_order_id)}/payments")
         if not isinstance(response, list):
             raise ProviderTemporaryError("Cashfree returned an invalid payment list")
+        failures: list[PaymentFailureEvidence] = []
+        unresolved = False
         for item in response:
-            if not isinstance(item, dict) or item.get("payment_status") != "SUCCESS":
+            if not isinstance(item, dict) or item.get("order_id") != payment.provider_order_id:
                 continue
-            evidence = self._capture_from_payment(item, payment.provider_order_id)
-            if evidence is not None:
-                return evidence
+            status = str(item.get("payment_status") or "").upper()
+            if status == "SUCCESS":
+                evidence = self._capture_from_payment(item, payment.provider_order_id)
+                if evidence is not None:
+                    return evidence
+                unresolved = True
+            elif status in {"FAILED", "USER_DROPPED", "CANCELLED", "CANCELLED_BY_USER"}:
+                failure = self._failure_from_payment(item, payment.provider_order_id)
+                if failure is not None:
+                    failures.append(failure)
+            else:
+                unresolved = True
+        if failures and not unresolved:
+            return max(failures, key=lambda item: item.failed_at_epoch)
         return None
+
+    def _failure_from_payment(self, item: Mapping[str, Any], order_id: str) -> PaymentFailureEvidence | None:
+        if item.get("order_id") != order_id:
+            return None
+        provider_payment_id = _optional_text(item, "cf_payment_id")
+        if provider_payment_id is None:
+            # Without the provider attempt ID, a repeated reconciliation could
+            # not distinguish this failure from a later retry of the same order.
+            return None
+        status = str(item.get("payment_status") or "").upper()
+        code = {
+            "USER_DROPPED": "user_dropped",
+            "CANCELLED": "cancelled",
+            "CANCELLED_BY_USER": "cancelled",
+        }.get(status, "payment_failed")
+        return PaymentFailureEvidence(
+            failure_code=code,
+            failed_at_epoch=_epoch(item.get("payment_completion_time") or item.get("payment_time")),
+            provider_order_id=order_id,
+            merchant_account_id=self.client_id,
+            provider_environment=self.environment,
+            provider_payment_id=provider_payment_id,
+        )
 
     def verify_webhook(
         self,
@@ -221,7 +259,8 @@ class CashfreeProvider:
             )
 
         # Failed/user-dropped and unrelated signed Cashfree events are safe to
-        # acknowledge. They do not constitute capture evidence.
+        # acknowledge. Reconciliation examines all provider attempts before it
+        # records a terminal failed-attempt state.
         return WebhookEvidence(
             event_id=event_id,
             event_type=WebhookEventType.IGNORED,

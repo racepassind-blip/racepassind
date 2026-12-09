@@ -11,6 +11,7 @@ try:
     from payment_service.payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_service.payment_domain.errors import InvalidPaymentCommand, PaymentMismatch, PaymentStateConflict
     from payment_service.payment_domain.providers import (
+        PaymentFailureEvidence,
         ProviderRefundStatus,
         ProviderTemporaryError,
         RefundEvidence,
@@ -24,7 +25,7 @@ try:
 except ModuleNotFoundError:  # Serverless packages this directory as the service root.
     from payment_domain.contracts import CreatePaymentCommand, RecordManualRefundCommand, RequestRefundCommand, ServiceEnvelope
     from payment_domain.errors import InvalidPaymentCommand, PaymentMismatch, PaymentStateConflict
-    from payment_domain.providers import ProviderRefundStatus, ProviderTemporaryError, RefundEvidence
+    from payment_domain.providers import PaymentFailureEvidence, ProviderRefundStatus, ProviderTemporaryError, RefundEvidence
     from payment_domain.state_machine import CaptureEvidence, PaymentAggregate, PaymentStatus, apply_verified_capture
 
 from .keys import (
@@ -687,6 +688,108 @@ class DynamoPaymentStore:
             ]
         )
         return event_name
+
+    def apply_payment_failure(self, evidence: PaymentFailureEvidence, *, now_epoch: int | None = None) -> str:
+        """Record a provider-confirmed failed attempt without closing the order.
+
+        Cashfree orders can be retried after a terminal failed attempt. Keep
+        the payment aggregate pending so a later verified success can still
+        use the normal capture state machine, while emitting a durable product
+        event that enables a safe retry button.
+        """
+
+        payment = self.get_payment_by_provider_order(
+            evidence.merchant_account_id,
+            evidence.provider_environment,
+            evidence.provider_order_id,
+        )
+        if payment is None:
+            raise ProviderTemporaryError("payment for provider order is not available yet")
+        if payment.status == PaymentStatus.CAPTURED:
+            return "duplicate"
+        if evidence.provider_payment_id is not None and payment.provider_payment_id == evidence.provider_payment_id:
+            return "duplicate"
+
+        attempt_material = "|".join(
+            (
+                payment.payment_id,
+                evidence.provider_order_id,
+                evidence.provider_payment_id or "none",
+                evidence.failure_code,
+                str(evidence.failed_at_epoch),
+            )
+        )
+        event_key = payment_event_outbox_key(
+            payment.payment_id,
+            "PAYMENT_FAILED_" + hashlib.sha256(attempt_material.encode()).hexdigest(),
+        )
+        if self._get(event_key) is not None:
+            return "duplicate"
+        failed_at = int(time.time()) if now_epoch is None else now_epoch
+        event_item = {
+            **_attribute_key(event_key),
+            "entityType": {"S": "OUTBOX"},
+            "schemaVersion": {"N": "1"},
+            "eventType": {"S": "PaymentFailed"},
+            "status": {"S": "pending"},
+            "paymentId": {"S": payment.payment_id},
+            "productId": {"S": payment.product_id},
+            "tenantId": {"S": payment.tenant_id},
+            "productOrderId": {"S": payment.product_order_id},
+            "amountPaise": {"N": str(payment.amount_paise)},
+            "currency": {"S": payment.currency},
+            "merchantAccountId": {"S": payment.merchant_account_id},
+            "providerEnvironment": {"S": payment.provider_environment},
+            "providerOrderId": {"S": evidence.provider_order_id},
+            "paymentFailureCode": {"S": evidence.failure_code},
+            "paymentFailureAtEpoch": {"N": str(evidence.failed_at_epoch)},
+            "createdAtEpoch": {"N": str(failed_at)},
+        }
+        if evidence.provider_payment_id is not None:
+            event_item["providerPaymentId"] = {"S": evidence.provider_payment_id}
+        try:
+            self._client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self._table_name,
+                            "Key": _attribute_key(payment_key(payment.payment_id)),
+                            "UpdateExpression": (
+                                "SET paymentAttemptStatus = :failed, "
+                                "paymentFailureCode = :failureCode, "
+                                "paymentFailureAtEpoch = :failureAt, "
+                                "version = version + :one"
+                            ),
+                            "ConditionExpression": (
+                                "#status = :pending AND providerOrderId = :providerOrderId "
+                                "AND version = :version"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":failed": {"S": "failed"},
+                                ":failureCode": {"S": evidence.failure_code},
+                                ":failureAt": {"N": str(evidence.failed_at_epoch)},
+                                ":one": {"N": "1"},
+                                ":pending": {"S": PaymentStatus.PENDING.value},
+                                ":providerOrderId": {"S": evidence.provider_order_id},
+                                ":version": {"N": str(payment.version)},
+                            },
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": self._table_name,
+                            "Item": event_item,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    },
+                ]
+            )
+        except Exception as error:
+            if _is_conditional_failure(error) and self._get(event_key) is not None:
+                return "duplicate"
+            raise
+        return "PaymentFailed"
 
     def apply_refund(self, evidence: RefundEvidence, *, now_epoch: int | None = None) -> str:
         payment = self.get_payment_by_provider_order(

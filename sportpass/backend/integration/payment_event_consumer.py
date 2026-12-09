@@ -90,6 +90,8 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
         _apply_session(client, table_name, message, order)
     elif event_type == "PaymentSessionFailed":
         _apply_session_failed(client, table_name, message, order)
+    elif event_type == "PaymentFailed":
+        _apply_payment_failed(client, table_name, message, order)
     elif event_type == "PaymentCaptured":
         _apply_capture(client, table_name, message, order)
     elif event_type == "PaymentCaptureNeedsReview":
@@ -283,7 +285,48 @@ def _apply_session(client: Any, table_name: str, message: dict[str, Any], order:
                 status="awaiting_payment",
                 payment_status="pending",
                 extra=extra,
-                remove=("paymentSessionFailureCode", "paymentSessionFailedAtEpoch"),
+                remove=(
+                    "paymentSessionFailureCode",
+                    "paymentSessionFailedAtEpoch",
+                ),
+            ),
+            _receipt_put(table_name, message, "processed"),
+        ],
+    )
+
+
+def _apply_payment_failed(client: Any, table_name: str, message: dict[str, Any], order: dict[str, Any]) -> None:
+    """Persist a provider-confirmed failed attempt without releasing the seat."""
+
+    if _optional_text(order, "paymentStatus") == "captured":
+        _record_receipt(client, table_name, message, "duplicate")
+        return
+    if _optional_text(order, "status") != "awaiting_payment":
+        raise PaymentEventReview("payment failure arrived after order closure")
+    existing_provider_order = _optional_text(order, "providerOrderId")
+    if existing_provider_order is not None and existing_provider_order != _optional_text(message, "provider_order_id"):
+        raise PaymentEventReview("payment failure does not match the provider order")
+    extra: dict[str, str | int] = {
+        "providerOrderId": _text(message, "provider_order_id"),
+        "paymentAttemptStatus": "failed",
+        "paymentAttemptFailureCode": _text(message, "failure_code"),
+    }
+    failure_at = message.get("failure_at_epoch")
+    if type(failure_at) is int and failure_at >= 0:
+        extra["paymentAttemptFailedAtEpoch"] = failure_at
+    provider_payment_id = _optional_text(message, "provider_payment_id")
+    if provider_payment_id is not None:
+        extra["paymentAttemptProviderPaymentId"] = provider_payment_id
+    _transact(
+        client,
+        [
+            _update_order(
+                table_name,
+                order,
+                message,
+                status="awaiting_payment",
+                payment_status="pending",
+                extra=extra,
             ),
             _receipt_put(table_name, message, "processed"),
         ],
@@ -373,6 +416,12 @@ def _apply_capture(client: Any, table_name: str, message: dict[str, Any], order:
                     "providerPaymentId": _text(message, "provider_payment_id"),
                     "capturedPaise": amount,
                 },
+                remove=(
+                    "paymentAttemptStatus",
+                    "paymentAttemptFailureCode",
+                    "paymentAttemptFailedAtEpoch",
+                    "paymentAttemptProviderPaymentId",
+                ),
             ),
             {
                 "Update": {
