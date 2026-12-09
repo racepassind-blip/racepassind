@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
+import { PaymentTransition } from "@/components/PaymentTransition";
 
 export const CASHFREE_RETURN_EVENT_KEY = "sportpass_cashfree_return_event_id";
 export const CASHFREE_CHECKOUT_PREFIX = "sportpass_cashfree_checkout_";
@@ -55,7 +56,7 @@ export default function CashfreeReturn() {
   }, [navigate]);
 
   if (!restored) {
-    return <Layout><main className="mx-auto max-w-2xl px-4 py-20 text-center text-muted-foreground">Returning to your payment…</main></Layout>;
+    return <PaymentTransition confirming />;
   }
 
   return (

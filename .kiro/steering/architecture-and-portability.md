@@ -82,7 +82,10 @@ cancellation and refund outcomes; delivery does not determine financial or
 registration state. Cashfree-managed checkout presents a bounded preparation
 handoff before launching the provider and a confirmation state after provider
 return; the browser navigates to the QR confirmation only after Core reports a
-verified capture. The service stacks remain undeployed and provider sandbox,
+verified capture. These transitions use a minimal full-screen status with no
+checkout summary or payment actions. Delayed verification exposes recovery
+guidance without automatically retrying session creation after provider return.
+The service stacks remain undeployed and provider sandbox,
 IAM, delivery-webhook and recovery acceptance gates remain pending.
 The V2 individual-entry checkout also supports unauthenticated guest creation
 for free and Cashfree-managed registrations. Guest status and ticket access use

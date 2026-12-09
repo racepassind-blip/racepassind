@@ -5,6 +5,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, Clock3, 
 import { toast } from "sonner";
 
 import { Layout } from "@/components/Layout";
+import { PaymentTransition } from "@/components/PaymentTransition";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
@@ -325,7 +326,8 @@ const Checkout = () => {
           // event path confirm the booking.
           void requestV2PaymentReconciliation(savedRegistration)
             .then((result) => {
-              if (v2GatewayStatus(result) !== "session_pending") setGatewayStatus(v2GatewayStatus(result));
+              const next = v2GatewayStatus(result);
+              setGatewayStatus(["awaiting", "session_pending", "session_failed"].includes(next) ? "verification_pending" : next);
               setSessionPollRun((run) => run + 1);
             })
             .catch(() => setGatewayStatus("verification_pending"));
@@ -381,7 +383,9 @@ const Checkout = () => {
       attempts += 1;
       try {
         const current = await loadV2Status(currentRegistration);
-        const next = v2GatewayStatus(current);
+        const rawStatus = v2GatewayStatus(current);
+        const returning = new URLSearchParams(location.search).has("cashfree_return");
+        const next = returning && ["awaiting", "session_pending", "session_failed"].includes(rawStatus) ? "verification_pending" : rawStatus;
         if (cancelled) return;
         setGatewayStatus(next);
         if (next === "successful") {
@@ -415,6 +419,11 @@ const Checkout = () => {
       if (!cancelled && attempts < V2_SESSION_POLL_ATTEMPTS) {
         timer = setTimeout(poll, V2_SESSION_POLL_INTERVAL_MS);
       } else if (!cancelled) {
+        if (new URLSearchParams(location.search).has("cashfree_return")) {
+          setCashfreeFlowState("idle");
+          setSessionPollTimedOut(true);
+          return;
+        }
         const registrationId = currentRegistration.v2RegistrationId;
         if (registrationId && sessionAutoResumeRef.current !== registrationId) {
           sessionAutoResumeRef.current = registrationId;
@@ -1371,6 +1380,8 @@ const Checkout = () => {
     ? "Your registration is saved. Complete this payment step to finish your booking."
     : currentStep === 0 ? "Confirm your ticket selection, then add the details needed for the event."
       : `Add the required details for each ${participantLabel.toLowerCase()} in this booking.`;
+
+  if (isConnectingToCashfree || isConfirmingCashfree) return <PaymentTransition confirming={isConfirmingCashfree} />;
 
   const copySportPassId = async () => {
     const reference = registration?.registrations[0]?.registrationReference ?? registration?.registrationReference;
