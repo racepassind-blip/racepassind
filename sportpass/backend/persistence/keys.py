@@ -66,6 +66,28 @@ def event_checkpoint_key(org_id: str, event_id: str, checkpoint_id: str) -> dict
     return _event_key(org_id, event_id, f"CHECKPOINT#{_identifier(checkpoint_id)}")
 
 
+def event_operations_key(org_id: str, event_id: str, suffix: str) -> dict[str, str]:
+    """Return an event-owned key for bounded operational snapshots."""
+
+    if not isinstance(suffix, str) or not re.fullmatch(r"[A-Z0-9_#-]{1,120}", suffix):
+        raise ValueError("operation key suffix is invalid")
+    return _event_key(org_id, event_id, f"OPERATIONS#{suffix}")
+
+
+def event_operations_state_key(org_id: str, event_id: str, kind: str) -> dict[str, str]:
+    normalized = _identifier(kind).upper()
+    if normalized not in {"ALLOCATIONS", "START_LIST"}:
+        raise ValueError("operation state kind is invalid")
+    return event_operations_key(org_id, event_id, f"{normalized}#STATE")
+
+
+def event_operations_history_key(org_id: str, event_id: str, kind: str) -> dict[str, str]:
+    normalized = _identifier(kind).upper()
+    if normalized not in {"ALLOCATIONS", "START_LIST"}:
+        raise ValueError("operation history kind is invalid")
+    return event_operations_key(org_id, event_id, f"{normalized}#HISTORY")
+
+
 def registration_meta_key(org_id: str, registration_id: str) -> dict[str, str]:
     identifier = _identifier(registration_id)
     return {"PK": f"ORG#{_identifier(org_id)}#REG#{identifier}", "SK": "META"}

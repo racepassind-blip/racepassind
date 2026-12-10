@@ -1,10 +1,10 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Bell, ChevronRight, Hash, Trophy } from "lucide-react";
+import { Bell, ChevronRight, Hash, ListOrdered, Trophy } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
-import { usePublicNumberList } from "@/hooks/useAllocations";
+import { usePublicNumberList, usePublicStartList } from "@/hooks/useAllocations";
 import { usePublicRaceResults } from "@/hooks/useRaceTimeResults";
 import { usePublicEventAnnouncements, usePublicEventResults } from "@/hooks/useEvents";
 import type { ParticipantRegistration } from "@/hooks/useParticipantRegistrations";
@@ -19,16 +19,18 @@ export function EventNavigation({ eventId, operationalFeatures, className }: { e
   const supportsNumbers = sport.numberEnabled && Boolean(operationalFeatures?.bibNumbersEnabled);
   const supportsResults = sport.result_type !== "none" && Boolean(operationalFeatures?.resultsEnabled);
   const numbers = usePublicNumberList(eventId, supportsNumbers);
+  const startList = usePublicStartList(eventId, supportsNumbers);
   const raceResults = usePublicRaceResults(eventId, sport.result_type === "race_time");
   const matchResults = usePublicEventResults(eventId, sport.result_type === "match_score");
   const base = `/event/${encodeURIComponent(eventId)}`;
   const announcementCount = announcements?.announcements.length ?? 0;
   const latest = announcements?.announcements[0];
   const bibsPublished = (numbers.data?.entries.length ?? 0) > 0;
+  const startListPublished = Boolean(startList.data?.published);
   const resultsPublished = sport.result_type === "race_time"
     ? raceResults.data?.resultSetStatus === "published"
     : sport.result_type === "match_score" && Boolean(matchResults.data?.matches.some((match) => match.status === "completed"));
-  const hubCardCount = 1 + (supportsNumbers ? 1 : 0) + (supportsResults ? 1 : 0);
+  const hubCardCount = 1 + (supportsNumbers ? 1 : 0) + (supportsNumbers && startListPublished ? 1 : 0) + (supportsResults ? 1 : 0);
   const hubGridClass = hubCardCount === 1 ? "" : hubCardCount === 2 ? "md:grid-cols-2" : "lg:grid-cols-3";
 
   return <section aria-label="Event hub" className={`${className ?? ""} mb-8 overflow-hidden rounded-2xl border bg-card shadow-sm`}>
@@ -44,6 +46,7 @@ export function EventNavigation({ eventId, operationalFeatures, className }: { e
       <div className={`grid gap-px bg-border ${hubGridClass}`}>
       <HubCard to={`${base}/announcements`} icon={Bell} eyebrow={announcementCount ? `${announcementCount} update${announcementCount === 1 ? "" : "s"}` : "Updates from organizer"} title={latest?.title ?? "Announcements"} description={latest?.body ?? "No announcements have been published yet. Check here for organizer updates."} />
       {supportsNumbers && <HubCard to={`${base}/number-list`} icon={Hash} eyebrow={bibsPublished ? "Released" : numbers.isLoading ? "Checking status" : "Not released yet"} title={bibsPublished ? `${numbers.data?.numberLabel ?? sport.numberLabel ?? "Bib numbers"} are ready` : `${sport.numberLabel || "Bib number"} not released`} description={bibsPublished ? "Find your published assignment before event day." : "The organizer will publish assignments here when they are ready."} muted={!bibsPublished} />}
+      {supportsNumbers && startListPublished && <HubCard to={`${base}/start-list`} icon={ListOrdered} eyebrow="Released" title="Start list is ready" description="View the category-wise starting order released by the organizer." />}
       {supportsResults && <HubCard to={`${base}/results`} icon={Trophy} eyebrow={resultsPublished ? "Results live" : (raceResults.isLoading || matchResults.isLoading) ? "Checking status" : "Not released yet"} title={resultsPublished ? "Results are available" : "Results are not released"} description={resultsPublished ? "View published standings and category results." : "Published results will appear here after the organizer releases them."} muted={!resultsPublished} />}
       </div>
       <PersonalEventInfo eventId={eventId} numberLabel={sport.numberLabel || "Bib number"} showNumber={supportsNumbers} showResults={supportsResults} />

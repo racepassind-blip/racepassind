@@ -120,7 +120,20 @@ safe auto-assignment of only unassigned confirmed registrations (optionally scop
 to the visible registration set), reconciliation of duplicates/range conflicts,
 all-or-nothing batch changes, explicit no-show/restore transitions, actor/timestamp/
 reason history, spreadsheet-safe CSV export, and a printable start-list path with
-event metadata and SportPass branding in both spreadsheet and print outputs.
+event metadata and SportPass branding in both spreadsheet and print outputs. The
+organizer roster defaults to assigned bib-number order (unassigned entries last)
+and provides participant, category, registration-date, and allocation-status
+sorts without changing allocation state. Start lists use a separate event-scoped
+draft/published document with category groups and positions, so reordering a
+start list never mutates a bib assignment; public output exposes only the last
+published version and a changed bib requires republishing the start list.
+New events store bib allocation and start-list snapshots in separate,
+organization-and-event-scoped Core operation records with optimistic versions
+and bounded audit history. The supported event-operations target is up to 1,000
+active participants per event (typically 100–200). The compatibility JSON
+representation remains a read-only fallback for older events. The HTTP path rejects an oversized
+operation snapshot before writing it, so operational state cannot silently
+inflate the event metadata item; large exports belong in private S3.
 Existing draft/published assignments are preserved by reruns; checked-in
 registrations cannot be cleared or renumbered, and a published no-show's number is
 retired from automatic reuse. Public number lists continue to expose only published

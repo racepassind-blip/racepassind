@@ -117,6 +117,82 @@ export interface SportAllocationConfig {
   scope: "individual" | "team_member";
 }
 
+export type StartListSortField = "category" | "gender" | "age" | "registration_date" | "bib" | "name";
+export type StartListSortDirection = "asc" | "desc";
+
+export interface StartListSortRule {
+  field: StartListSortField;
+  direction: StartListSortDirection;
+}
+
+export interface StartListGroup {
+  id: string;
+  label: string;
+  categoryId: string | null;
+  position: number;
+}
+
+export interface StartListEntry {
+  registrationId: string;
+  groupId: string;
+  groupLabel: string;
+  position: number;
+  participantName: string;
+  participantEmail?: string | null;
+  teamName?: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  gender?: string | null;
+  age?: number | null;
+  registeredAt?: string | null;
+  registrationReference?: string | null;
+  bibNumber: number | null;
+}
+
+export interface StartListDocument {
+  version: number;
+  sortRules: StartListSortRule[];
+  groups: StartListGroup[];
+  entries: StartListEntry[];
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface StartListPayload {
+  event: { id: string | null; name: string; date: string | null; location: string | null };
+  numberLabel: string;
+  status: "not_started" | "draft" | "published" | "needs_republish";
+  draft: StartListDocument;
+  published: (StartListDocument & { publishedAt?: string | null; publishedBy?: string | null }) | null;
+  validation: { readyToPublish: boolean; errors: string[]; activeParticipants: number; assignedParticipants: number };
+}
+
+export interface StartListDraftRequest {
+  sortRules: StartListSortRule[];
+  groups: Array<Pick<StartListGroup, "id">>;
+  entries: Array<Pick<StartListEntry, "registrationId" | "groupId" | "position">>;
+}
+
+export interface PublicStartListEntry {
+  position: number;
+  groupId: string;
+  groupLabel: string;
+  bibNumber: number;
+  displayName: string;
+  categoryName: string | null;
+  teamName: string | null;
+}
+
+export interface PublicStartList {
+  published: boolean;
+  version?: number;
+  publishedAt?: string | null;
+  event: { id: string; title: string; date: string; sport: string; location: string };
+  numberLabel: string;
+  groups: StartListGroup[];
+  entries: PublicStartListEntry[];
+}
+
 // List all registrations with allocation info for an event
 export function useAllocations(eventId: string) {
   return useQuery({
@@ -265,6 +341,41 @@ export function useAllocationConfig(eventId: string) {
   return useSportAllocationConfig(eventId);
 }
 
+export function useStartList(eventId: string) {
+  return useQuery({
+    queryKey: ["start-list", eventId],
+    enabled: Boolean(eventId),
+    queryFn: () => apiRequest<StartListPayload>(`/organizer/events/${eventId}/start-list`),
+  });
+}
+
+export function useSaveStartListDraft(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: StartListDraftRequest) => apiRequest<StartListPayload>(`/organizer/events/${eventId}/start-list`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["start-list", eventId], data);
+    },
+  });
+}
+
+export function usePublishStartList(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiRequest<StartListPayload>(`/organizer/events/${eventId}/start-list/publish`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["start-list", eventId], data);
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
+    },
+  });
+}
+
 // ---- Public (unauthenticated) number list ----
 
 export interface PublicNumberEntry {
@@ -294,5 +405,13 @@ export function usePublicNumberList(eventId: string, enabled = true) {
     enabled: Boolean(eventId) && enabled,
     queryFn: () =>
       apiRequest<PublicNumberList>(`/events/${eventId}/number-list`),
+  });
+}
+
+export function usePublicStartList(eventId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["public-start-list", eventId],
+    enabled: Boolean(eventId) && enabled,
+    queryFn: () => apiRequest<PublicStartList>(`/events/${eventId}/start-list`),
   });
 }

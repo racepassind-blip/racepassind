@@ -50,7 +50,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const publicQueryKeys = new Set([
   "public-events", "events", "event-search", "public-product-listings", "public-event-results",
-  "public-standings", "public-number-list",
+  "public-standings", "public-number-list", "public-start-list",
 ]);
 
 function clearAccountCache(queryClient: ReturnType<typeof useQueryClient>) {

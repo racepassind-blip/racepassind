@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Search, Filter, ArrowLeft, CalendarDays, User, MapPin, Settings, CheckCircle2, AlertCircle,
-  Save, RefreshCw, Play, ListFilter, Hash, MoreHorizontal, ArrowUp, ArrowDown, GripVertical, Copy, ExternalLink,
+  Save, RefreshCw, Play, ListFilter, ListOrdered, Hash, MoreHorizontal, ArrowUp, ArrowDown, GripVertical, Copy, ExternalLink,
   Download, Printer, WandSparkles, UserX,
   ChevronLeft, ChevronRight
 } from "lucide-react";
@@ -60,6 +60,50 @@ export interface AllocationPrintMetadata {
   location?: string | null;
 }
 
+export type AllocationSort = "bib" | "participant" | "category" | "registered" | "status";
+
+const allocationSortLabels: Record<AllocationSort, string> = {
+  bib: "Bib number (low to high)",
+  participant: "Participant name (A–Z)",
+  category: "Category (A–Z)",
+  registered: "Registration date (oldest first)",
+  status: "Allocation status",
+};
+
+export function sortAllocations(rows: AllocationRegistration[], sortBy: AllocationSort): AllocationRegistration[] {
+  const statusOrder: Record<AllocationRegistration["allocation_status"], number> = {
+    published: 0,
+    draft: 1,
+    unassigned: 2,
+    withdrawn: 3,
+  };
+  const sorted = [...rows];
+  sorted.sort((a, b) => {
+    if (sortBy === "bib") {
+      const aUnassigned = a.allocation_number == null;
+      const bUnassigned = b.allocation_number == null;
+      if (aUnassigned !== bUnassigned) return aUnassigned ? 1 : -1;
+      if (!aUnassigned && !bUnassigned && a.allocation_number !== b.allocation_number) {
+        return (a.allocation_number ?? 0) - (b.allocation_number ?? 0);
+      }
+    } else if (sortBy === "participant") {
+      const result = a.participant_name.localeCompare(b.participant_name, undefined, { sensitivity: "base" });
+      if (result !== 0) return result;
+    } else if (sortBy === "category") {
+      const result = (a.category_name || "Uncategorized").localeCompare(b.category_name || "Uncategorized", undefined, { sensitivity: "base" });
+      if (result !== 0) return result;
+    } else if (sortBy === "registered") {
+      const result = a.created_at.localeCompare(b.created_at);
+      if (result !== 0) return result;
+    } else if (sortBy === "status") {
+      const result = statusOrder[a.allocation_status] - statusOrder[b.allocation_status];
+      if (result !== 0) return result;
+    }
+    return a.participant_name.localeCompare(b.participant_name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id);
+  });
+  return sorted;
+}
+
 export function buildAllocationPrintDocument(rows: AllocationRegistration[], eventName: string, numberLabel: string, metadata: AllocationPrintMetadata = {}): string {
   const printableRows = rows
     .filter((row) => row.allocation_status !== "withdrawn" && row.allocation_number != null)
@@ -87,6 +131,7 @@ const OrganizerEventAllocations = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterCategory, setFilterCategory] = useState<string>("all");
+  const [allocationSort, setAllocationSort] = useState<AllocationSort>("bib");
   const [page, setPage] = useState(1);
   const [rangeStart, setRangeStart] = useState<number>(1);
   const [rangeEnd, setRangeEnd] = useState<number>(100);
@@ -124,10 +169,12 @@ const OrganizerEventAllocations = () => {
     });
   }, [allocations, searchTerm, filterStatus, filterCategory]);
 
+  const sortedAllocations = useMemo(() => sortAllocations(filteredAllocations, allocationSort), [filteredAllocations, allocationSort]);
+
   const pageSize = 50;
-  const pageCount = Math.max(1, Math.ceil(filteredAllocations.length / pageSize));
+  const pageCount = Math.max(1, Math.ceil(sortedAllocations.length / pageSize));
   const safePage = Math.min(page, pageCount);
-  const visibleAllocations = filteredAllocations.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visibleAllocations = sortedAllocations.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   // Summary by category
   const summaryByCategory = useMemo(() => {
@@ -427,10 +474,13 @@ const OrganizerEventAllocations = () => {
           backLabel="Back to event"
           eyebrow={<><span>Number allocation</span><BadgeComp variant="outline" className="normal-case tracking-normal">{event.sport?.replaceAll("_", " ")}</BadgeComp></>}
           title={`${numberLabel} allocation`}
-          description={`Allocate and manage ${numberLabel.toLowerCase()} for participants. Numbers can be edited at any time.`}
+          description={`Assign ${numberLabel.toLowerCase()}s, review conflicts, then publish the final list. Changes are blocked after check-in.`}
           actions={<div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => navigate(`/organizer/events/${eventId}/start-list`)}>
+              <ListOrdered className="h-4 w-4" /> Start list
+            </Button>
             <Button variant="outline" onClick={() => void handleDownloadCsv()} disabled={isLoadingAllocations || allocations.length === 0}>
-              <Download className="h-4 w-4" /> Export Excel / CSV
+              <Download className="h-4 w-4" /> Export CSV (Excel-compatible)
             </Button>
             <Button variant="outline" onClick={handlePrintList} disabled={allocations.every((allocation) => allocation.allocation_number == null || allocation.allocation_status === "withdrawn")}>
               <Printer className="h-4 w-4" /> Print / Save PDF
@@ -664,11 +714,28 @@ const OrganizerEventAllocations = () => {
         {/* Participants Table */}
         <Card>
           <CardHeader>
-            <CardTitle>All Participants</CardTitle>
-            <CardDescription>
-              {filteredAllocations.length} of {allocations.length} participants
-              {searchTerm && ` matching "${searchTerm}"`}
-            </CardDescription>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <CardTitle>All Participants</CardTitle>
+                <CardDescription>
+                  {filteredAllocations.length} of {allocations.length} participants
+                  {searchTerm && ` matching "${searchTerm}"`}
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2 sm:min-w-56 sm:justify-end">
+                <label htmlFor="allocation-sort" className="whitespace-nowrap text-sm font-medium text-muted-foreground">Sort by</label>
+                <Select value={allocationSort} onValueChange={(value) => { setAllocationSort(value as AllocationSort); setPage(1); }}>
+                  <SelectTrigger id="allocation-sort" className="w-48" aria-label="Sort participants">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(allocationSortLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
             <div className="rounded-md border">

@@ -1,4 +1,4 @@
-import { buildAllocationPrintDocument } from "@/pages/OrganizerEventAllocations";
+import { buildAllocationPrintDocument, sortAllocations } from "@/pages/OrganizerEventAllocations";
 import type { AllocationRegistration } from "@/hooks/useAllocations";
 
 const row = (id: string, number: number | null, status: AllocationRegistration["allocation_status"] = "published"): AllocationRegistration => ({
@@ -45,5 +45,24 @@ describe("bib start-list printing", () => {
     expect(html).toContain("Mysore, Karnataka");
     expect(html).toContain("SportPass India · Bib allocation list");
     expect(html).not.toContain("<script>alert(1)</script>");
+  });
+});
+
+describe("bib allocation sorting", () => {
+  const rows = [row("Tom", 3), row("Asha", 1), row("Bala", 2), row("Waiting", null, "unassigned")];
+
+  it("sorts assigned participants by bib number and keeps unassigned rows last", () => {
+    expect(sortAllocations(rows, "bib").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
+  });
+
+  it("supports participant, category, registration, and status sorting", () => {
+    expect(sortAllocations(rows, "participant").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
+    expect(sortAllocations([
+      { ...rows[0], category_name: "Z adults", created_at: "2026-01-03T00:00:00+00:00" },
+      { ...rows[1], category_name: "A juniors", created_at: "2026-01-02T00:00:00+00:00" },
+      { ...rows[2], category_name: "M open", created_at: "2026-01-01T00:00:00+00:00" },
+    ], "category").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom"]);
+    expect(sortAllocations(rows, "registered").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
+    expect(sortAllocations(rows, "status").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
   });
 });

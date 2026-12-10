@@ -593,6 +593,26 @@ functions:
             name: sportpassJwt
       - httpApi:
           method: GET
+          path: /organizer/events/{eventId}/start-list
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: PUT
+          path: /organizer/events/{eventId}/start-list
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
+          path: /organizer/events/{eventId}/start-list/publish
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
+          path: /organizer/events/{eventId}/start-list.csv
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: GET
           path: /organizer/events/{eventId}/allocations/summary
           authorizer:
             name: sportpassJwt
@@ -686,6 +706,9 @@ functions:
       - httpApi:
           method: GET
           path: /events/{eventId}/number-list
+      - httpApi:
+          method: GET
+          path: /events/{eventId}/start-list
       - httpApi:
           method: GET
           path: /events/{eventId}/race-results

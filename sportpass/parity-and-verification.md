@@ -66,7 +66,18 @@ their state to V2 contracts. In particular:
   renumbered; a published no-show retires its old number from automatic reuse.
   Organizer exports include a spreadsheet-safe CSV and a print-to-PDF start list;
   both include event name/date/location metadata and SportPass branding;
+  the organizer roster defaults to assigned bib-number order and also supports
+  participant, category, registration-date, and allocation-status sorting;
+  the same operations area now maintains a separate category-grouped start-list
+  draft with deterministic multi-factor ordering, drag/manual reordering,
+  versioned publish, public sharing, and branded CSV/print output; bib numbers
+  remain stable identifiers and are never used as start positions;
   the public number list remains limited to published, non-withdrawn assignments.
+  New events persist these two operational snapshots outside event metadata,
+  scoped by organization and event with optimistic versions and bounded history;
+  the supported workload target is up to 1,000 active participants per event
+  (typically 100–200); older events use the compatibility fallback until an
+  explicit migration.
   Every number/status change appends an actor/time/reason history record. Local
   tests cover ordering, range exhaustion, scoped assignment, retired-number
   safety, reconciliation conflicts, route normalization and printable output;
@@ -156,8 +167,10 @@ synthetic fixtures, and an explicitly authorized cloud smoke/load run.
 5. Fault injection: crash before/after provider call, queue-send-before-marker,
    expired worker lease, out-of-order stream events, exhausted retries and DLQ replay.
 6. Workload: 500 simultaneous checkout attempts, last-ticket contention, check-ins,
-   public-page burst and exports concurrently. Proposed API target: p95 under two
-   seconds excluding external provider latency and async export; record cold starts
+   public-page burst and exports concurrently. Bib/start-list fixtures must also
+   cover 1,000 participants, repeated reorder/publish cycles, withdrawals, and
+   concurrent organizer edits. Proposed API target: p95 under two seconds
+   excluding external provider latency and async export; record cold starts
    separately. Zero financial/inventory invariant violations is mandatory.
 7. Operations/cost: quiet-period measurement, event simulation, backup restore,
    recovery drills, alarming and cost accounting including GSIs, transactions,

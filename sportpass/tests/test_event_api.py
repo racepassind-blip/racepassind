@@ -91,6 +91,7 @@ def test_non_slice_response_remains_private_no_store():
 
 def test_public_event_board_routes_are_normalized():
     assert _route({"routeKey": "GET /events/{eventId}/announcements"}) == "GET /events/{eventId}/announcements"
+    assert _route({"httpMethod": "GET", "path": "/events/event-1/start-list"}) == "GET /events/{eventId}/start-list"
     assert _route({"httpMethod": "GET", "path": "/events/event-1/categories/category-1/standings"}) == "GET /events/{eventId}/categories/{categoryId}/standings"
 
 
@@ -108,6 +109,18 @@ def test_organizer_operations_routes_are_normalized():
     assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/allocations/auto-assign"}) == "POST /organizer/events/{eventId}/allocations/auto-assign"
     assert _route({"httpMethod": "PATCH", "path": "/organizer/events/event-1/allocations/registration-1"}) == "PATCH /organizer/events/{eventId}/allocations/{registrationId}"
     assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/race-results/publish"}) == "POST /organizer/events/{eventId}/race-results/publish"
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/start-list"}) == "GET /organizer/events/{eventId}/start-list"
+    assert _route({"httpMethod": "PUT", "path": "/organizer/events/event-1/start-list"}) == "PUT /organizer/events/{eventId}/start-list"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/start-list/publish"}) == "POST /organizer/events/{eventId}/start-list/publish"
+    assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/start-list.csv"}) == "GET /organizer/events/{eventId}/start-list.csv"
+
+
+def test_normalized_bib_snapshot_is_used_by_race_result_views():
+    assert event_api._published_or_draft_bib(
+        {},
+        "registration-1",
+        allocations={"items": {"registration-1": {"allocationNumber": 42, "status": "published"}}},
+    ) == 42
 
 
 def test_organizer_addon_guidance_route_is_normalized_and_truthful():

@@ -53,7 +53,8 @@ event, registration and user identifiers. Prefix tenant-owned aggregates with
 | Core registration | `ORG#O#REG#R` | `META`, `PERSON#id`, `CONSENT#id`, `CHECKIN#checkpoint`, `HISTORY#time#id` | Booking, participant snapshots, consents, admission |
 | Core checkout order | `ORG#O#ORDER#id` | `META`, `LINE#id`, `PAYMENT#id`, `REFUND#id`, `RECEIPT#id` | Product order, frozen pricing/refund-policy snapshot, payment/refund references and product accounting projections |
 | Core waitlist | `ORG#O#EVENT#E#WAITLIST` | `COUNTER`, `ENTRY#<padded-position>#id`, `HEAD` | FIFO queue, durable invitation/reservation |
-| Core numbers | `ORG#O#EVENT#E#NUMBER#scope` | `NUMBER#value`, `ASSIGN#R`, `HISTORY#time#id` | Unique bib/player allocation |
+| Core numbers | `ORG#O#EVENT#E` | `OPERATIONS#ALLOCATIONS#STATE`, `OPERATIONS#ALLOCATIONS#HISTORY` | Organization- and event-scoped bib snapshot and bounded audit history; never a global number pool |
+| Core start list | `ORG#O#EVENT#E` | `OPERATIONS#START_LIST#STATE`, `OPERATIONS#START_LIST#HISTORY` | Category-grouped draft/published positions and bounded audit history; never replaces bib ownership |
 | Core sport operations | `ORG#O#EVENT#E#SPORT` | `COURT#id`, `ROUND#id`, `MATCH#id`, `BOUT#id`, `RESULT#R`, `CONFIG#version` | Adapter-owned sport state |
 | Core communication | `ORG#O#EVENT#E#COMMS` | `ANNOUNCEMENT#id`, `CAMPAIGN#id` | Draft/publish/schedule and campaign snapshot |
 | Core merchandise | `ORG#O#PRODUCT#id` | `META`, `VARIANT#id`, `STOCK#variant`, `MEDIA#id` | Distinct stock and fulfilment domain |
@@ -117,6 +118,17 @@ Bound item sizes; do not embed all attendees, journal history, tournament matche
 or campaign recipients in a single item. Keep large payloads in private S3 with
 checksums and ownership metadata. Model each participant separately from an entry:
 one team entry can consume one team slot but several participant-capacity units.
+
+Bib allocation and start-list state use separate event-owned snapshot items for
+new events. The current product target is up to 1,000 active participants in a
+single event (normally 100–200), and the key includes both the organization and
+event so an organizer can own many races without sharing numbers or list state
+between them. Snapshot updates use an optimistic version condition and retain
+at most 300 KiB of state and 200 audit entries in the current HTTP path. The
+previous compatibility JSON shape remains a read fallback for older events; it
+is not the canonical writer for new events. If a future workload exceeds the
+bounded snapshot budget, move entries into per-group records or a versioned S3
+export before raising the limit. Never silently grow the event `META` item.
 
 ## Indexes and access patterns
 

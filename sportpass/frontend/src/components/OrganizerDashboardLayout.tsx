@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Bell, CalendarDays, ClipboardList, CreditCard, ExternalLink, Gauge, GitBranch, LayoutDashboard, LogOut, Lock, Medal, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ReceiptText, ScanLine, Settings2, Timer, Trophy } from "lucide-react";
+import { BarChart3, Bell, CalendarDays, ClipboardList, CreditCard, ExternalLink, Gauge, GitBranch, LayoutDashboard, ListOrdered, LogOut, Lock, Medal, MessageSquare, Package, PanelLeftClose, PanelLeftOpen, ReceiptText, ScanLine, Settings2, Timer, Trophy } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 
@@ -77,7 +77,7 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     ...(eventId && supportsCommunications ? [{ label: "Communications", icon: MessageSquare, to: `/organizer/events/${eventId}/communications` }] : []),
     ...(eventId ? [{ label: "Announcements", icon: Bell, to: `/organizer/events/${eventId}/announcements` }] : []),
     ...(eventId && supportsCheckin ? [{ label: "Check-in", icon: ScanLine, to: `/organizer/events/${eventId}/check-in` }] : []),
-    ...(eventId && supportsBib ? [{ label: "Bib Management", icon: Package, to: `/organizer/events/${eventId}/allocations` }] : []),
+    ...(eventId && supportsBib ? [{ label: "Bib & Start Lists", icon: Package, to: `/organizer/events/${eventId}/allocations` }, { label: "Start list", icon: ListOrdered, to: `/organizer/events/${eventId}/start-list` }] : []),
     ...(supportsRaceResults ? [{ label: "Race Results", icon: Timer, to: `/organizer/events/${eventId}/race-results` }] : []),
     { label: "Transactions", icon: ReceiptText, to: `/organizer/payments${eventId ? `?event_id=${eventId}` : ""}` },
   ];
@@ -92,7 +92,7 @@ export function OrganizerDashboardLayout({ children, eventId, showNavigation = t
     ] : []),
     ...(eventId && currentSportConfig.supports_communications ? [{ label: "Communications", icon: MessageSquare }] : []),
     ...(currentSportConfig.supports_checkin ? [{ label: "Check-in", icon: ScanLine }] : []),
-    ...(eventId && currentSportConfig.supports_bib ? [{ label: "Bib Management", icon: Package }] : []),
+    ...(eventId && currentSportConfig.supports_bib ? [{ label: "Bib & Start Lists", icon: Package }, { label: "Start list", icon: ListOrdered }] : []),
   ] : [];
   const comingSoonItems: NavItem[] = [
     { label: "Reports", icon: BarChart3 },

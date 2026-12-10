@@ -1,5 +1,7 @@
+import json
+
 from backend.persistence.participant_registration_service import list_participant_registrations
-from backend.persistence.keys import event_meta_key, order_meta_key, registration_meta_key, ticket_meta_key
+from backend.persistence.keys import event_meta_key, event_operations_state_key, order_meta_key, registration_meta_key, ticket_meta_key
 
 
 class FakeDynamo:
@@ -70,3 +72,15 @@ def test_participant_registration_history_is_owner_scoped_and_enriched():
     assert result[0]["participantName"] == "Asha Rao"
     assert result[0]["event"]["name"] == "Asha 5K"
     assert result[0]["paymentStatus"] == "free"
+
+    items[tuple(sorted(event_meta_key(org_id, event_id).items()))]["operationsStorageVersion"] = {"N": "2"}
+    items[tuple(sorted(event_operations_state_key(org_id, event_id, "allocations").items()))] = {
+        "version": {"N": "1"},
+        "stateJson": {"S": json.dumps({"items": {registration_id: {"allocationNumber": 42, "status": "published"}}})},
+    }
+    normalized_result = list_participant_registrations(
+        client,
+        core_table_name="core",
+        participant_id=participant_id,
+    )
+    assert normalized_result[0]["allocationNumber"] == 42

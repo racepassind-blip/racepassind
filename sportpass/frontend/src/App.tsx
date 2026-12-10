@@ -38,7 +38,9 @@ import OrganizerEventTournamentScoring from "./pages/OrganizerEventTournamentSco
 import OrganizerEventTournamentResults from "./pages/OrganizerEventTournamentResults";
 import OrganizerEventTournamentBracket from "./pages/OrganizerEventTournamentBracket";
 import OrganizerEventAllocations from "./pages/OrganizerEventAllocations";
+import OrganizerEventStartList from "./pages/OrganizerEventStartList";
 import PublicEventNumberList from "./pages/PublicEventNumberList";
+import PublicEventStartList from "./pages/PublicEventStartList";
 import FederationsAssociationsComingSoon from "./pages/FederationsAssociationsComingSoon";
 import OrganizerSetup from "./pages/OrganizerSetup";
 import AdminDashboard from "./pages/AdminDashboard";
@@ -307,10 +309,12 @@ const App = () => (
             <Route path="/organizer/events/:eventId/tournament/results" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentResults /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/tournament/bracket" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventTournamentBracket /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/allocations" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventAllocations /></ProtectedRoute>} />
+            <Route path="/organizer/events/:eventId/start-list" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventStartList /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/race-results" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventRaceResults /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/finance" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerFinanceRedirect /></ProtectedRoute>} />
             <Route path="/organizer/payments" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerPayments /></ProtectedRoute>} />
             <Route path="/event/:eventId/number-list" element={<PublicEventNumberList />} />
+            <Route path="/event/:eventId/start-list" element={<PublicEventStartList />} />
             <Route path="/organizer/events/:eventId" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventDashboard /></ProtectedRoute>} />
             <Route path="/organizer/events/:eventId/add-ons" element={<ProtectedRoute allowedRoles={["admin", "organizer"]}><OrganizerEventAddons /></ProtectedRoute>} />
             <Route path="/organizer/setup" element={<ProtectedRoute allowedRoles={["organizer"]}><OrganizerSetup /></ProtectedRoute>} />

@@ -32,8 +32,10 @@ from backend.persistence.checkpoint_service import (
 )
 from backend.persistence.organizer_dashboard_service import get_organizer_event_dashboard
 from backend.persistence.registration_roster_service import list_event_registrations
+from backend.persistence.event_operations_service import load_operation_snapshot, save_operation_snapshot
 from backend.reference_ids import display_registration_reference
 from backend.domain.allocation import allocation_change_error, allocation_reconciliation, build_auto_assignments
+from backend.domain.start_list import build_start_list_draft, category_group_id, normalize_sort_rules, validate_start_list_entries
 from backend.persistence.organization_service import list_user_organizations
 from toolkit.cache import CachePolicy, validate_query_keys
 from toolkit.responses import json_response
@@ -521,6 +523,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "GET /events/{eventId}/results",
             "GET /events/{eventId}/announcements",
             "GET /events/{eventId}/number-list",
+            "GET /events/{eventId}/start-list",
             "GET /events/{eventId}/race-results",
             "GET /events/{eventId}/standings",
             "GET /events/{eventId}/categories/{categoryId}/standings",
@@ -547,6 +550,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     ),
                     request_id,
                 )
+            if route == "GET /events/{eventId}/start-list":
+                return _response(
+                    200,
+                    _public_start_list(
+                        dynamodb,
+                        organization_id=view.organization_id,
+                        event_id=view.event_id,
+                        view=view,
+                    ),
+                    request_id,
+                    cache_policy=CachePolicy.public_projection(),
+                )
             if route == "GET /events/{eventId}/race-results":
                 return _response(200, _public_race_results(dynamodb, view), request_id)
             if route == "GET /events/{eventId}/standings":
@@ -554,6 +569,228 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if route == "GET /events/{eventId}/categories/{categoryId}/standings":
                 return _response(200, _competition_standings(view.compatibility, _path_value(event, "categoryId"), approved_only=True), request_id)
             return _response(200, _public_results(view), request_id)
+
+        if route in {
+            "GET /organizer/events/{eventId}/start-list",
+            "PUT /organizer/events/{eventId}/start-list",
+            "POST /organizer/events/{eventId}/start-list/publish",
+            "GET /organizer/events/{eventId}/start-list.csv",
+        }:
+            auth = _authenticated(event)
+            import boto3
+
+            dynamodb = boto3.client("dynamodb")
+            event_id = _path_value(event, "eventId")
+            organization_id, meta = _organizer_event_context(dynamodb, event_id=event_id, auth=auth)
+            compatibility = _compatibility_from_item(meta)
+            normalized_operations = _normalized_operations_enabled(meta)
+            allocations, allocations_version = (
+                _load_normalized_operation(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    kind="allocations",
+                    default={"items": {}, "plan": None},
+                )
+                if normalized_operations
+                else (_allocation_state(compatibility), 0)
+            )
+            try:
+                event_date_epoch = _number_from_item(meta, "startsAtEpoch")
+            except EventUnavailable:
+                event_date_epoch = None
+            rows = _race_registration_rows(
+                dynamodb,
+                organization_id=organization_id,
+                event_id=event_id,
+                compatibility=compatibility,
+                event_date_epoch=event_date_epoch,
+            )
+            state, start_list_version = (
+                _load_normalized_operation(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    kind="start_list",
+                    default={"draft": None, "published": None, "history": []},
+                )
+                if normalized_operations
+                else (_start_list_state(compatibility), 0)
+            )
+            event_name = _optional_text(meta, "name") or event_id
+            event_date = _iso_date(event_date_epoch) if event_date_epoch is not None else None
+            payload_kwargs = {
+                "rows": rows,
+                "allocations": allocations["items"],
+                "state": state,
+                "event_name": event_name,
+                "event_date": event_date,
+                "event_location": _allocation_location(compatibility),
+                "number_label": _allocation_config(compatibility)["number_label"],
+            }
+            if route == "GET /organizer/events/{eventId}/start-list":
+                return _response(200, _start_list_payload(**payload_kwargs), request_id)
+            if route == "GET /organizer/events/{eventId}/start-list.csv":
+                payload = _start_list_payload(**payload_kwargs)
+                return _csv_response(_start_list_csv(payload), f"start-list-{event_id}.csv", request_id)
+
+            if route == "PUT /organizer/events/{eventId}/start-list":
+                body = _json_body(event)
+                raw_entries = body.get("entries")
+                if not isinstance(raw_entries, list) or len(raw_entries) > 2000:
+                    raise ValueError("entries must be a list")
+                by_id = _start_list_group_rows(rows)
+                active_ids = {
+                    registration_id
+                    for registration_id, row in by_id.items()
+                    if allocations["items"].get(registration_id, {}).get("status") != "withdrawn"
+                }
+                canonical_entries: list[dict[str, Any]] = []
+                for index, raw_entry in enumerate(raw_entries, start=1):
+                    if not isinstance(raw_entry, dict):
+                        raise ValueError("each start-list entry must be an object")
+                    registration_id = raw_entry.get("registrationId", raw_entry.get("registration_id"))
+                    if not isinstance(registration_id, str) or registration_id not in active_ids:
+                        raise EventUnavailable(f"start-list registration {registration_id or 'unknown'} is not active")
+                    group_id = raw_entry.get("groupId", raw_entry.get("group_id"))
+                    expected_group = category_group_id(by_id[registration_id])
+                    if group_id != expected_group:
+                        raise ValueError("start-list entries must stay in their category group")
+                    position = raw_entry.get("position", index)
+                    if isinstance(position, bool) or not isinstance(position, int) or position < 1:
+                        raise ValueError("start-list position must be a positive integer")
+                    canonical_entries.append({
+                        "registrationId": registration_id,
+                        "groupId": group_id,
+                        "position": position,
+                    })
+                validation_errors = validate_start_list_entries(rows, allocations["items"], canonical_entries)
+                if validation_errors:
+                    raise EventConflict("; ".join(validation_errors[:3]))
+                raw_groups = body.get("groups", [])
+                if not isinstance(raw_groups, list) or len(raw_groups) > 100:
+                    raise ValueError("groups must be a list")
+                group_ids = []
+                for raw_group in raw_groups:
+                    if not isinstance(raw_group, dict) or not isinstance(raw_group.get("id"), str):
+                        raise ValueError("each start-list group must have an id")
+                    group_id = raw_group["id"]
+                    if group_id in group_ids:
+                        raise ValueError("start-list groups cannot be duplicated")
+                    group_ids.append(group_id)
+                for entry in canonical_entries:
+                    if entry["groupId"] not in group_ids:
+                        group_ids.append(entry["groupId"])
+                groups_by_id = {category_group_id(row): row for row in rows}
+                canonical_groups = []
+                for group_position, group_id in enumerate(group_ids, start=1):
+                    source = groups_by_id.get(group_id)
+                    if not source:
+                        raise ValueError("start-list group is not available")
+                    canonical_groups.append({
+                        "id": group_id,
+                        "label": source.get("categoryName") or "General admission",
+                        "categoryId": source.get("categoryId"),
+                        "position": group_position,
+                    })
+                import time
+
+                now = _iso_timestamp(int(time.time()))
+                previous_version = state.get("draft", {}).get("version", 0) if isinstance(state.get("draft"), dict) else 0
+                state["draft"] = {
+                    "version": previous_version + 1,
+                    "sortRules": normalize_sort_rules(body.get("sortRules", body.get("sort_rules"))),
+                    "groups": canonical_groups,
+                    "entries": canonical_entries,
+                    "updatedAt": now,
+                    "updatedBy": auth.subject,
+                }
+                state["history"].append({
+                    "action": "draft_saved",
+                    "version": previous_version + 1,
+                    "changedAt": now,
+                    "changedBy": auth.subject,
+                })
+                state["history"] = state["history"][-2000:]
+                if normalized_operations:
+                    start_list_version = _save_normalized_operation(
+                        dynamodb,
+                        organization_id=organization_id,
+                        event_id=event_id,
+                        kind="start_list",
+                        state=state,
+                        expected_version=start_list_version,
+                        actor_id=auth.subject,
+                    )
+                else:
+                    _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"startList": state})
+                updated_payload = _start_list_payload(**{**payload_kwargs, "state": state})
+                return _response(200, updated_payload, request_id)
+
+            draft = _effective_start_list_draft(state, rows, allocations["items"])
+            draft_entries = draft.get("entries", []) if isinstance(draft.get("entries"), list) else []
+            validation_errors = validate_start_list_entries(rows, allocations["items"], draft_entries)
+            active_rows = [
+                row for row in rows
+                if allocations["items"].get(str(row.get("registrationId")), {}).get("status") != "withdrawn"
+            ]
+            missing_bibs = [
+                row.get("participantName") or row.get("registrationId")
+                for row in active_rows
+                if allocations["items"].get(str(row.get("registrationId")), {}).get("status") != "published"
+                or not isinstance(allocations["items"].get(str(row.get("registrationId")), {}).get("allocationNumber"), int)
+            ]
+            if validation_errors or missing_bibs:
+                messages = validation_errors + ([f"{len(missing_bibs)} participant(s) need published bib numbers first"] if missing_bibs else [])
+                raise EventConflict("; ".join(messages[:3]))
+            import time
+
+            now = _iso_timestamp(int(time.time()))
+            published_entries = []
+            by_id = _start_list_group_rows(rows)
+            for raw_entry in draft_entries:
+                registration_id = raw_entry.get("registrationId")
+                source = by_id.get(registration_id, {})
+                allocation = allocations["items"].get(registration_id, {})
+                group = next((item for item in draft.get("groups", []) if item.get("id") == raw_entry.get("groupId")), {})
+                published_entries.append({
+                    "registrationId": registration_id,
+                    "groupId": raw_entry.get("groupId"),
+                    "groupLabel": group.get("label") or source.get("categoryName") or "General admission",
+                    "position": raw_entry.get("position"),
+                    "participantName": source.get("participantName") or "Participant",
+                    "categoryId": source.get("categoryId"),
+                    "categoryName": source.get("categoryName"),
+                    "registrationReference": source.get("registrationReference"),
+                    "bibNumber": allocation.get("allocationNumber"),
+                })
+            state["published"] = {
+                "version": (state.get("published", {}).get("version", 0) if isinstance(state.get("published"), dict) else 0) + 1,
+                "publishedAt": now,
+                "publishedBy": auth.subject,
+                "groups": draft.get("groups", []),
+                "entries": published_entries,
+            }
+            state["history"].append({
+                "action": "published",
+                "version": state["published"]["version"],
+                "publishedAt": now,
+                "publishedBy": auth.subject,
+            })
+            state["history"] = state["history"][-2000:]
+            if normalized_operations:
+                start_list_version = _save_normalized_operation(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    kind="start_list",
+                    state=state,
+                    expected_version=start_list_version,
+                    actor_id=auth.subject,
+                )
+            else:
+                _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"startList": state})
+            return _response(200, _start_list_payload(**{**payload_kwargs, "state": state}), request_id)
 
         if route in {
             "GET /organizer/events/{eventId}/allocations",
@@ -574,7 +811,18 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             event_id = _path_value(event, "eventId")
             organization_id, meta = _organizer_event_context(dynamodb, event_id=event_id, auth=auth)
             compatibility = _compatibility_from_item(meta)
-            allocations = _allocation_state(compatibility)
+            normalized_operations = _normalized_operations_enabled(meta)
+            allocations, allocations_version = (
+                _load_normalized_operation(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    kind="allocations",
+                    default={"items": {}, "plan": None},
+                )
+                if normalized_operations
+                else (_allocation_state(compatibility), 0)
+            )
             try:
                 event_date_epoch = _number_from_item(meta, "startsAtEpoch")
             except EventUnavailable:
@@ -587,6 +835,28 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 allocations=allocations,
                 event_date_epoch=event_date_epoch,
             )
+
+            def save_allocations_state() -> None:
+                nonlocal allocations_version
+                if normalized_operations:
+                    allocations_version = _save_normalized_operation(
+                        dynamodb,
+                        organization_id=organization_id,
+                        event_id=event_id,
+                        kind="allocations",
+                        state=allocations,
+                        expected_version=allocations_version,
+                        actor_id=auth.subject,
+                    )
+                else:
+                    _patch_event_compatibility(
+                        dynamodb,
+                        organization_id=organization_id,
+                        event_id=event_id,
+                        meta=meta,
+                        updates={"allocations": allocations},
+                    )
+
             if route == "GET /organizer/events/{eventId}/allocations":
                 return _response(200, rows, request_id)
             if route == "GET /organizer/events/{eventId}/allocations/summary":
@@ -712,13 +982,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 skipped = max(0, len(assignments) - assigned)
                 allocations["history"].extend(_allocation_history_rows(auth.subject, rows, applied_assignments, allocations, previous_numbers))
                 if assigned:
-                    _patch_event_compatibility(
-                        dynamodb,
-                        organization_id=organization_id,
-                        event_id=event_id,
-                        meta=meta,
-                        updates={"allocations": allocations},
-                    )
+                    save_allocations_state()
                 return _response(200, {"total_processed": len(assignments), "assigned": assigned, "skipped": skipped, "errors": errors}, request_id)
             if route == "POST /organizer/events/{eventId}/allocations/auto-assign":
                 body = _json_body(event)
@@ -775,13 +1039,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 }
                 if result["assignments"] or result["skipped"] or allocations.get("plan"):
                     allocations["history"].extend(_allocation_history_rows(auth.subject, rows, result["assignments"], allocations, previous_numbers, reason=f"auto_assign:{rule}"))
-                    _patch_event_compatibility(
-                        dynamodb,
-                        organization_id=organization_id,
-                        event_id=event_id,
-                        meta=meta,
-                        updates={"allocations": allocations},
-                    )
+                    save_allocations_state()
                 return _response(200, {**result, "assigned": len(result["assignments"]), "skipped_count": len(result["skipped"])}, request_id)
             if route == "POST /organizer/events/{eventId}/allocations/publish":
                 publish_body = _json_body(event)
@@ -796,13 +1054,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     if isinstance(item, dict) and item.get("status") != "withdrawn" and isinstance(item.get("allocationNumber"), int):
                         item["status"] = "published"
                         item["updatedAt"] = _iso_timestamp(int(__import__("time").time()))
-                _patch_event_compatibility(
-                    dynamodb,
-                    organization_id=organization_id,
-                    event_id=event_id,
-                    meta=meta,
-                    updates={"allocations": allocations},
-                )
+                save_allocations_state()
                 return _response(200, {"total_published": sum(1 for item in allocations["items"].values() if isinstance(item, dict) and item.get("status") == "published"), "previous_published_count": previous_published, "notify_sent": False if notify else False}, request_id)
             registration_id = _path_value(event, "registrationId")
             if registration_id not in {row["id"] for row in rows}:
@@ -859,7 +1111,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     raise EventConflict("allocation number is already assigned")
                 allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") or now, "updatedAt": now}
                 allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": previous.get("allocationNumber"), "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": now, **({"reason": reason.strip()} if isinstance(reason, str) else {})})
-            _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"allocations": allocations})
+            save_allocations_state()
             updated = next(row for row in _allocation_views(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations, event_date_epoch=event_date_epoch) if row["id"] == registration_id)
             return _response(200, updated, request_id)
 
@@ -876,8 +1128,20 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             event_id = _path_value(event, "eventId")
             organization_id, meta = _organizer_event_context(dynamodb, event_id=event_id, auth=auth)
             compatibility = _compatibility_from_item(meta)
+            normalized_operations = _normalized_operations_enabled(meta)
+            allocations = (
+                _load_normalized_operation(
+                    dynamodb,
+                    organization_id=organization_id,
+                    event_id=event_id,
+                    kind="allocations",
+                    default={"items": {}, "plan": None},
+                )[0]
+                if normalized_operations
+                else _allocation_state(compatibility)
+            )
             if route == "GET /organizer/events/{eventId}/race-results":
-                return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
+                return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
             state = _race_result_state(compatibility)
             if route == "POST /organizer/events/{eventId}/race-results":
                 body = _json_body(event)
@@ -914,7 +1178,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 else:
                     state["publishedCategories"] = [item for item in state["publishedCategories"] if item != category_scope]
                 _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"raceResults": state})
-                return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility={**compatibility, "raceResults": state}, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
+                return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility={**compatibility, "raceResults": state}, allocations=allocations, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
             category_scope = _query_value(event, "category_id")
             categories = {row["categoryId"] for row in _race_registration_rows(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility)}
             if category_scope is not None and category_scope not in categories:
@@ -928,7 +1192,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 else:
                     state["publishedCategories"] = [item for item in state["publishedCategories"] if item != category_scope]
             _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"raceResults": state})
-            return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility={**compatibility, "raceResults": state}, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
+            return _response(200, _organizer_race_results(dynamodb, organization_id=organization_id, event_id=event_id, compatibility={**compatibility, "raceResults": state}, allocations=allocations, event_name=_optional_text(meta, "name"), sport=_optional_text(meta, "sport")), request_id)
 
         if route in {
             "GET /organizer/events/{eventId}/tournament-format",
@@ -1297,6 +1561,7 @@ def _route(event: dict[str, Any]) -> str:
             "/results": "GET /events/{eventId}/results",
             "/announcements": "GET /events/{eventId}/announcements",
             "/number-list": "GET /events/{eventId}/number-list",
+            "/start-list": "GET /events/{eventId}/start-list",
             "/race-results": "GET /events/{eventId}/race-results",
             "/standings": "GET /events/{eventId}/standings",
         }
@@ -1383,6 +1648,14 @@ def _route(event: dict[str, Any]) -> str:
         return "POST /organizer/events/{eventId}/race-results/unpublish"
     if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations"):
         return "GET /organizer/events/{eventId}/allocations"
+    if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/start-list"):
+        return "GET /organizer/events/{eventId}/start-list"
+    if method == "PUT" and path.startswith("/organizer/events/") and path.endswith("/start-list"):
+        return "PUT /organizer/events/{eventId}/start-list"
+    if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/start-list/publish"):
+        return "POST /organizer/events/{eventId}/start-list/publish"
+    if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/start-list.csv"):
+        return "GET /organizer/events/{eventId}/start-list.csv"
     if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations/summary"):
         return "GET /organizer/events/{eventId}/allocations/summary"
     if method == "GET" and path.startswith("/organizer/events/") and path.endswith("/allocations/reconciliation"):
@@ -1570,6 +1843,9 @@ def _presentation_compatibility(compatibility: dict[str, Any] | None, *, s3_clie
 
     result = dict(compatibility) if isinstance(compatibility, dict) else {}
     result.pop("bannerKey", None)
+    # Draft start-list ordering and organizer history are private until the
+    # dedicated public start-list projection is requested.
+    result.pop("startList", None)
     banner_url = _event_banner_url(compatibility or {}, s3_client=s3_client)
     if banner_url:
         result["bannerUrl"] = banner_url
@@ -1906,6 +2182,57 @@ def _compatibility_from_item(item: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _normalized_operations_enabled(meta: dict[str, Any]) -> bool:
+    raw = meta.get("operationsStorageVersion")
+    if not isinstance(raw, dict) or not isinstance(raw.get("N"), str):
+        return False
+    try:
+        return int(raw["N"]) >= 2
+    except ValueError:
+        return False
+
+
+def _load_normalized_operation(
+    client: Any,
+    *,
+    organization_id: str,
+    event_id: str,
+    kind: str,
+    default: dict[str, Any],
+) -> tuple[dict[str, Any], int]:
+    state, version, _ = load_operation_snapshot(
+        client,
+        table_name=_required_environment("CORE_TABLE_NAME"),
+        organization_id=organization_id,
+        event_id=event_id,
+        kind=kind,
+        default=default,
+    )
+    return state, version
+
+
+def _save_normalized_operation(
+    client: Any,
+    *,
+    organization_id: str,
+    event_id: str,
+    kind: str,
+    state: dict[str, Any],
+    expected_version: int,
+    actor_id: str,
+) -> int:
+    return save_operation_snapshot(
+        client,
+        table_name=_required_environment("CORE_TABLE_NAME"),
+        organization_id=organization_id,
+        event_id=event_id,
+        kind=kind,
+        state=state,
+        expected_version=expected_version,
+        actor_id=actor_id,
+    )
+
+
 def _operational_features(compatibility: dict[str, Any]) -> dict[str, bool]:
     raw = compatibility.get("operationalFeatures")
     return {
@@ -2227,6 +2554,260 @@ def _allocation_location(compatibility: dict[str, Any]) -> str | None:
     return ", ".join(dict.fromkeys(values)) or None
 
 
+def _start_list_state(compatibility: dict[str, Any]) -> dict[str, Any]:
+    raw = compatibility.get("startList") if isinstance(compatibility, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    draft = raw.get("draft") if isinstance(raw.get("draft"), dict) else None
+    published = raw.get("published") if isinstance(raw.get("published"), dict) else None
+    history = raw.get("history") if isinstance(raw.get("history"), list) else []
+    return {
+        "draft": dict(draft) if draft else None,
+        "published": dict(published) if published else None,
+        "history": [dict(item) for item in history if isinstance(item, dict)][-2000:],
+    }
+
+
+def _start_list_group_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {str(row.get("registrationId")): row for row in rows if isinstance(row.get("registrationId"), str)}
+
+
+def _start_list_entry_views(
+    document: dict[str, Any] | None,
+    rows: list[dict[str, Any]],
+    allocations: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not isinstance(document, dict):
+        return []
+    rows_by_id = _start_list_group_rows(rows)
+    groups = {
+        str(group.get("id")): group
+        for group in document.get("groups", [])
+        if isinstance(group, dict) and isinstance(group.get("id"), str)
+    }
+    raw_entries = document.get("entries") if isinstance(document.get("entries"), list) else []
+    result: list[dict[str, Any]] = []
+    for raw in raw_entries:
+        if not isinstance(raw, dict):
+            continue
+        registration_id = raw.get("registrationId") or raw.get("registration_id")
+        source = rows_by_id.get(registration_id) if isinstance(registration_id, str) else None
+        if not source and not isinstance(registration_id, str):
+            continue
+        source = source or {}
+        allocation = allocations.get(registration_id, {})
+        group_id = raw.get("groupId") or raw.get("group_id") or category_group_id(source)
+        group = groups.get(group_id, {})
+        result.append({
+            "registrationId": registration_id,
+            "groupId": group_id,
+            "groupLabel": group.get("label") or source.get("categoryName") or "General admission",
+            "position": raw.get("position"),
+            "participantName": raw.get("participantName") or source.get("participantName") or "Participant",
+            "participantEmail": source.get("participantEmail"),
+            "teamName": source.get("teamName"),
+            "categoryId": source.get("categoryId"),
+            "categoryName": raw.get("categoryName") or source.get("categoryName"),
+            "gender": source.get("gender"),
+            "age": source.get("age"),
+            "registeredAt": source.get("createdAt"),
+            "registrationReference": raw.get("registrationReference") or source.get("registrationReference"),
+            "bibNumber": raw.get("bibNumber") if isinstance(raw.get("bibNumber"), int) else allocation.get("allocationNumber") if isinstance(allocation, dict) else None,
+        })
+    return sorted(result, key=lambda item: (
+        next((group.get("position", 999999) for group in groups.values() if group.get("id") == item["groupId"]), 999999),
+        item.get("position") if isinstance(item.get("position"), int) else 999999,
+        str(item.get("registrationId")),
+    ))
+
+
+def _effective_start_list_draft(
+    state: dict[str, Any],
+    rows: list[dict[str, Any]],
+    allocations: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    active_rows = [
+        row for row in rows
+        if allocations.get(str(row.get("registrationId")), {}).get("status") != "withdrawn"
+    ]
+    saved = state.get("draft")
+    if not isinstance(saved, dict):
+        return {
+            **build_start_list_draft(active_rows, allocations),
+            "version": 0,
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+    rows_by_id = _start_list_group_rows(active_rows)
+    draft = {
+        "version": saved.get("version", 0),
+        "sortRules": normalize_sort_rules(saved.get("sortRules")),
+        "groups": [dict(group) for group in saved.get("groups", []) if isinstance(group, dict)],
+        # Withdrawn or deleted registrations must fall out of the editable
+        # draft automatically so the organizer can publish the remaining
+        # roster without repairing stale rows by hand.
+        "entries": [
+            dict(entry)
+            for entry in saved.get("entries", [])
+            if isinstance(entry, dict)
+            and isinstance(entry.get("registrationId"), str)
+            and entry.get("registrationId") in rows_by_id
+        ],
+        "updatedAt": saved.get("updatedAt"),
+        "updatedBy": saved.get("updatedBy"),
+    }
+    existing_ids = {
+        str(entry.get("registrationId"))
+        for entry in draft["entries"]
+        if isinstance(entry.get("registrationId"), str) and entry.get("registrationId") in rows_by_id
+    }
+    group_by_id = {
+        str(group.get("id")): group
+        for group in draft["groups"]
+        if isinstance(group.get("id"), str)
+    }
+    for row in active_rows:
+        registration_id = str(row.get("registrationId"))
+        if registration_id in existing_ids:
+            continue
+        group_id = category_group_id(row)
+        group_by_id.setdefault(group_id, {
+            "id": group_id,
+            "label": row.get("categoryName") or "General admission",
+            "categoryId": row.get("categoryId"),
+            "position": len(group_by_id) + 1,
+        })
+        positions = [
+            entry.get("position") for entry in draft["entries"]
+            if entry.get("groupId") == group_id and isinstance(entry.get("position"), int)
+        ]
+        draft["entries"].append({
+            "registrationId": registration_id,
+            "groupId": group_id,
+            "position": max(positions, default=0) + 1,
+        })
+    populated_group_ids = {entry.get("groupId") for entry in draft["entries"]}
+    draft["groups"] = sorted(
+        (group for group in group_by_id.values() if group.get("id") in populated_group_ids),
+        key=lambda group: group.get("position", 999999),
+    )
+    return draft
+
+
+def _start_list_signature(document: dict[str, Any] | None) -> list[tuple[int, str, int | None, int | None]]:
+    if not isinstance(document, dict):
+        return []
+    group_order = {
+        str(group.get("id")): group.get("position", 999999)
+        for group in document.get("groups", [])
+        if isinstance(group, dict) and isinstance(group.get("id"), str)
+    }
+    return sorted(
+        (
+            group_order.get(str(entry.get("groupId")), 999999),
+            str(entry.get("registrationId")),
+            entry.get("position") if isinstance(entry.get("position"), int) else None,
+            entry.get("bibNumber") if isinstance(entry.get("bibNumber"), int) else None,
+        )
+        for entry in document.get("entries", [])
+        if isinstance(entry, dict)
+    )
+
+
+def _start_list_payload(
+    *,
+    rows: list[dict[str, Any]],
+    allocations: dict[str, dict[str, Any]],
+    state: dict[str, Any],
+    event_name: str,
+    event_date: str | None,
+    event_location: str | None,
+    number_label: str,
+) -> dict[str, Any]:
+    draft = _effective_start_list_draft(state, rows, allocations)
+    draft_entries = _start_list_entry_views(draft, rows, allocations)
+    published = state.get("published") if isinstance(state.get("published"), dict) else None
+    published_entries = _start_list_entry_views(published, rows, allocations)
+    draft_validation = validate_start_list_entries(rows, allocations, draft.get("entries", []))
+    active_rows = [
+        row for row in rows
+        if allocations.get(str(row.get("registrationId")), {}).get("status") != "withdrawn"
+    ]
+    missing_bibs = [
+        row.get("participantName") or row.get("registrationId")
+        for row in active_rows
+        if not isinstance(allocations.get(str(row.get("registrationId")), {}).get("allocationNumber"), int)
+        or allocations.get(str(row.get("registrationId")), {}).get("status") != "published"
+    ]
+    if missing_bibs:
+        draft_validation.append(f"{len(missing_bibs)} participant(s) need published bib numbers first")
+    status = "not_started"
+    if published:
+        published_signature = _start_list_signature({"groups": published.get("groups", []), "entries": [
+            {
+                **entry,
+                "bibNumber": entry.get("bibNumber"),
+            }
+            for entry in published.get("entries", [])
+            if isinstance(entry, dict)
+        ]})
+        current_signature = _start_list_signature({"groups": draft.get("groups", []), "entries": [
+            {
+                **entry,
+                "bibNumber": allocations.get(str(entry.get("registrationId")), {}).get("allocationNumber"),
+            }
+            for entry in draft.get("entries", [])
+            if isinstance(entry, dict)
+        ]})
+        status = "published" if published_signature == current_signature else "needs_republish"
+    elif draft.get("entries"):
+        status = "draft"
+    return {
+        "event": {
+            "id": None,
+            "name": event_name,
+            "date": event_date,
+            "location": event_location,
+        },
+        "numberLabel": number_label,
+        "status": status,
+        "draft": {**draft, "entries": draft_entries},
+        "published": ({**published, "entries": published_entries} if published else None),
+        "validation": {
+            "readyToPublish": not draft_validation,
+            "errors": draft_validation,
+            "activeParticipants": len(active_rows),
+            "assignedParticipants": len(active_rows) - len(missing_bibs),
+        },
+    }
+
+
+def _start_list_csv(payload: dict[str, Any]) -> str:
+    output = StringIO()
+    writer = csv.writer(output)
+    event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
+    writer.writerow(["SportPass India"])
+    writer.writerow(["Start list"])
+    writer.writerow(["Event", _csv_cell(event.get("name"))])
+    writer.writerow(["Event date", _csv_cell(event.get("date"))])
+    writer.writerow(["Location", _csv_cell(event.get("location"))])
+    writer.writerow([])
+    writer.writerow(["group", "position", "bib_number", "participant_name", "category", "registration_reference"])
+    published = payload.get("published") if isinstance(payload.get("published"), dict) else {}
+    entries = published.get("entries") if isinstance(published.get("entries"), list) else []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        writer.writerow([
+            _csv_cell(entry.get("groupLabel")),
+            _csv_cell(entry.get("position")),
+            _csv_cell(entry.get("bibNumber")),
+            _csv_cell(entry.get("participantName")),
+            _csv_cell(entry.get("categoryName")),
+            _csv_cell(entry.get("registrationReference")),
+        ])
+    return output.getvalue()
+
+
 def _csv_cell(value: Any) -> str:
     text = "" if value is None else str(value)
     if text.startswith(("=", "+", "-", "@")):
@@ -2368,7 +2949,16 @@ def _ticket_name(category: dict[str, Any] | None, ticket_id: Any) -> str | None:
     return ticket_id if isinstance(ticket_id, str) else None
 
 
-def _organizer_race_results(client: Any, *, organization_id: str, event_id: str, compatibility: dict[str, Any], event_name: str | None = None, sport: str | None = None) -> dict[str, Any]:
+def _organizer_race_results(
+    client: Any,
+    *,
+    organization_id: str,
+    event_id: str,
+    compatibility: dict[str, Any],
+    allocations: dict[str, Any] | None = None,
+    event_name: str | None = None,
+    sport: str | None = None,
+) -> dict[str, Any]:
     state = _race_result_state(compatibility)
     registration_rows = _race_registration_rows(client, organization_id=organization_id, event_id=event_id, compatibility=compatibility)
     by_id = {row["registrationId"]: row for row in registration_rows}
@@ -2378,12 +2968,12 @@ def _organizer_race_results(client: Any, *, organization_id: str, event_id: str,
         source = by_id.get(registration_id)
         if not source:
             continue
-        entries.append({**saved, "participantId": source["participantId"], "participantName": source["participantName"], "categoryName": saved.get("categoryName") or source.get("categoryName"), "bibNumber": _published_or_draft_bib(compatibility, registration_id), "rank": None, "paceSecondsPerKm": None, "speedKmhX100": None})
+        entries.append({**saved, "participantId": source["participantId"], "participantName": source["participantName"], "categoryName": saved.get("categoryName") or source.get("categoryName"), "bibNumber": _published_or_draft_bib(compatibility, registration_id, allocations=allocations), "rank": None, "paceSecondsPerKm": None, "speedKmhX100": None})
     existing_ids = {item.get("registrationId") for item in entries}
     for source in registration_rows:
         if source["registrationId"] in existing_ids:
             continue
-        entries.append({"registrationId": source["registrationId"], "participantId": source["participantId"], "participantName": source["participantName"], "categoryId": source["categoryId"], "categoryName": source.get("categoryName"), "resultStatus": "Finished", "finishTimeHhmmss": None, "bibNumber": _published_or_draft_bib(compatibility, source["registrationId"]), "rank": None, "paceSecondsPerKm": None, "speedKmhX100": None})
+        entries.append({"registrationId": source["registrationId"], "participantId": source["participantId"], "participantName": source["participantName"], "categoryId": source["categoryId"], "categoryName": source.get("categoryName"), "resultStatus": "Finished", "finishTimeHhmmss": None, "bibNumber": _published_or_draft_bib(compatibility, source["registrationId"], allocations=allocations), "rank": None, "paceSecondsPerKm": None, "speedKmhX100": None})
     category_groups: dict[str, list[dict[str, Any]]] = {}
     for entry in entries:
         category_groups.setdefault(entry.get("categoryId") or "__none__", []).append(entry)
@@ -2400,15 +2990,31 @@ def _organizer_race_results(client: Any, *, organization_id: str, event_id: str,
     return {"eventId": event_id, "eventName": event_name or event_id, "sport": sport or "", "resultSetStatus": "published" if published else "draft", "categoryStatuses": category_statuses, "entries": entries}
 
 
-def _published_or_draft_bib(compatibility: dict[str, Any], registration_id: str) -> int | None:
-    allocations = _allocation_state(compatibility)
+def _published_or_draft_bib(
+    compatibility: dict[str, Any],
+    registration_id: str,
+    *,
+    allocations: dict[str, Any] | None = None,
+) -> int | None:
+    if not isinstance(allocations, dict):
+        allocations = _allocation_state(compatibility)
     item = allocations["items"].get(registration_id)
     return item.get("allocationNumber") if isinstance(item, dict) else None
 
 
 def _public_number_list(client: Any, *, organization_id: str, event_id: str, view: Any) -> dict[str, Any]:
     compatibility = view.compatibility or {}
-    allocations = _allocation_state(compatibility)
+    allocations = (
+        _load_normalized_operation(
+            client,
+            organization_id=organization_id,
+            event_id=event_id,
+            kind="allocations",
+            default={"items": {}, "plan": None},
+        )[0]
+        if getattr(view, "operations_storage_version", 1) >= 2
+        else _allocation_state(compatibility)
+    )
     categories = [{"id": item["id"], "name": item["name"]} for item in _competition_categories(compatibility)]
     rows = _race_registration_rows(client, organization_id=organization_id, event_id=event_id, compatibility=compatibility)
     entries = []
@@ -2419,6 +3025,70 @@ def _public_number_list(client: Any, *, organization_id: str, event_id: str, vie
         entries.append({"allocationNumber": allocation["allocationNumber"], "displayName": row["participantName"], "categoryName": row.get("categoryName"), "teamName": None})
     entries.sort(key=lambda item: item["allocationNumber"])
     return {"event": {"id": view.event_id, "title": view.name, "date": _iso_date(view.starts_at_epoch), "sport": view.sport, "location": "SportPass India"}, "numberLabel": _allocation_config(compatibility)["number_label"], "categories": categories, "entries": entries}
+
+
+def _public_start_list(client: Any, *, organization_id: str, event_id: str, view: Any) -> dict[str, Any]:
+    compatibility = view.compatibility or {}
+    if getattr(view, "operations_storage_version", 1) >= 2:
+        allocations = _load_normalized_operation(
+            client,
+            organization_id=organization_id,
+            event_id=event_id,
+            kind="allocations",
+            default={"items": {}, "plan": None},
+        )[0]
+        state = _load_normalized_operation(
+            client,
+            organization_id=organization_id,
+            event_id=event_id,
+            kind="start_list",
+            default={"draft": None, "published": None, "history": []},
+        )[0]
+    else:
+        allocations = _allocation_state(compatibility)
+        state = _start_list_state(compatibility)
+    published = state.get("published")
+    if not isinstance(published, dict):
+        return {
+            "published": False,
+            "event": {"id": view.event_id, "title": view.name, "date": _iso_date(view.starts_at_epoch), "sport": view.sport, "location": _allocation_location(compatibility) or "SportPass India"},
+            "numberLabel": _allocation_config(compatibility)["number_label"],
+            "groups": [],
+            "entries": [],
+        }
+    rows = _race_registration_rows(client, organization_id=organization_id, event_id=event_id, compatibility=compatibility, event_date_epoch=view.starts_at_epoch)
+    payload = _start_list_payload(
+        rows=rows,
+        allocations=allocations["items"],
+        state=state,
+        event_name=view.name,
+        event_date=_iso_date(view.starts_at_epoch),
+        event_location=_allocation_location(compatibility) or "SportPass India",
+        number_label=_allocation_config(compatibility)["number_label"],
+    )
+    published_entries = payload.get("published", {}).get("entries", []) if isinstance(payload.get("published"), dict) else []
+    groups = payload.get("published", {}).get("groups", []) if isinstance(payload.get("published"), dict) else []
+    return {
+        "published": True,
+        "version": published.get("version"),
+        "publishedAt": published.get("publishedAt"),
+        "event": {"id": view.event_id, "title": view.name, "date": _iso_date(view.starts_at_epoch), "sport": view.sport, "location": _allocation_location(compatibility) or "SportPass India"},
+        "numberLabel": _allocation_config(compatibility)["number_label"],
+        "groups": groups,
+        "entries": [
+            {
+                "position": entry.get("position"),
+                "groupId": entry.get("groupId"),
+                "groupLabel": entry.get("groupLabel"),
+                "bibNumber": entry.get("bibNumber"),
+                "displayName": entry.get("participantName"),
+                "categoryName": entry.get("categoryName"),
+                "teamName": entry.get("teamName"),
+            }
+            for entry in published_entries
+            if isinstance(entry, dict) and isinstance(entry.get("bibNumber"), int)
+        ],
+    }
 
 
 def _competition_state(compatibility: dict[str, Any]) -> dict[str, Any]:
@@ -2726,6 +3396,17 @@ def _public_timed_race_results(client: Any, view: Any) -> dict[str, Any] | None:
     state = _race_result_state(compatibility)
     if not state["entries"] and not state["publishedCategories"]:
         return None
+    allocations = (
+        _load_normalized_operation(
+            client,
+            organization_id=view.organization_id,
+            event_id=view.event_id,
+            kind="allocations",
+            default={"items": {}, "plan": None},
+        )[0]
+        if getattr(view, "operations_storage_version", 1) >= 2
+        else _allocation_state(compatibility)
+    )
     registration_rows = _race_registration_rows(client, organization_id=view.organization_id, event_id=view.event_id, compatibility=compatibility)
     by_id = {row["registrationId"]: row for row in registration_rows}
     visible = []
@@ -2734,7 +3415,7 @@ def _public_timed_race_results(client: Any, view: Any) -> dict[str, Any] | None:
         source = by_id.get(registration_id)
         if not source or (saved.get("categoryId") or "__none__") not in state["publishedCategories"]:
             continue
-        visible.append({**saved, "participantName": source["participantName"], "bibNumber": _published_or_draft_bib(compatibility, registration_id)})
+        visible.append({**saved, "participantName": source["participantName"], "bibNumber": _published_or_draft_bib(compatibility, registration_id, allocations=allocations)})
     categories = []
     for category in _competition_categories(compatibility):
         category_id = category["id"]

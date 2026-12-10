@@ -10,7 +10,10 @@ vi.mock("@/hooks/useEvents", () => ({
   usePublicEventAnnouncements: () => ({ data: { event: { id: "race", title: "City race", date: "2026-10-01", category: state.category }, announcements: [] } }),
   usePublicEventResults: () => ({ data: { matches: [] }, isLoading: false }),
 }));
-vi.mock("@/hooks/useAllocations", () => ({ usePublicNumberList: () => ({ data: { entries: [], numberLabel: "Bib number" }, isLoading: false }) }));
+vi.mock("@/hooks/useAllocations", () => ({
+  usePublicNumberList: () => ({ data: { entries: [], numberLabel: "Bib number" }, isLoading: false }),
+  usePublicStartList: () => ({ data: { published: false }, isLoading: false }),
+}));
 vi.mock("@/hooks/useRaceTimeResults", () => ({ usePublicRaceResults: () => ({ data: { resultSetStatus: "draft" }, isLoading: false }) }));
 afterEach(() => { cleanup(); state.category = "running"; });
 

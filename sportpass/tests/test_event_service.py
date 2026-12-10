@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -75,6 +76,7 @@ def test_create_event_writes_canonical_event_ticket_and_inventory_records():
     assert len(client.transactions) == 1
     assert len(client.transactions[0]["TransactItems"]) == 5
     assert client.transactions[0]["TransactItems"][1]["Put"]["Item"]["registrationOpen"] == {"BOOL": False}
+    assert client.transactions[0]["TransactItems"][1]["Put"]["Item"]["operationsStorageVersion"] == {"N": "2"}
 
     retry = create_event(
         client,
@@ -93,6 +95,31 @@ def test_create_event_writes_canonical_event_ticket_and_inventory_records():
     assert retry.reused_idempotent_result is True
     assert retry.event_id == first.event_id
     assert len(client.transactions) == 1
+
+
+def test_new_event_metadata_does_not_embed_operation_rosters():
+    client = FakeDynamo()
+
+    create_event(
+        client,
+        core_table_name="core",
+        organization_id="org-1",
+        actor_id="user-1",
+        draft=replace(_draft(), compatibility={
+            "categories": [{"id": "general"}],
+            "allocations": {"items": {"registration-1": {"allocationNumber": 1}}},
+            "startList": {"draft": {"entries": [{"registrationId": "registration-1"}]}},
+        }),
+        sportpass_fee_paise=0,
+        fee_bearer="participant",
+        pricing_policy_id="default-v1",
+        pricing_policy_version=1,
+        idempotency_key="event-command-roster-boundary",
+        now_epoch=1_000,
+    )
+
+    event_item = client.transactions[0]["TransactItems"][1]["Put"]["Item"]
+    assert json.loads(event_item["compatibilityJson"]["S"]) == {"categories": [{"id": "general"}]}
 
 
 def test_publish_event_updates_meta_and_lookup_in_one_transaction():
@@ -127,6 +154,7 @@ def test_publish_event_updates_meta_and_lookup_in_one_transaction():
     assert "Update" in operations[1]
     assert "Put" in operations[2]
     assert operations[2]["Put"]["Item"]["G2PK"] == {"S": "PUBLIC#EVENTS"}
+    assert operations[2]["Put"]["Item"]["operationsStorageVersion"] == {"N": "2"}
 
 
 def test_public_event_read_rejects_draft_and_returns_fee_aware_view_after_publish():

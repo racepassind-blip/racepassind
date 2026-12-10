@@ -87,6 +87,7 @@ class EventPublicView:
     version: int
     confirmed_participants: int = 0
     compatibility: dict[str, Any] | None = None
+    operations_storage_version: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,11 +192,22 @@ def create_event(
         "createdBy": {"S": actor_id},
         "createdAtEpoch": {"N": str(now)},
         "updatedAtEpoch": {"N": str(now)},
+        # Operational rosters are stored outside compatibilityJson for new
+        # events. Older records without this attribute remain readable through
+        # the compatibility fallback in the event API.
+        "operationsStorageVersion": {"N": "2"},
         "G1PK": {"S": f"ORG#{organization_id}#EVENTS"},
         "G1SK": {"S": f"{draft.starts_at_epoch:013d}#{event_id}"},
     }
     if draft.compatibility:
-        event_item["compatibilityJson"] = {"S": json.dumps(draft.compatibility, ensure_ascii=False, separators=(",", ":"))}
+        # New events use the normalized operation records below. Do not let a
+        # caller accidentally seed another growing allocations/start-list
+        # document inside event metadata.
+        compatibility = dict(draft.compatibility)
+        compatibility.pop("allocations", None)
+        compatibility.pop("startList", None)
+        if compatibility:
+            event_item["compatibilityJson"] = {"S": json.dumps(compatibility, ensure_ascii=False, separators=(",", ":"))}
     ticket_item = {
         **_key(ticket_key),
         "entityType": {"S": "TICKET"},
@@ -344,6 +356,8 @@ def publish_event(
         "G2PK": {"S": "PUBLIC#EVENTS"},
         "G2SK": {"S": f"{_number(meta, 'startsAtEpoch'):013d}#{event_id}"},
     }
+    if "operationsStorageVersion" in meta:
+        public_projection["operationsStorageVersion"] = meta["operationsStorageVersion"]
     if "compatibilityJson" in meta:
         public_projection["compatibilityJson"] = meta["compatibilityJson"]
     client.transact_write_items(
@@ -486,6 +500,7 @@ def _public_view_from_meta(
         version=_number(meta, "version"),
         confirmed_participants=confirmed_participants,
         compatibility=_json_object(meta, "compatibilityJson"),
+        operations_storage_version=_number(meta, "operationsStorageVersion", 1),
     )
 
 
@@ -526,6 +541,7 @@ def _public_view_from_projection(item: dict[str, Any], *, confirmed_participants
         version=_number(item, "version"),
         confirmed_participants=confirmed_participants,
         compatibility=_json_object(item, "compatibilityJson"),
+        operations_storage_version=_number(item, "operationsStorageVersion", 1),
     )
 
 
@@ -659,13 +675,17 @@ def _optional_text(item: dict[str, Any], name: str) -> str | None:
     return None
 
 
-def _number(item: dict[str, Any], name: str) -> int:
+def _number(item: dict[str, Any], name: str, default: int | None = None) -> int:
     value = item.get(name)
     if not isinstance(value, dict) or not isinstance(value.get("N"), str):
+        if default is not None:
+            return default
         raise EventUnavailable(f"record is missing {name}")
     try:
         return int(value["N"])
     except ValueError as error:
+        if default is not None:
+            return default
         raise EventUnavailable(f"record has invalid {name}") from error
 
 

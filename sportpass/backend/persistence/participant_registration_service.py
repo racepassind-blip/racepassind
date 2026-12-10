@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from backend.domain.errors import RegistrationUnavailable
 
 from .keys import event_meta_key, order_meta_key, registration_meta_key, ticket_meta_key
+from .event_operations_service import load_operation_snapshot
 from backend.reference_ids import display_registration_reference
 
 
@@ -92,7 +93,22 @@ def _registration_view(
     check_in_status = _optional_text(registration, "checkInStatus") or "not_checked_in"
     checked_in_at = _number_optional(registration, "checkInAtEpoch", None)
     compatibility = _compatibility(event)
-    allocation_number, race_result = _published_event_details(compatibility, ticket_id, registration_id)
+    normalized_allocations = None
+    if (_number_optional(event, "operationsStorageVersion", 1) or 1) >= 2:
+        normalized_allocations, _, _ = load_operation_snapshot(
+            client,
+            table_name=table_name,
+            organization_id=organization_id,
+            event_id=event_id,
+            kind="allocations",
+            default={"items": {}, "plan": None},
+        )
+    allocation_number, race_result = _published_event_details(
+        compatibility,
+        ticket_id,
+        registration_id,
+        allocations=normalized_allocations,
+    )
     refund_id = _optional_text(order, "refundId")
     refund_status = _optional_text(order, "refundStatus")
     refund_amount = _number_optional(order, "refundAmountPaise", 0) or 0
@@ -170,8 +186,16 @@ def _compatibility(item: dict[str, Any]) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _published_event_details(compatibility: dict[str, Any], ticket_id: str, registration_id: str) -> tuple[int | None, dict[str, Any] | None]:
-    allocations = compatibility.get("allocations") if isinstance(compatibility.get("allocations"), dict) else {}
+def _published_event_details(
+    compatibility: dict[str, Any],
+    ticket_id: str,
+    registration_id: str,
+    *,
+    allocations: dict[str, Any] | None = None,
+) -> tuple[int | None, dict[str, Any] | None]:
+    if not isinstance(allocations, dict):
+        legacy_allocations = compatibility.get("allocations")
+        allocations = legacy_allocations if isinstance(legacy_allocations, dict) else {}
     allocation_items = allocations.get("items") if isinstance(allocations.get("items"), dict) else {}
     allocation = allocation_items.get(registration_id) if isinstance(allocation_items.get(registration_id), dict) else None
     allocation_number = allocation.get("allocationNumber") if allocation and allocation.get("status") == "published" and isinstance(allocation.get("allocationNumber"), int) else None
