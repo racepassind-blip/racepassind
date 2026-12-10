@@ -13,8 +13,9 @@ import uuid
 from typing import Any, Protocol
 
 from backend.domain.errors import RegistrationUnavailable
+from backend.persistence.event_deletion import event_deletion_blocks_work
 
-from .keys import order_meta_key, registration_lookup_key, registration_meta_key
+from .keys import event_deletion_state_key, order_meta_key, registration_lookup_key, registration_meta_key
 from backend.reference_ids import resolve_registration_lookup
 
 
@@ -55,6 +56,8 @@ def queue_payment_session_retry(
     order = _get(client, core_table_name, order_meta_key(org_id, order_id))
     if registration is None or order is None:
         raise RegistrationUnavailable("registration is not available")
+    if event_deletion_blocks_work(client, core_table_name, _optional_text(order, "eventId")):
+        return {"retryQueued": False, "retryState": "cancelled", "retryAfterSeconds": 0}
 
     checkout_token = _optional_text(order, "checkoutToken")
     if checkout_token:
@@ -90,6 +93,13 @@ def queue_payment_session_retry(
     next_count = retry_count + 1
     client.transact_write_items(
         TransactItems=[
+            {
+                "ConditionCheck": {
+                    "TableName": core_table_name,
+                    "Key": _typed_key(event_deletion_state_key(_text(order, "eventId"))),
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
             {
                 "Update": {
                     "TableName": core_table_name,
@@ -150,6 +160,8 @@ def queue_payment_session_retry(
                         "attempts": {"N": "0"},
                         "availableAtEpoch": {"N": str(now)},
                         "createdAtEpoch": {"N": str(now)},
+                        "G2PK": {"S": f"ORG#{org_id}#EVENT#{_text(order, 'eventId')}#JOBS"},
+                        "G2SK": {"S": f"{now:013d}#{outbox_id}"},
                         "G3PK": {"S": _payment_work_partition(outbox_id, now)},
                         "G3SK": {"S": f"{now}#{outbox_id}"},
                     },
@@ -182,6 +194,8 @@ def recover_stale_payment_session(
 
     if _optional_text(job, "jobType") != "CREATE_PAYMENT_SESSION":
         return {"retryQueued": False, "retryState": "ignored"}
+    if event_deletion_blocks_work(client, core_table_name, _optional_text(job, "eventId")):
+        return {"retryQueued": False, "retryState": "cancelled"}
     if _optional_text(job, "status") not in {"pending", "dispatched"}:
         return {"retryQueued": False, "retryState": "ignored"}
     created_at = _optional_number(job, "createdAtEpoch")
@@ -242,6 +256,8 @@ def queue_payment_reconciliation(
     order = _get(client, core_table_name, order_meta_key(org_id, order_id))
     if registration is None or order is None:
         raise RegistrationUnavailable("registration is not available")
+    if event_deletion_blocks_work(client, core_table_name, _optional_text(order, "eventId")):
+        return {"reconcileQueued": False, "reconcileState": "cancelled", "reconcileAfterSeconds": 0}
 
     if _optional_text(order, "paymentStatus") != "pending":
         return {"reconcileQueued": False, "reconcileState": "terminal", "reconcileAfterSeconds": 0}
@@ -277,6 +293,13 @@ def queue_payment_reconciliation(
     next_count = reconcile_count + 1
     client.transact_write_items(
         TransactItems=[
+            {
+                "ConditionCheck": {
+                    "TableName": core_table_name,
+                    "Key": _typed_key(event_deletion_state_key(_text(order, "eventId"))),
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
             {
                 "Update": {
                     "TableName": core_table_name,
@@ -329,6 +352,8 @@ def queue_payment_reconciliation(
                         "attempts": {"N": "0"},
                         "availableAtEpoch": {"N": str(now)},
                         "createdAtEpoch": {"N": str(now)},
+                        "G2PK": {"S": f"ORG#{org_id}#EVENT#{_text(order, 'eventId')}#JOBS"},
+                        "G2SK": {"S": f"{now:013d}#{outbox_id}"},
                         "G3PK": {"S": _payment_work_partition(outbox_id, now)},
                         "G3SK": {"S": f"{now}#{outbox_id}"},
                     },

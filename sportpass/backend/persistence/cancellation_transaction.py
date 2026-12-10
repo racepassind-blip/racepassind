@@ -313,6 +313,8 @@ def build_cancellation_transaction(
             "attempts": _n(0),
             "availableAtEpoch": _n(values.now_epoch),
             "createdAtEpoch": _n(values.now_epoch),
+            "G2PK": _s(f"ORG#{values.org_id}#EVENT#{values.event_id}#JOBS"),
+            "G2SK": _s(f"{values.now_epoch:013d}#{values.outbox_id}"),
         }
         actions.append({"Put": {"TableName": table_name, "Item": refund_item, "ConditionExpression": "attribute_not_exists(PK)"}})
         if not values.manual_payment:

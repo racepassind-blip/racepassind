@@ -63,6 +63,14 @@ function errorMessage(body: unknown, fallback: string): string {
   const candidate = body as { message?: unknown; detail?: unknown; code?: unknown };
   if (typeof candidate.message === "string" && candidate.message.trim()) return candidate.message;
   if (typeof candidate.detail === "string" && candidate.detail.trim()) return candidate.detail;
+  if (typeof candidate.detail === "object" && candidate.detail !== null) {
+    const structured = candidate.detail as { message?: unknown; reason?: unknown };
+    if (typeof structured.message === "string" && structured.message.trim()) {
+      return typeof structured.reason === "string" && structured.reason.trim()
+        ? `${structured.message} (${structured.reason})`
+        : structured.message;
+    }
+  }
   if (Array.isArray(candidate.detail)) {
     const messages = candidate.detail.map((item) => {
       if (typeof item !== "object" || item === null) return String(item);

@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from backend.persistence.keys import order_meta_key, registration_meta_key
+from backend.persistence.event_deletion import cancel_job_if_pending, event_deletion_blocks_work
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
@@ -40,6 +41,9 @@ def _process_record(client: Any, record: dict[str, Any]) -> None:
         return
 
     table_name = _required_environment("CORE_TABLE_NAME")
+    if event_deletion_blocks_work(client, table_name, _optional_text(image, "eventId")):
+        cancel_job_if_pending(client, table_name, image)
+        return
     job_type = _text(image, "jobType")
     if job_type == "REQUEST_REFUND":
         if _refund_mode() == "manual":

@@ -224,6 +224,13 @@ Keep these capabilities compatible when changing shared models or APIs:
   entries, configurable registration fields, participant-facing merchandise
   labels (with stable field ids and size options), add-ons, discount codes,
   waivers, and event feature gating.
+- Permanent event deletion is a separate admin-only, archive-only operation. It
+  requires the exact event name plus `DELETE`, removes event-owned operational
+  records and event media, and preserves shared identities, organizations,
+  security/audit history, and required payment/refund/settlement evidence.
+  Pending or ambiguous provider work and unresolved accounting state block the
+  operation. Provider inboxes, sent messages, and backups remain subject to
+  their configured retention boundaries.
 - Public event locations expose a directions action built from the organizer's
   exact map coordinates when available, with the saved venue/address as a
   fallback. Location display must not expose private organizer data.

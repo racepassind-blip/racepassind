@@ -92,6 +92,18 @@ provider-acceptance test. Ambiguous provider outcomes are marked `unknown` and
 shown in the admin notification review screen; only an explicit, reasoned admin
 action can reconcile the original or queue one new send.
 
+### Event deletion boundary
+
+An archived-event deletion command is authorized by the admin surface and
+enumerates only Core event partitions and event-owned projections. Core cancels
+queued notification intents and sends a Notifications `CancelNotification`
+tombstone for dispatched work before removing the Core intent. It does not delete payment
+service provider orders, receipts, refunds, reconciliation evidence, or
+notification-provider delivery history; unresolved payment, refund, settlement,
+or provider work blocks deletion. Shared orders and account/organization
+identities are never treated as event-owned. Sent email/WhatsApp messages,
+provider inboxes, and backups follow their configured retention boundaries.
+
 ## End-to-end and failure boundaries
 
 1. SportPass atomically reserves stock and saves order/pricing plus payment intent

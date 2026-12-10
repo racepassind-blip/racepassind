@@ -14,21 +14,26 @@ from models import (
     AuditLog,
     Checkin,
     Court,
+    EventAnnouncement,
     EmailLog,
     Event,
     EventCategory,
+    GuardianConsent,
     Match,
     Order,
     OrderItem,
     Organization,
     Participant,
     Payment,
+    PrivacyRequest,
+    PushSubscription,
     RaceResult,
     Registration,
     RegistrationParticipant,
     Ticket,
     TournamentRound,
     User,
+    WhatsAppMessage,
 )
 
 
@@ -234,7 +239,11 @@ class EventPermanentDeleteTests(unittest.TestCase):
             b_regs = db.scalars(select(Registration).where(Registration.event_id == event_b_id)).all()
             self.assertEqual(len(b_regs), 1)
             b_payments = db.scalars(select(Payment)).all()
-            self.assertEqual(len(b_payments), 1)  # only event B's payment remains
+            self.assertEqual(len(b_payments), 2)  # event A evidence is retained and detached
+            event_a_payment = next(payment for payment in b_payments if payment.registration_id is None)
+            self.assertIsNone(event_a_payment.registration_id)
+            event_b_payment = next(payment for payment in b_payments if payment.registration_id == b_regs[0].id)
+            self.assertEqual(event_b_payment.registration_id, b_regs[0].id)
             b_emails = [e for e in db.scalars(select(EmailLog)).all() if e.event_id == event_b_id]
             self.assertEqual(len(b_emails), 1)
 
@@ -272,7 +281,9 @@ class EventPermanentDeleteTests(unittest.TestCase):
                 self.assertEqual(remaining, [], f"{model.__name__} not fully deleted")
 
             # Registration children gone.
-            self.assertEqual(db.scalars(select(Payment)).all(), [])
+            payments = db.scalars(select(Payment)).all()
+            self.assertEqual(len(payments), 1)
+            self.assertIsNone(payments[0].registration_id)
             self.assertEqual(db.scalars(select(OrderItem)).all(), [])
             self.assertEqual(db.scalars(select(Checkin)).all(), [])
             self.assertEqual(db.scalars(select(RegistrationParticipant)).all(), [])
@@ -287,6 +298,94 @@ class EventPermanentDeleteTests(unittest.TestCase):
                 select(AuditLog).where(AuditLog.action == "event_permanently_deleted")
             ).all()
             self.assertEqual(len(audit), 1)
+
+    def test_delete_cleans_operational_rows_and_deidentifies_delivery_history(self) -> None:
+        with Session(self.engine) as db:
+            event, admin = self._seed_full_event(db)
+            registration = db.scalar(select(Registration).where(Registration.event_id == event.id))
+            participant = db.get(Participant, registration.participant_id)
+            db.add_all(
+                [
+                    EventAnnouncement(
+                        event_id=event.id,
+                        title="Update",
+                        body="Details",
+                        created_by=admin.id,
+                        updated_by=admin.id,
+                    ),
+                    PushSubscription(
+                        user_id=admin.id,
+                        event_id=event.id,
+                        endpoint="https://push.example/test",
+                        p256dh="key",
+                        auth="auth",
+                    ),
+                    GuardianConsent(
+                        registration_id=registration.id,
+                        participant_id=participant.id,
+                        guardian_name="Guardian",
+                        guardian_relationship="parent",
+                    ),
+                    PrivacyRequest(
+                        registration_id=registration.id,
+                        request_type="export",
+                        registration_reference="REG-1",
+                        details="private details",
+                        resolution_note="private note",
+                    ),
+                    WhatsAppMessage(
+                        registration_id=registration.id,
+                        event_id=event.id,
+                        recipient_phone="919999999999",
+                        status="delivered",
+                    ),
+                ]
+            )
+            db.commit()
+
+            delete_archived_event(db, event, admin.id)
+            db.commit()
+
+            self.assertEqual(db.scalars(select(EventAnnouncement)).all(), [])
+            self.assertEqual(db.scalars(select(PushSubscription)).all(), [])
+            self.assertEqual(db.scalars(select(GuardianConsent)).all(), [])
+            privacy = db.scalars(select(PrivacyRequest)).one()
+            self.assertIsNone(privacy.registration_id)
+            self.assertIsNone(privacy.details)
+            message = db.scalars(select(WhatsAppMessage)).one()
+            self.assertIsNone(message.event_id)
+            self.assertIsNone(message.registration_id)
+            self.assertEqual(message.recipient_phone, "redacted")
+
+    def test_provider_payment_blocks_without_partial_deletion(self) -> None:
+        with Session(self.engine) as db:
+            event, admin = self._seed_full_event(db)
+            payment = db.scalars(select(Payment)).one()
+            payment.payment_gateway = "cashfree"
+            db.commit()
+
+            with self.assertRaises(Exception) as raised:
+                delete_archived_event(db, event, admin.id)
+
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertIsNotNone(db.get(Event, event.id))
+            self.assertIsNotNone(db.get(Payment, payment.id))
+
+    def test_storage_failure_keeps_event_rows(self) -> None:
+        class FailingStorage:
+            def remove(self, _object_key: str) -> bool:
+                raise RuntimeError("storage unavailable")
+
+        with Session(self.engine) as db:
+            event, admin = self._seed_full_event(db)
+            event.banner_url = "storage://events/banner.png"
+            db.commit()
+
+            with self.assertRaises(Exception) as raised:
+                delete_archived_event(db, event, admin.id, storage=FailingStorage())
+
+            self.assertEqual(raised.exception.status_code, 503)
+            self.assertIsNotNone(db.get(Event, event.id))
 
 
 if __name__ == "__main__":

@@ -14,6 +14,12 @@ def event_lookup_key(event_id: str) -> dict[str, str]:
     return {"PK": f"UNIQUE#EVENT#{_identifier(event_id)}", "SK": "OWNER"}
 
 
+def event_deletion_state_key(event_id: str) -> dict[str, str]:
+    """Return the durable, non-event-partition deletion workflow marker."""
+
+    return {"PK": f"EVENT_DELETE#{_identifier(event_id)}", "SK": "STATE"}
+
+
 def public_event_projection_key(event_id: str) -> dict[str, str]:
     return {"PK": f"PUBLIC#EVENT#{_identifier(event_id)}", "SK": "META"}
 

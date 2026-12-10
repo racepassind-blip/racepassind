@@ -139,9 +139,17 @@ allocation item has its own monotonic version for stale organizer-tab checks.
 Core has three initially proposed sparse GSIs:
 
 - `OwnerIndex(G1PK,G1SK)`: organizer event/product lists and participant registrations.
-- `EventIndex(G2PK,G2SK)`: event registration/payment/refund and category lists.
+- `EventIndex(G2PK,G2SK)`: event registration/payment/refund, category, and
+  event-owned job-intent lists.
 - `WorkIndex(G3PK,G3SK)`: due jobs and review queues, using time buckets and a
   small deterministic shard count; never one permanent global `PENDING` partition.
+
+An admin permanent-deletion workflow marker uses the exact key
+`EVENT_DELETE#E / STATE`, outside the event partition. It records only bounded
+workflow state, tenant/event identity, phase, failure code, and deletion counts;
+it is retained after completion so a retry cannot mistake a partially removed
+event for an event that was never deleted. The marker blocks new ticket,
+notification, and payment work while deletion is in progress or awaiting retry.
 
 An item has one key pair per GSI. When an object needs multiple independent list
 entries, create small explicit projection items, rather than pretending it can
@@ -157,6 +165,7 @@ GSIs because sessions, email owner and memberships have direct keys.
 | Event/category details | Query event PK and selected SKs | Strong before reservation; public projection for browsing |
 | Participant history | G1PK `USER#U#REGS`, G1SK `event-date#R` on registration META | Eventual list; strong authorized detail |
 | Event attendee list | G2PK `ORG#O#EVENT#E#REGS`, G2SK `created#R` | Paginated, eventual; mutation uses canonical registration |
+| Event-owned work intents | G2PK `ORG#O#EVENT#E#JOBS`, G2SK `created#job` | Cancel queued notification/ticket work before archived-event deletion |
 | Status/category filter | Explicit list projections with G2PK suffix `STATUS#s` or `CATEGORY#id` | Define supported combinations; recheck status before decisions |
 | Exact registration/reference/payment lookup | Direct keys or unique lookup mapping | Strong; public ID possession is not access permission |
 | Attendee name/email search | Event-scoped normalized search projection; keyed email hash for exact lookup | Existing substring semantics preserved by bounded event-roster search initially |

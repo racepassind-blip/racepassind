@@ -24,6 +24,7 @@ from backend.integration.notification_intent import (
     ticket_url,
 )
 from backend.persistence.keys import event_meta_key, issued_ticket_key, order_meta_key, organization_profile_key, registration_meta_key, ticket_meta_key, ticket_lookup_key
+from backend.persistence.event_deletion import cancel_job_if_pending, event_deletion_blocks_work
 from backend.persistence.public_ticket_access import new_ticket_access_token, ticket_access_expires_at, ticket_access_token_hash
 from backend.reference_ids import display_registration_reference
 from backend.ticket_pdf import render_ticket_pdf, signed_ticket_token
@@ -77,6 +78,9 @@ def _process_record(dynamodb: Any, s3: Any, record: dict[str, Any]) -> None:
     order = _get(dynamodb, table_name, order_meta_key(org_id, order_id))
     participant = _get(dynamodb, table_name, registration_meta_key(org_id, registration_id) | {"SK": "PERSON#PRIMARY"})
     event_meta = _get(dynamodb, table_name, event_meta_key(org_id, event_id))
+    if event_deletion_blocks_work(dynamodb, table_name, event_id):
+        cancel_job_if_pending(dynamodb, table_name, {"PK": {"S": f"ORG#{org_id}#OUTBOX#{payload['outbox_id']}"}, "SK": {"S": "META"}})
+        return
     ticket_meta = _get(dynamodb, table_name, ticket_meta_key(org_id, event_id, _text(registration, "ticketId"))) if registration else None
     if registration is None or order is None or participant is None or event_meta is None or ticket_meta is None:
         raise RuntimeError("ticket source records are not available")

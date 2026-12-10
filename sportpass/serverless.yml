@@ -2344,6 +2344,33 @@ resources:
                               - CoreTable
                               - Arn
                           - /index/EventIndex
+          - PolicyName: admin-event-deletion-media
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:ListBucket
+                    - s3:ListBucketVersions
+                  Resource:
+                    - Fn::GetAtt:
+                        - EventMediaBucket
+                        - Arn
+                    - Fn::GetAtt:
+                        - TicketBucket
+                        - Arn
+                  Condition:
+                    StringLike:
+                      s3:prefix:
+                        - events/*
+                        - tickets/*
+                - Effect: Allow
+                  Action:
+                    - s3:DeleteObject
+                    - s3:DeleteObjectVersion
+                  Resource:
+                    - Fn::Join: ['', [Fn::GetAtt: [EventMediaBucket, Arn], '/events/*']]
+                    - Fn::Join: ['', [Fn::GetAtt: [TicketBucket, Arn], '/tickets/*']]
           - PolicyName: admin-verification-media
             PolicyDocument:
               Version: '2012-10-17'

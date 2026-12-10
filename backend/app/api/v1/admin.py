@@ -1854,26 +1854,38 @@ def retry_pending_emails_endpoint(
         "failed": failed,
         "stillPending": still_pending,
     }
+
+
+class PermanentEventDeleteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_name: str = Field(min_length=1, max_length=500)
+    confirmation: Literal["DELETE"]
+
+
 @router.delete("/events/{event_id}")
 def delete_archived_event_endpoint(
     event_id: UUID,
+    payload: PermanentEventDeleteIn,
     admin: User = Depends(require_roles("admin")),
     _: None = Depends(require_csrf),
     db: Session = Depends(get_db),
+    storage=Depends(get_storage_service),
 ) -> dict:
     """
     Permanently delete an archived event and all related records.
     
-    This endpoint permanently deletes an archived event and all associated data:
-    - Registrations and participants
-    - Payments and order items
+    This endpoint permanently deletes event-owned data:
+    - Registrations, participant snapshots, and operational records
+    - Local payment rows and event-specific order items
     - Tickets, categories, courts, tournament rounds, matches
     - Checkpoints and checkins
-    - Billing records and platform fee bills
     - Discount codes, documents, payment settings
     - Allocation history and race results
-    
-    Note: Email logs are preserved with event_id set to NULL to maintain email history.
+
+    Shared participants/accounts and required financial, privacy, delivery, and
+    audit evidence are retained or de-identified. Unresolved provider or
+    settlement state blocks deletion.
     
     Returns 404 if event not found or event is not archived.
     """
@@ -1884,12 +1896,17 @@ def delete_archived_event_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
     if event.archived_at is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Event is not archived")
+    if payload.event_name != event.name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Event name confirmation does not match the archived event",
+        )
 
     # Capture identifying values before the row is deleted.
     deleted_id = str(event.id)
     deleted_name = event.name
 
-    delete_archived_event(db, event, admin.id)
+    delete_archived_event(db, event, admin.id, storage=storage)
     db.commit()
     
     return {

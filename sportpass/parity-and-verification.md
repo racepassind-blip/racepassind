@@ -35,9 +35,18 @@ credentials and live tokens must not be copied into general migration exports.
 The V2 compatibility surface now reuses the V1 frontend screens while mapping
 their state to V2 contracts. In particular:
 
-- Archived-event recovery requires an archived state before permanently deleting
-  only that event's DynamoDB records; account, organization, security and audit
-  records are excluded.
+- Archived-event recovery requires an archived state and an admin confirmation
+  containing the exact event name plus `DELETE`. PostgreSQL and V2 delete only
+  event-owned participant/registration/operational records and exact event
+  media. Shared accounts, organizations, security/audit history and required
+  payment/refund/settlement evidence are retained; unresolved provider work
+  blocks deletion. V2 enumerates event partitions and sparse indexes rather
+  than a table-wide scan, persists retry/failure state in an event-independent
+  deletion marker, cancels queued Core notification jobs and sends provider
+  cancellation tombstones for dispatched notifications, and removes all
+  versioned objects under the
+  event media and ticket prefixes. Organization, merchandise and verification
+  buckets are outside this operation.
 - Organizer verification documents are stored in a retained, encrypted, private
   S3 bucket and exposed to the organizer/admin screens only through short-lived
   presigned reads.

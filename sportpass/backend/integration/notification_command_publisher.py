@@ -13,6 +13,7 @@ from backend.integration.notification_intent import (
     build_registration_email_status_update,
     is_confirmation_email,
 )
+from backend.persistence.event_deletion import cancel_job_if_pending, event_deletion_blocks_work
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
@@ -40,6 +41,9 @@ def _process_record(client: Any, sqs: Any, record: dict[str, Any]) -> None:
     if _text_optional(image, "jobType") != "SEND_NOTIFICATION" or _text_optional(image, "status") != "pending":
         return
     table_name = _required_environment("CORE_TABLE_NAME")
+    if event_deletion_blocks_work(client, table_name, _text_optional(image, "eventId")):
+        cancel_job_if_pending(client, table_name, image)
+        return
     variables = json.loads(_text(image, "notificationVariablesJson"))
     if not isinstance(variables, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in variables.items()):
         raise RuntimeError("notification intent variables are invalid")

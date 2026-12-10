@@ -23,9 +23,27 @@ from typing import Any
 from backend.api.auth import require_privileged_admin
 from backend.integration.notification_intent import build_application_notification_intent, build_paid_verification_notification_intent, organizer_setup_url
 from backend.integration.notification_credentials import credential_status, update_credentials
-from backend.persistence.keys import event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, ticket_inventory_key, ticket_meta_key
+from backend.persistence.keys import event_deletion_state_key, event_inventory_key, event_lookup_key, event_meta_key, order_meta_key, organization_profile_key, public_event_projection_key, refund_meta_key, registration_meta_key, registration_reference_key, ticket_inventory_key, ticket_lookup_key, ticket_meta_key
 from backend.persistence.organization_service import add_organizer_membership
 from backend.reference_ids import display_registration_reference
+
+
+class EventDeletionBlocked(ValueError):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+class EventDeletionRetryable(RuntimeError):
+    pass
+
+
+class EventDeletionInProgress(EventDeletionRetryable):
+    pass
+
+
+class EventDeletionCompleted(ValueError):
+    pass
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -69,6 +87,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, _admin_organization_view(profile), request_id)
         if (route == "POST /admin/events/{eventId}/restore" or (route.startswith("POST /admin/events/") and route.endswith("/restore"))):
             event_id = _path_value(event, "eventId")
+            deletion_marker = _get(client, table, event_deletion_state_key(event_id))
+            deletion_status = _optional_text(deletion_marker or {}, "status")
+            if deletion_status == "completed":
+                raise EventDeletionCompleted("the event has already been permanently deleted")
+            if deletion_status == "in_progress":
+                raise EventDeletionInProgress("event deletion is already in progress; restore is unavailable")
+            if deletion_status == "failed":
+                raise ValueError("event deletion must be completed or abandoned before restoring")
             lookup = _get(client, table, event_lookup_key(event_id))
             organization_id = ((_optional_text(lookup, "organizationId") or _optional_text(lookup, "orgId")) if lookup else None)
             if not organization_id:
@@ -89,31 +115,106 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             return _response(200, {"eventId": event_id, "status": "draft", "registrationStatus": "closed"}, request_id)
         if route.startswith("DELETE /admin/events/"):
             event_id = _path_value(event, "eventId")
-            records = _records(client, table)
-            event_item = next(
-                (
-                    item
-                    for item in records
-                    if _text(item, "entityType") == "EVENT"
-                    and _optional_text(item, "eventId") == event_id
-                ),
-                None,
-            )
-            if not event_item:
+            body = _json_body(event)
+            if set(body) != {"event_name", "confirmation"}:
+                raise ValueError("body must contain only event_name and confirmation")
+            if body.get("confirmation") != "DELETE" or not isinstance(body.get("event_name"), str):
+                raise ValueError("event name and DELETE confirmation are required")
+            deletion_marker = _get(client, table, event_deletion_state_key(event_id))
+            if _optional_text(deletion_marker or {}, "status") == "completed":
+                raise EventDeletionCompleted("the event has already been permanently deleted")
+            lookup = _get(client, table, event_lookup_key(event_id))
+            lookup_organization_id = _optional_text(lookup or {}, "organizationId") or _optional_text(lookup or {}, "orgId")
+            marker_organization_id = _optional_text(deletion_marker or {}, "organizationId") or _optional_text(deletion_marker or {}, "orgId")
+            if lookup_organization_id and marker_organization_id and lookup_organization_id != marker_organization_id:
                 raise ValueError("event is not available")
-            if not (_bool(event_item, "isArchived", False) or _optional_text(event_item, "status") == "archived"):
-                raise ValueError("only archived events can be permanently deleted")
-            organization_id = _optional_text(event_item, "organizationId") or ""
-            keys = _event_delete_keys(records, event_id, organization_id)
-            _batch_delete(client, table, keys)
+            organization_id = lookup_organization_id or marker_organization_id
+            if not organization_id:
+                raise ValueError("event is not available")
+            event_item = _get(client, table, event_meta_key(organization_id, event_id)) if organization_id else None
+            if event_item:
+                if not (_bool(event_item, "isArchived", False) or _optional_text(event_item, "status") == "archived"):
+                    raise ValueError("only archived events can be permanently deleted")
+                event_name = _optional_text(event_item, "name") or "Event"
+            elif _optional_text(deletion_marker or {}, "status") in {"failed", "in_progress"}:
+                event_name = _optional_text(deletion_marker or {}, "eventName") or ""
+                if not event_name:
+                    raise ValueError("event is not available")
+            else:
+                raise ValueError("event is not available")
+            if body["event_name"] != event_name:
+                raise ValueError("event name confirmation does not match")
+            records = _event_records(client, table, event_id, organization_id or "")
+            blocker = _event_financial_blocker(records, event_id)
+            if blocker:
+                raise EventDeletionBlocked(blocker)
+            _claim_event_deletion(client, table, event_id, organization_id, event_name, deletion_marker)
+            keys: list[dict[str, str]] = []
+            try:
+                # Claiming the marker closes the restore/delete race. Recheck
+                # the archived version once more when the event row still
+                # exists; on a retry after a partial delete, its absence is
+                # expected and the durable marker is the source of truth.
+                if event_item is not None:
+                    latest_event_item = _get(client, table, event_meta_key(organization_id, event_id))
+                    latest_event_name = _optional_text(latest_event_item or {}, "name")
+                    if (
+                        latest_event_item is None
+                        or not (_bool(latest_event_item, "isArchived", False) or _optional_text(latest_event_item, "status") == "archived")
+                        or latest_event_name != event_name
+                    ):
+                        raise RuntimeError("event changed after deletion preflight")
+                _cancel_event_jobs(client, table, records, event_id)
+                s3 = boto3.client("s3")
+                deleted_media = _delete_versioned_s3_prefix(
+                    s3,
+                    _required_environment("EVENT_MEDIA_BUCKET"),
+                    f"events/{organization_id}/{event_id}/",
+                )
+                deleted_tickets = _delete_versioned_s3_prefix(
+                    s3,
+                    _required_environment("TICKETS_BUCKET"),
+                    f"tickets/{organization_id}/{event_id}/",
+                )
+                keys = _event_delete_keys(records, event_id, organization_id or "")
+                _batch_delete(client, table, keys)
+                _mark_event_deletion_state(
+                    client,
+                    table,
+                    event_id,
+                    organization_id,
+                    event_name,
+                    "completed",
+                    phase="complete",
+                    deleted_records=len(keys),
+                    deleted_event_media_objects=deleted_media,
+                    deleted_ticket_objects=deleted_tickets,
+                )
+            except Exception as error:
+                try:
+                    _mark_event_deletion_state(
+                        client,
+                        table,
+                        event_id,
+                        organization_id,
+                        event_name,
+                        "failed",
+                        phase="retryable_failure",
+                        reason=type(error).__name__,
+                    )
+                except Exception:
+                    pass
+                raise EventDeletionRetryable("event deletion did not complete; retry the archived event") from error
             return _response(
                 200,
                 {
                     "id": event_id,
-                    "name": _optional_text(event_item, "name") or "Event",
+                    "name": event_name,
                     "status": "deleted",
                     "deletedAt": _iso(int(time.time())),
                     "deletedRecords": len(keys),
+                    "deletedEventMediaObjects": deleted_media,
+                    "deletedTicketObjects": deleted_tickets,
                 },
                 request_id,
             )
@@ -513,6 +614,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if str(error) in {"authentication required", "authenticated subject is invalid"}:
             return _response(401, {"code": "authentication_required", "message": "Authentication required"}, request_id)
         return _response(403, {"code": "access_denied", "message": str(error)}, request_id)
+    except EventDeletionBlocked as error:
+        return _response(409, {"code": "event_deletion_financial_blocked", "reason": error.reason, "message": "Financial or provider evidence must be retained; keep the event archived."}, request_id)
+    except EventDeletionInProgress as error:
+        return _response(409, {"code": "event_deletion_in_progress", "message": str(error)}, request_id)
+    except EventDeletionCompleted as error:
+        return _response(410, {"code": "event_already_deleted", "message": str(error)}, request_id)
+    except EventDeletionRetryable as error:
+        return _response(503, {"code": "event_deletion_retryable", "message": str(error)}, request_id)
     except ValueError as error:
         return _response(422, {"code": "invalid_request", "message": str(error)}, request_id)
     except Exception as error:  # pragma: no cover - provider/runtime boundary
@@ -934,15 +1043,166 @@ def _path_segment(route: str, index: int) -> str:
     return parts[index]
 
 
+def _query_all(
+    client: Any,
+    table: str,
+    *,
+    attribute: str,
+    value: str,
+    index_name: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read one bounded key partition/index stream without scanning CoreTable."""
+    items: list[dict[str, Any]] = []
+    start_key: dict[str, Any] | None = None
+    while True:
+        kwargs: dict[str, Any] = {
+            "TableName": table,
+            "KeyConditionExpression": f"#{attribute.lower()} = :value",
+            "ExpressionAttributeNames": {f"#{attribute.lower()}": attribute},
+            "ExpressionAttributeValues": {":value": {"S": value}},
+            "Limit": 1000,
+        }
+        if index_name:
+            kwargs["IndexName"] = index_name
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        response = client.query(**kwargs)
+        page = response.get("Items") if isinstance(response, dict) else None
+        items.extend(item for item in page or [] if isinstance(item, dict))
+        next_key = response.get("LastEvaluatedKey") if isinstance(response, dict) else None
+        if not isinstance(next_key, dict) or not next_key:
+            return items
+        start_key = next_key
+
+
+def _event_records(
+    client: Any,
+    table: str,
+    event_id: str,
+    organization_id: str,
+) -> list[dict[str, Any]]:
+    """Enumerate event-owned records through exact keys and sparse indexes."""
+    records: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(item: dict[str, Any] | None) -> None:
+        if not item:
+            return
+        pk = _optional_text(item, "PK")
+        sk = _optional_text(item, "SK")
+        if pk and sk:
+            records[(pk, sk)] = item
+
+    add(_get(client, table, event_lookup_key(event_id)))
+    add(_get(client, table, public_event_projection_key(event_id)))
+    add(_get(client, table, event_meta_key(organization_id, event_id)))
+    for item in _query_all(
+        client,
+        table,
+        attribute="PK",
+        value=f"ORG#{organization_id}#EVENT#{event_id}",
+    ):
+        add(item)
+    for item in _query_all(
+        client,
+        table,
+        attribute="G2PK",
+        value=f"ORG#{organization_id}#EVENT#{event_id}#REGS",
+        index_name="EventIndex",
+    ):
+        add(item)
+    for item in _query_all(
+        client,
+        table,
+        attribute="PK",
+        value=f"WAITLIST#EVENT#{event_id}",
+    ):
+        add(item)
+    for item in _query_all(
+        client,
+        table,
+        attribute="G2PK",
+        value=f"WAITLIST#EVENT#{event_id}",
+        index_name="EventIndex",
+    ):
+        add(item)
+    for item in _query_all(
+        client,
+        table,
+        attribute="G2PK",
+        value=f"ORG#{organization_id}#EVENT#{event_id}#JOBS",
+        index_name="EventIndex",
+    ):
+        add(item)
+    for item in _query_all(
+        client,
+        table,
+        attribute="G1PK",
+        value=f"EVENT#{event_id}#SETTLEMENTS",
+        index_name="OwnerIndex",
+    ):
+        add(item)
+
+    registration_ids = {
+        registration_id
+        for item in records.values()
+        if _optional_text(item, "eventId") == event_id
+        for registration_id in [_optional_text(item, "registrationId")]
+        if registration_id
+    }
+    order_ids = {
+        order_id
+        for item in records.values()
+        if _optional_text(item, "eventId") == event_id
+        for order_id in [_optional_text(item, "orderId")]
+        if order_id
+    }
+    ticket_ids = {
+        ticket_id
+        for item in records.values()
+        if _optional_text(item, "eventId") == event_id
+        for ticket_id in [_optional_text(item, "ticketId")]
+        if ticket_id
+    }
+    for registration_id in registration_ids:
+        for item in _query_all(
+            client,
+            table,
+            attribute="PK",
+            value=f"ORG#{organization_id}#REG#{registration_id}",
+        ):
+            add(item)
+        add(_get(client, table, {"PK": f"UNIQUE#REGISTRATION#{registration_id}", "SK": "OWNER"}))
+        registration = records.get((f"ORG#{organization_id}#REG#{registration_id}", "META"))
+        reference = _optional_text(registration or {}, "registrationReference")
+        if reference:
+            add(_get(client, table, registration_reference_key(reference)))
+    for order_id in order_ids:
+        for item in _query_all(
+            client,
+            table,
+            attribute="PK",
+            value=f"ORG#{organization_id}#ORDER#{order_id}",
+        ):
+            add(item)
+    for ticket_id in ticket_ids:
+        add(_get(client, table, ticket_lookup_key(ticket_id)))
+    for item in list(records.values()):
+        if _optional_text(item, "eventId") != event_id or _optional_text(item, "entityType") != "WAITLIST_ENTRY":
+            continue
+        email = _optional_text(item, "email")
+        if email:
+            digest = hashlib.sha256(email.lower().encode("utf-8")).hexdigest()
+            add(_get(client, table, {"PK": f"WAITLIST#EMAIL#{event_id}#{digest}", "SK": "META"}))
+
+    return list(records.values())
+
+
 def _event_record(client: Any, table: str, event_id: str) -> dict[str, Any] | None:
-    return next(
-        (
-            item
-            for item in _records(client, table)
-            if _text(item, "entityType") == "EVENT" and _optional_text(item, "eventId") == event_id
-        ),
-        None,
-    )
+    lookup = _get(client, table, event_lookup_key(event_id))
+    organization_id = _optional_text(lookup or {}, "organizationId") or _optional_text(lookup or {}, "orgId")
+    if not organization_id:
+        return None
+    return _get(client, table, event_meta_key(organization_id, event_id))
 
 
 def _organization_name(client: Any, table: str, organization_id: str) -> str:
@@ -2653,6 +2913,7 @@ def _event_delete_keys(
     """
 
     event_pk = f"ORG#{organization_id}#EVENT#{event_id}"
+    registration_prefix = f"ORG#{organization_id}#REG#"
     registration_ids: set[str] = set()
     order_ids: set[str] = set()
     ticket_ids: set[str] = set()
@@ -2674,6 +2935,13 @@ def _event_delete_keys(
                 ticket_ids.add(ticket_id)
 
     keys: set[tuple[str, str]] = set()
+    shared_order_partitions: set[str] = set()
+    for item in records:
+        pk = _optional_text(item, "PK")
+        item_order_id = _optional_text(item, "orderId")
+        item_event_id = _optional_text(item, "eventId")
+        if pk and item_order_id and pk.startswith(f"ORG#{organization_id}#ORDER#") and item_event_id and item_event_id != event_id:
+            shared_order_partitions.add(pk)
     for item in records:
         pk = _optional_text(item, "PK")
         sk = _optional_text(item, "SK")
@@ -2684,7 +2952,13 @@ def _event_delete_keys(
         item_registration_id = _optional_text(item, "registrationId")
         item_order_id = _optional_text(item, "orderId")
         item_ticket_id = _optional_text(item, "ticketId")
-        event_owned = item_event_id == event_id
+        registration_partition_id = (
+            pk[len(registration_prefix):]
+            if pk.startswith(registration_prefix)
+            else None
+        )
+        registration_owned = registration_partition_id in registration_ids
+        event_owned = item_event_id == event_id and pk not in shared_order_partitions
         key_owned = (
             pk == event_pk
             or pk in {f"UNIQUE#EVENT#{event_id}", f"PUBLIC#EVENT#{event_id}"}
@@ -2692,10 +2966,9 @@ def _event_delete_keys(
             or pk.startswith(f"WAITLIST#ENTRY#") and event_owned
             or pk.startswith(f"WAITLIST#EMAIL#{event_id}#")
             or pk.startswith(f"WAITLIST#OFFER#") and event_owned
-            or pk.startswith(f"ORG#{organization_id}#REG#") and item_registration_id in registration_ids
+            or registration_owned
             or pk.startswith(f"UNIQUE#REGISTRATION#") and item_registration_id in registration_ids
             or pk.startswith("UNIQUE#REGISTRATION_REFERENCE#") and item_registration_id in registration_ids and _optional_text(item, "orgId") == organization_id
-            or pk.startswith(f"ORG#{organization_id}#ORDER#") and item_order_id in order_ids
             or pk.startswith(f"ORG#{organization_id}#EVENT#{event_id}#")
             or pk.startswith("UNIQUE#TICKET#") and item_ticket_id in ticket_ids
             or pk.startswith("ADMIN#SETTLEMENT#") and event_owned
@@ -2705,9 +2978,251 @@ def _event_delete_keys(
             # Keep account-wide identity, security, and admin settings records;
             # all other event-owned records are safe to remove after the
             # archived-state guard in the handler.
-            if entity_type not in {"USER", "USER_PROFILE", "ORGANIZATION", "ORGANIZATION_MEMBER", "SECURITY_EVENT", "REQUEST_LOG"}:
+            if entity_type not in {"USER", "USER_PROFILE", "ORGANIZATION", "ORGANIZATION_MEMBER", "SECURITY_EVENT", "REQUEST_LOG", "EVENT_DELETION"}:
                 keys.add((pk, sk))
     return [{"PK": pk, "SK": sk} for pk, sk in sorted(keys)]
+
+
+def _event_financial_blocker(records: list[dict[str, Any]], event_id: str) -> str | None:
+    """Block deletion before touching any provider or accounting evidence."""
+    for item in records:
+        if _optional_text(item, "eventId") != event_id:
+            continue
+        entity_type = _optional_text(item, "entityType") or ""
+        if entity_type == "ORDER" and _optional_text(item, "paymentStatus") != "free":
+            return "payment_evidence"
+        if entity_type in {"REFUND", "MANUAL_REFUND_ORDER", "PAYMENT", "PAYMENT_EVENT_RECEIPT", "PAYMENT_INTENT", "ADMIN_SETTLEMENT", "ADMIN_SETTLEMENT_ADJUSTMENT"}:
+            return "refund_or_settlement_evidence"
+        if entity_type == "JOB_INTENT":
+            job_type = _optional_text(item, "jobType") or ""
+            if job_type in {
+                "CREATE_PAYMENT_SESSION",
+                "RECONCILE_PAYMENT",
+                "RECONCILE_PAYMENT_STATUS",
+                "PROCESS_REFUND",
+                "REQUEST_REFUND",
+                "RECORD_MANUAL_REFUND",
+            }:
+                return "provider_work"
+    return None
+
+
+def _claim_event_deletion(
+    client: Any,
+    table: str,
+    event_id: str,
+    organization_id: str,
+    event_name: str,
+    existing: dict[str, Any] | None,
+) -> None:
+    """Claim a deletion with a marker that survives event-record removal."""
+
+    now = int(time.time())
+    marker_key = event_deletion_state_key(event_id)
+    if existing is None:
+        item = {
+            **_typed_key(marker_key),
+            "entityType": {"S": "EVENT_DELETION"},
+            "eventId": {"S": event_id},
+            "eventName": {"S": event_name},
+            "organizationId": {"S": organization_id},
+            "status": {"S": "in_progress"},
+            "phase": {"S": "preflight"},
+            "updatedAtEpoch": {"N": str(now)},
+        }
+        try:
+            client.put_item(
+                TableName=table,
+                Item=item,
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+            return
+        except Exception as error:
+            if not _is_conditional_failure(error):
+                raise
+        existing = _get(client, table, marker_key)
+
+    status = _optional_text(existing or {}, "status")
+    if status == "completed":
+        raise EventDeletionCompleted("the event has already been permanently deleted")
+    if status == "in_progress":
+        updated_at = _number(existing or {}, "updatedAtEpoch", 0)
+        if updated_at > now - 300:
+            raise EventDeletionInProgress("event deletion is already in progress; retry after it finishes")
+        condition = "#status = :in_progress AND #updated = :updated"
+        values = {
+            ":in_progress": {"S": "in_progress"},
+            ":updated": {"N": str(updated_at)},
+        }
+    elif status == "failed":
+        condition = "#status = :failed"
+        values = {":failed": {"S": "failed"}}
+    else:
+        raise ValueError("event deletion state is invalid")
+    client.update_item(
+        TableName=table,
+        Key=_typed_key(marker_key),
+        UpdateExpression="SET #status = :new_status, #phase = :phase, eventName = :event_name, organizationId = :organization_id, updatedAtEpoch = :now REMOVE failureCode",
+        ConditionExpression=condition,
+        ExpressionAttributeNames={"#status": "status", "#phase": "phase", "#updated": "updatedAtEpoch"},
+        ExpressionAttributeValues={
+            **values,
+            ":new_status": {"S": "in_progress"},
+            ":phase": {"S": "preflight"},
+            ":event_name": {"S": event_name},
+            ":organization_id": {"S": organization_id},
+            ":now": {"N": str(now)},
+        },
+    )
+
+
+def _mark_event_deletion_state(
+    client: Any,
+    table: str,
+    event_id: str,
+    organization_id: str,
+    event_name: str,
+    status: str,
+    *,
+    phase: str,
+    reason: str | None = None,
+    deleted_records: int | None = None,
+    deleted_event_media_objects: int | None = None,
+    deleted_ticket_objects: int | None = None,
+) -> None:
+    values: dict[str, dict[str, Any]] = {
+        ":status": {"S": status},
+        ":phase": {"S": phase},
+        ":event_name": {"S": event_name},
+        ":organization_id": {"S": organization_id},
+        ":now": {"N": str(int(time.time()))},
+    }
+    assignments = [
+        "#status = :status",
+        "#phase = :phase",
+        "eventName = :event_name",
+        "organizationId = :organization_id",
+        "updatedAtEpoch = :now",
+    ]
+    names = {"#status": "status", "#phase": "phase"}
+    if reason:
+        values[":reason"] = {"S": reason[:160]}
+        assignments.append("failureCode = :reason")
+    if deleted_records is not None:
+        values[":deleted_records"] = {"N": str(deleted_records)}
+        assignments.append("deletedRecords = :deleted_records")
+    if deleted_event_media_objects is not None:
+        values[":deleted_event_media"] = {"N": str(deleted_event_media_objects)}
+        assignments.append("deletedEventMediaObjects = :deleted_event_media")
+    if deleted_ticket_objects is not None:
+        values[":deleted_ticket_objects"] = {"N": str(deleted_ticket_objects)}
+        assignments.append("deletedTicketObjects = :deleted_ticket_objects")
+    client.update_item(
+        TableName=table,
+        Key=_typed_key(event_deletion_state_key(event_id)),
+        UpdateExpression="SET " + ", ".join(assignments),
+        ExpressionAttributeNames=names,
+        ExpressionAttributeValues=values,
+        ConditionExpression="attribute_exists(PK)",
+    )
+
+
+def _cancel_event_jobs(client: Any, table: str, records: list[dict[str, Any]], event_id: str) -> None:
+    """Cancel queued Core notification work before deleting its intent rows."""
+    notification_queue = None
+    for item in records:
+        if _optional_text(item, "eventId") != event_id or _optional_text(item, "entityType") != "JOB_INTENT":
+            continue
+        job_type = _optional_text(item, "jobType") or ""
+        if job_type in {"CREATE_PAYMENT_SESSION", "RECONCILE_PAYMENT", "PROCESS_REFUND"}:
+            continue
+        status = _optional_text(item, "status") or ""
+        if status not in {"pending", "retry", "claimed", "queued", "dispatched"}:
+            continue
+        pk = _optional_text(item, "PK")
+        sk = _optional_text(item, "SK")
+        if not pk or not sk:
+            continue
+        try:
+            if job_type == "SEND_NOTIFICATION":
+                if notification_queue is None:
+                    import boto3
+
+                    notification_queue = boto3.client("sqs")
+                _send_notification_cancellation(notification_queue, item, event_id)
+            client.update_item(
+                TableName=table,
+                Key=_typed_key({"PK": pk, "SK": sk}),
+                UpdateExpression="SET #status = :cancelled, cancellationReason = :reason, updatedAtEpoch = :now",
+                ExpressionAttributeNames={"#status": "status"},
+                ConditionExpression="#status IN (:pending, :retry, :claimed, :queued, :dispatched)",
+                ExpressionAttributeValues={":cancelled": {"S": "cancelled"}, ":reason": {"S": "event_deletion"}, ":now": {"N": str(int(time.time()))}, ":pending": {"S": "pending"}, ":retry": {"S": "retry"}, ":claimed": {"S": "claimed"}, ":queued": {"S": "queued"}, ":dispatched": {"S": "dispatched"}},
+            )
+        except Exception as error:
+            if not _is_conditional_failure(error):
+                raise
+
+
+def _send_notification_cancellation(queue: Any, item: dict[str, Any], event_id: str) -> None:
+    """Leave a provider-side cancellation tombstone for queued dispatches."""
+
+    channel = _optional_text(item, "notificationChannel")
+    dedupe_key = _optional_text(item, "notificationDedupeKey")
+    outbox_id = _optional_text(item, "outboxId")
+    org_id = _optional_text(item, "orgId")
+    if not channel or not dedupe_key or not outbox_id or not org_id:
+        raise RuntimeError("notification intent is missing cancellation identity")
+    job_id = "notif-" + hashlib.sha256(
+        f"sportpass|{org_id}|{channel}|{dedupe_key}".encode("utf-8")
+    ).hexdigest()
+    reason = "event_deletion"
+    payload_digest = hashlib.sha256(
+        json.dumps({"job_id": job_id, "reason": reason}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    now = int(time.time())
+    envelope = {
+        "schema_version": 1,
+        "command_id": f"sportpass-notification-cancel-{outbox_id}",
+        "product_id": "sportpass",
+        "tenant_id": org_id,
+        "correlation_id": _optional_text(item, "orderId") or event_id,
+        "causation_id": outbox_id,
+        "occurred_at_epoch": now,
+        "idempotency_key": f"notification-cancel-{outbox_id}",
+        "payload_digest": payload_digest,
+    }
+    queue.send_message(
+        QueueUrl=_required_environment("NOTIFICATION_COMMAND_QUEUE_URL"),
+        MessageBody=json.dumps(
+            {
+                "command_type": "CancelNotification",
+                "envelope": envelope,
+                "command": {"job_id": job_id, "reason": reason},
+            },
+            separators=(",", ":"),
+        ),
+    )
+
+
+def _delete_versioned_s3_prefix(client: Any, bucket: str, prefix: str) -> int:
+    """Delete every object version and delete marker under one event prefix."""
+    deleted = 0
+    paginator = client.get_paginator("list_object_versions")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        objects = [
+            {"Key": version["Key"], "VersionId": version["VersionId"]}
+            for version in [*(page.get("Versions") or []), *(page.get("DeleteMarkers") or [])]
+            if isinstance(version, dict) and isinstance(version.get("Key"), str) and isinstance(version.get("VersionId"), str)
+        ]
+        for start in range(0, len(objects), 1000):
+            batch = objects[start:start + 1000]
+            if not batch:
+                continue
+            response = client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+            if isinstance(response, dict) and response.get("Errors"):
+                raise RuntimeError("S3 returned partial event-media deletion errors")
+            deleted += len(batch)
+    return deleted
 
 
 def _batch_delete(client: Any, table: str, keys: list[dict[str, str]]) -> None:
@@ -2777,6 +3292,11 @@ def _get(client: Any, table: str, key: dict[str, str]) -> dict[str, Any] | None:
     response = client.get_item(TableName=table, Key=_typed_key(key), ConsistentRead=True)
     item = response.get("Item") if isinstance(response, dict) else None
     return item if isinstance(item, dict) else None
+
+
+def _is_conditional_failure(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    return isinstance(response, dict) and response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
 
 
 def _typed_key(key: dict[str, str]) -> dict[str, dict[str, str]]:

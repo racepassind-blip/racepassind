@@ -35,5 +35,7 @@ def build_ticket_intent(
         "attempts": {"N": "0"},
         "availableAtEpoch": {"N": str(now_epoch)},
         "createdAtEpoch": {"N": str(now_epoch)},
+        "G2PK": {"S": f"ORG#{org_id}#EVENT#{event_id}#JOBS"},
+        "G2SK": {"S": f"{now_epoch:013d}#{outbox_id}"},
     }
     return {"Put": {"TableName": "__CORE_TABLE_NAME__", "Item": item, "ConditionExpression": "attribute_not_exists(PK)"}}

@@ -16,6 +16,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { apiRequest } from "@/lib/api";
 
 interface AdminEvent {
@@ -54,6 +56,8 @@ const AdminEventRecovery = () => {
   const [actionId, setActionId] = useState<string | null>(null);
   const [eventToRestore, setEventToRestore] = useState<AdminEvent | null>(null);
   const [eventToDelete, setEventToDelete] = useState<AdminEvent | null>(null);
+  const [eventNameConfirmation, setEventNameConfirmation] = useState("");
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState({ participants: 0, organizations: 0 });
@@ -95,12 +99,18 @@ const AdminEventRecovery = () => {
   const deleteEvent = async () => {
     if (!eventToDelete) return;
     const event = eventToDelete;
+    if (eventNameConfirmation !== event.name || deleteConfirmation !== "DELETE") return;
     setActionId(event.id);
     try {
-      await apiRequest(`/admin/events/${event.id}`, { method: "DELETE" });
+      await apiRequest(`/admin/events/${event.id}`, {
+        method: "DELETE",
+        body: JSON.stringify({ event_name: eventNameConfirmation, confirmation: deleteConfirmation }),
+      });
       setEventToDelete(null);
+      setEventNameConfirmation("");
+      setDeleteConfirmation("");
       await load();
-      toast.success(`${event.name} was permanently deleted. All registrations, payments, and related data were removed.`);
+      toast.success(`${event.name} was permanently deleted. Event-owned data was removed; required financial evidence was retained where applicable.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not delete the event.");
     } finally {
@@ -149,10 +159,10 @@ const AdminEventRecovery = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={Boolean(eventToDelete)} onOpenChange={(open) => { if (!open && actionId === null) setEventToDelete(null); }}>
+      <AlertDialog open={Boolean(eventToDelete)} onOpenChange={(open) => { if (!open && actionId === null) { setEventToDelete(null); setEventNameConfirmation(""); setDeleteConfirmation(""); } }}>
         <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle className="text-destructive">Permanently delete this event?</AlertDialogTitle><AlertDialogDescription>{eventToDelete ? `Delete “${eventToDelete.name}” from ${eventToDelete.organization.name}? This action is irreversible and will permanently remove all registrations, payments, match data, tickets, and related information to free up storage space.` : ""}</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel disabled={actionId !== null}>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void deleteEvent()} disabled={actionId !== null} className="bg-destructive hover:bg-destructive-hover">{actionId ? "Deleting…" : "Delete event"}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogHeader><AlertDialogTitle className="text-destructive">Permanently delete this event?</AlertDialogTitle><AlertDialogDescription>{eventToDelete ? <div className="space-y-4"><p>Delete “{eventToDelete.name}” from {eventToDelete.organization.name}? This is irreversible. Event-owned registrations, operational data, and media will be removed. Shared accounts and required financial evidence are retained; deletion is blocked if that evidence is unresolved.</p><div className="space-y-2"><Label htmlFor="delete-event-name">Type the exact event name</Label><Input id="delete-event-name" value={eventNameConfirmation} onChange={(event) => setEventNameConfirmation(event.target.value)} placeholder={eventToDelete.name} disabled={actionId !== null} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="delete-event-phrase">Type DELETE to confirm</Label><Input id="delete-event-phrase" value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} placeholder="DELETE" disabled={actionId !== null} autoComplete="off" /></div></div> : ""}</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel disabled={actionId !== null}>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => void deleteEvent()} disabled={actionId !== null || !eventToDelete || eventNameConfirmation !== eventToDelete.name || deleteConfirmation !== "DELETE"} className="bg-destructive hover:bg-destructive-hover">{actionId ? "Deleting…" : "Delete event"}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </AdminDashboardLayout>

@@ -7,6 +7,8 @@ import os
 import time
 from typing import Any
 
+from backend.persistence.event_deletion import cancel_job_if_pending, event_deletion_blocks_work
+
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
     import boto3
@@ -33,6 +35,9 @@ def _process_record(client: Any, sqs: Any, record: dict[str, Any]) -> None:
     if _text_optional(image, "jobType") != "ISSUE_TICKET" or _text_optional(image, "status") != "pending":
         return
     table_name = _required_environment("CORE_TABLE_NAME")
+    if event_deletion_blocks_work(client, table_name, _text_optional(image, "eventId")):
+        cancel_job_if_pending(client, table_name, image)
+        return
     payload = {
         "outbox_id": _text(image, "outboxId"),
         "org_id": _text(image, "orgId"),

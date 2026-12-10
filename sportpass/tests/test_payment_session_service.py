@@ -62,7 +62,8 @@ def test_retry_reconstructs_a_pending_core_job_without_client_amounts() -> None:
     assert result["retryQueued"] is True
     assert result["retryAfterSeconds"] == 15
     assert len(client.transactions) == 1
-    update, outbox = client.transactions[0]
+    guard, update, outbox = client.transactions[0]
+    assert guard["ConditionCheck"]["ConditionExpression"] == "attribute_not_exists(PK)"
     assert update["Update"]["ExpressionAttributeValues"][":retryCount"] == {"N": "1"}
     assert outbox["Put"]["Item"]["jobType"] == {"S": "CREATE_PAYMENT_SESSION"}
     assert outbox["Put"]["Item"]["aggregateId"] == {"S": "order-1"}
@@ -82,7 +83,8 @@ def test_reconciliation_queues_provider_lookup_for_existing_payment_only() -> No
 
     assert result["reconcileQueued"] is True
     assert result["reconcileAfterSeconds"] == 10
-    update, outbox = client.transactions[0]
+    guard, update, outbox = client.transactions[0]
+    assert guard["ConditionCheck"]["Key"]["PK"] == {"S": "EVENT_DELETE#event-1"}
     assert update["Update"]["ExpressionAttributeValues"][":paymentId"] == {"S": "payment-1"}
     assert outbox["Put"]["Item"]["jobType"] == {"S": "RECONCILE_PAYMENT_STATUS"}
     assert outbox["Put"]["Item"]["providerOrderId"] == {"S": "sp-payment-1"}

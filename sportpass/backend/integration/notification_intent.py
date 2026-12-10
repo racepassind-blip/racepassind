@@ -122,6 +122,8 @@ def build_notification_intent(
         "attempts": {"N": "0"},
         "availableAtEpoch": {"N": str(now_epoch)},
         "createdAtEpoch": {"N": str(now_epoch)},
+        "G2PK": {"S": f"ORG#{org_id}#EVENT#{event_id}#JOBS"},
+        "G2SK": {"S": f"{now_epoch:013d}#{outbox_id}"},
     }
     if phone is not None:
         item["notificationPhone"] = {"S": _india_e164(phone)}

@@ -163,6 +163,14 @@ function errorMessage(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null && "detail" in body) {
     const detail = (body as { detail?: unknown }).detail;
     if (typeof detail === "string" && detail.trim()) return detail;
+    if (typeof detail === "object" && detail !== null) {
+      const structured = detail as { message?: unknown; reason?: unknown };
+      if (typeof structured.message === "string" && structured.message.trim()) {
+        return typeof structured.reason === "string" && structured.reason.trim()
+          ? `${structured.message} (${structured.reason})`
+          : structured.message;
+      }
+    }
     if (Array.isArray(detail)) {
       const messages = detail.map((item) => {
         if (typeof item !== "object" || item === null) return String(item);
