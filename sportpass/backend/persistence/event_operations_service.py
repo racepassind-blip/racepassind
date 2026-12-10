@@ -26,6 +26,22 @@ class EventOperationsClient(Protocol):
     def transact_write_items(self, **kwargs: Any) -> dict[str, Any]: ...
 
 
+def load_operation_version(
+    client: EventOperationsClient,
+    *,
+    table_name: str,
+    organization_id: str,
+    event_id: str,
+    kind: str,
+) -> tuple[int, bool]:
+    """Load only an operation version for a cross-operation transaction guard."""
+
+    item = _get(client, table_name, event_operations_state_key(organization_id, event_id, kind))
+    if not item:
+        return 0, False
+    return _number(item, "version", 0), True
+
+
 def load_operation_snapshot(
     client: EventOperationsClient,
     *,
@@ -61,11 +77,18 @@ def save_operation_snapshot(
     expected_version: int,
     actor_id: str | None = None,
     now_epoch: int | None = None,
+    operation_version_guard: tuple[str, int] | None = None,
 ) -> int:
     """Conditionally publish a bounded snapshot and its audit history."""
 
     if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
         raise ValueError("expected operation version is invalid")
+    if operation_version_guard is not None:
+        guard_kind, guard_version = operation_version_guard
+        if not isinstance(guard_kind, str) or not guard_kind:
+            raise ValueError("operation guard kind is invalid")
+        if isinstance(guard_version, bool) or not isinstance(guard_version, int) or guard_version < 0:
+            raise ValueError("operation guard version is invalid")
     now = int(time.time()) if now_epoch is None else now_epoch
     normalized_state = {key: value for key, value in state.items() if key != "history"}
     state_json = json.dumps(normalized_state, ensure_ascii=False, separators=(",", ":"))
@@ -103,8 +126,20 @@ def save_operation_snapshot(
         "historyJson": {"S": history_json},
         "updatedAtEpoch": {"N": str(now)},
     }
-    client.transact_write_items(
-        TransactItems=[
+    transact_items: list[dict[str, Any]] = []
+    if operation_version_guard is not None:
+        guard_kind, guard_version = operation_version_guard
+        guard_expression = "attribute_not_exists(#version) OR #version = :expected" if guard_version == 0 else "#version = :expected"
+        transact_items.append({
+            "ConditionCheck": {
+                "TableName": table_name,
+                "Key": _typed_key(event_operations_state_key(organization_id, event_id, guard_kind)),
+                "ConditionExpression": guard_expression,
+                "ExpressionAttributeNames": {"#version": "version"},
+                "ExpressionAttributeValues": {":expected": {"N": str(guard_version)}},
+            }
+        })
+    transact_items.extend([
             {
                 "Put": {
                     "TableName": table_name,
@@ -120,8 +155,8 @@ def save_operation_snapshot(
                     "Item": history_item,
                 }
             },
-        ],
-    )
+        ])
+    client.transact_write_items(TransactItems=transact_items)
     return next_version
 
 

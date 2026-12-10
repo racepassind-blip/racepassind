@@ -134,6 +134,11 @@ active participants per event (typically 100–200). The compatibility JSON
 representation remains a read-only fallback for older events. The HTTP path rejects an oversized
 operation snapshot before writing it, so operational state cannot silently
 inflate the event metadata item; large exports belong in private S3.
+Allocation and check-in transactions share the event-scoped allocation
+snapshot version, so a check-in cannot race an unassignment or renumbering,
+while start-list writes condition on that same allocation version. Each
+allocation carries a monotonic per-registration version that lets stale
+organizer tabs receive a conflict instead of clearing a newer assignment.
 Existing draft/published assignments are preserved by reruns; checked-in
 registrations cannot be cleared or renumbered, and a published no-show's number is
 retired from automatic reuse. Public number lists continue to expose only published

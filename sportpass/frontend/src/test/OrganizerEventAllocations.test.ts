@@ -18,6 +18,7 @@ const row = (id: string, number: number | null, status: AllocationRegistration["
   allocation_status: status,
   allocation_assigned_at: null,
   allocation_updated_at: null,
+  allocation_version: 0,
   created_at: "2026-01-01T00:00:00+00:00",
 });
 

@@ -378,6 +378,7 @@ const OrganizerEventAllocations = () => {
       await setAllocationStatus.mutateAsync({
         registrationId: allocation.id,
         status,
+        expectedAllocationVersion: allocation.allocation_version,
         reason: status === "withdrawn"
           ? "Organizer marked participant as no-show"
           : hasNumber
@@ -417,10 +418,11 @@ const OrganizerEventAllocations = () => {
 
   const handleEditAllocation = async () => {
     if (!eventId || !editingRegistration || typeof newNumber !== "number") return;
+    const currentAllocation = allocations.find((allocation) => allocation.id === editingRegistration);
     try {
       await editAllocation.mutateAsync({
         registrationId: editingRegistration,
-        payload: { new_number: newNumber },
+        payload: { new_number: newNumber, expected_allocation_version: currentAllocation?.allocation_version ?? 0 },
       });
       toast.success("Allocation updated");
       setShowEditDialog(false);

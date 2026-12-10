@@ -7,6 +7,7 @@ from backend.persistence.checkin_service import check_in_registration
 from backend.persistence.keys import (
     checkin_key,
     event_meta_key,
+    event_operations_state_key,
     issued_ticket_key,
     order_meta_key,
     registration_lookup_key,
@@ -99,6 +100,52 @@ def test_qr_checkin_updates_registration_and_creates_unique_admission_record():
     assert actions[0]["ConditionCheck"]["Key"]["SK"] == {"S": "META"}
     assert actions[1]["Update"]["ExpressionAttributeValues"][":checkedIn"] == {"S": "checked_in"}
     assert actions[2]["Put"]["Item"]["SK"] == {"S": "CHECKIN#START"}
+
+
+def test_normalized_checkin_advances_allocation_guard_version():
+    records = _records()
+    records[_key(event_meta_key("org-1", "event-1"))]["operationsStorageVersion"] = _n(2)
+    records[_key(event_operations_state_key("org-1", "event-1", "allocations"))] = {
+        "version": _n(7),
+        "stateJson": _s('{"items":{},"plan":null}'),
+    }
+    client = FakeDynamo(records)
+
+    result = check_in_registration(
+        client,
+        core_table_name="core",
+        organization_id="org-1",
+        event_id="event-1",
+        actor_id="organizer-1",
+        registration_id="registration-1",
+        now_epoch=1_900,
+    )
+
+    assert result.status == "checked_in"
+    allocation_guard = client.transactions[0]["TransactItems"][1]["Update"]
+    assert allocation_guard["Key"]["SK"] == {"S": "OPERATIONS#ALLOCATIONS#STATE"}
+    assert allocation_guard["ConditionExpression"] == "#version = :allocationVersion"
+    assert allocation_guard["ExpressionAttributeValues"][":allocationVersion"] == {"N": "7"}
+
+
+def test_normalized_checkin_initializes_missing_allocation_guard_state():
+    records = _records()
+    records[_key(event_meta_key("org-1", "event-1"))]["operationsStorageVersion"] = _n(2)
+    client = FakeDynamo(records)
+
+    check_in_registration(
+        client,
+        core_table_name="core",
+        organization_id="org-1",
+        event_id="event-1",
+        actor_id="organizer-1",
+        registration_id="registration-1",
+        now_epoch=1_900,
+    )
+
+    allocation_guard = client.transactions[0]["TransactItems"][1]["Put"]
+    assert allocation_guard["Item"]["version"] == {"N": "1"}
+    assert allocation_guard["ConditionExpression"] == "attribute_not_exists(PK)"
 
 
 def test_manual_retry_returns_duplicate_without_a_second_transaction():

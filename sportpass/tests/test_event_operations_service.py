@@ -29,6 +29,8 @@ class FakeDynamo:
     def transact_write_items(self, **kwargs):
         self.transactions.append(kwargs)
         for action in kwargs["TransactItems"]:
+            if "ConditionCheck" in action:
+                continue
             put = action["Put"]
             key = tuple(sorted((name, value["S"]) for name, value in put["Item"].items() if name in {"PK", "SK"}))
             current = self.items.get(key)
@@ -117,6 +119,25 @@ def test_snapshot_state_is_compact_json():
     item = next(item for key, item in client.items.items() if dict(key)["SK"] == "OPERATIONS#START_LIST#STATE")
     assert json.loads(item["stateJson"]["S"]) == {"draft": {"entries": []}}
     assert int(item["stateBytes"]["N"]) < 1024
+
+
+def test_snapshot_can_guard_a_related_operation_version():
+    client = FakeDynamo()
+    save_operation_snapshot(
+        client,
+        table_name="core",
+        organization_id="org-a",
+        event_id="event-1",
+        kind="start_list",
+        state={"draft": {"entries": []}, "history": []},
+        expected_version=0,
+        operation_version_guard=("allocations", 4),
+    )
+
+    actions = client.transactions[0]["TransactItems"]
+    assert actions[0]["ConditionCheck"]["Key"]["SK"] == {"S": "OPERATIONS#ALLOCATIONS#STATE"}
+    assert actions[0]["ConditionCheck"]["ConditionExpression"] == "#version = :expected"
+    assert actions[1]["Put"]["Item"]["SK"] == {"S": "OPERATIONS#START_LIST#STATE"}
 
 
 def test_typical_thousand_participant_start_list_stays_below_budget():

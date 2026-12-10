@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .keys import checkin_key, event_meta_key, registration_meta_key
+from .keys import checkin_key, event_meta_key, event_operations_state_key, registration_meta_key
 from backend.reference_ids import display_registration_reference
 
 
@@ -23,6 +23,8 @@ def build_checkin_transaction(
     now_epoch: int,
     registration_already_checked_in: bool = False,
     registration_reference: str | None = None,
+    allocation_version: int | None = None,
+    allocation_state_exists: bool = False,
 ) -> list[dict[str, Any]]:
     """Build a bounded, conditional check-in transaction.
 
@@ -81,6 +83,44 @@ def build_checkin_transaction(
             }
         }
     )
+    allocation_guard: dict[str, Any] | None = None
+    if allocation_version is not None:
+        allocation_key = event_operations_state_key(org_id, event_id, "allocations")
+        if allocation_state_exists:
+            allocation_guard = {
+                "Update": {
+                    "TableName": core_table_name,
+                    "Key": _item_key(allocation_key),
+                    "UpdateExpression": "SET #version = #version + :one, updatedAtEpoch = :now, updatedBy = :actor",
+                    "ConditionExpression": "#version = :allocationVersion",
+                    "ExpressionAttributeNames": {"#version": "version"},
+                    "ExpressionAttributeValues": {
+                        ":allocationVersion": {"N": str(allocation_version)},
+                        ":one": {"N": "1"},
+                        ":now": {"N": str(now_epoch)},
+                        ":actor": {"S": actor_id},
+                    },
+                }
+            }
+        else:
+            allocation_guard = {
+                "Put": {
+                    "TableName": core_table_name,
+                    "Item": {
+                        **_item_key(allocation_key),
+                        "entityType": {"S": "EVENT_ALLOCATIONS_STATE"},
+                        "schemaVersion": {"N": "1"},
+                        "organizationId": {"S": org_id},
+                        "eventId": {"S": event_id},
+                        "version": {"N": "1"},
+                        "updatedAtEpoch": {"N": str(now_epoch)},
+                        "updatedBy": {"S": actor_id},
+                        "stateJson": {"S": '{"items":{},"plan":null}'},
+                        "stateBytes": {"N": "24"},
+                    },
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
     checkin_item: dict[str, Any] = {
         **_item_key(admission_key),
         "entityType": {"S": "CHECKIN"},
@@ -100,7 +140,7 @@ def build_checkin_transaction(
     if device_id is not None:
         checkin_item["deviceId"] = {"S": device_id}
 
-    return [
+    actions: list[dict[str, Any]] = [
         {
             "ConditionCheck": {
                 "TableName": core_table_name,
@@ -113,6 +153,10 @@ def build_checkin_transaction(
                 "ExpressionAttributeValues": event_values,
             }
         },
+    ]
+    if allocation_guard is not None:
+        actions.append(allocation_guard)
+    actions.extend([
         registration_update,
         {
             "Put": {
@@ -121,7 +165,8 @@ def build_checkin_transaction(
                 "ConditionExpression": "attribute_not_exists(PK)",
             }
         },
-    ]
+    ])
+    return actions
 
 
 def _item_key(key: dict[str, str]) -> dict[str, dict[str, str]]:

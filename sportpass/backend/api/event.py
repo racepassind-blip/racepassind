@@ -721,6 +721,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         state=state,
                         expected_version=start_list_version,
                         actor_id=auth.subject,
+                        operation_version_guard=("allocations", allocations_version),
                     )
                 else:
                     _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"startList": state})
@@ -787,6 +788,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     state=state,
                     expected_version=start_list_version,
                     actor_id=auth.subject,
+                    operation_version_guard=("allocations", allocations_version),
                 )
             else:
                 _patch_event_compatibility(dynamodb, organization_id=organization_id, event_id=event_id, meta=meta, updates={"startList": state})
@@ -976,6 +978,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         "status": "draft",
                         "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else None,
                         "updatedAt": _iso_timestamp(int(__import__("time").time())),
+                        "allocationVersion": (previous.get("allocationVersion", 0) if isinstance(previous, dict) and isinstance(previous.get("allocationVersion", 0), int) else 0) + 1,
                     }
                     applied_assignments.append({"registration_id": registration_id, "allocation_number": number})
                     assigned += 1
@@ -1027,6 +1030,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         "status": "draft",
                         "assignedAt": previous.get("assignedAt") if isinstance(previous, dict) else now,
                         "updatedAt": now,
+                        "allocationVersion": (previous.get("allocationVersion", 0) if isinstance(previous, dict) and isinstance(previous.get("allocationVersion", 0), int) else 0) + 1,
                     }
                 allocations["plan"] = {
                     "startNumber": start_number,
@@ -1054,6 +1058,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     if isinstance(item, dict) and item.get("status") != "withdrawn" and isinstance(item.get("allocationNumber"), int):
                         item["status"] = "published"
                         item["updatedAt"] = _iso_timestamp(int(__import__("time").time()))
+                        item["allocationVersion"] = (item.get("allocationVersion", 0) if isinstance(item.get("allocationVersion", 0), int) else 0) + 1
                 save_allocations_state()
                 return _response(200, {"total_published": sum(1 for item in allocations["items"].values() if isinstance(item, dict) and item.get("status") == "published"), "previous_published_count": previous_published, "notify_sent": False if notify else False}, request_id)
             registration_id = _path_value(event, "registrationId")
@@ -1067,6 +1072,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             now = _iso_timestamp(int(__import__("time").time()))
             requested_status = body.get("status")
             reason = body.get("reason")
+            expected_allocation_version = body.get("expected_allocation_version", body.get("expectedAllocationVersion"))
+            if expected_allocation_version is not None:
+                if isinstance(expected_allocation_version, bool) or not isinstance(expected_allocation_version, int) or expected_allocation_version < 0:
+                    raise ValueError("expected_allocation_version must be a non-negative integer")
+                current_allocation_version = previous.get("allocationVersion", 0) if isinstance(previous.get("allocationVersion", 0), int) else 0
+                if expected_allocation_version != current_allocation_version:
+                    raise EventConflict("allocation changed; refresh the list and try again")
             if reason is not None and (not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 240):
                 raise ValueError("reason must be between 3 and 240 characters")
             if requested_status is not None:
@@ -1085,6 +1097,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     "status": requested_status,
                     "assignedAt": previous.get("assignedAt"),
                     "updatedAt": now,
+                    "allocationVersion": (previous.get("allocationVersion", 0) if isinstance(previous.get("allocationVersion", 0), int) else 0) + 1,
                     **({"retiredNumber": previous.get("retiredNumber")} if isinstance(previous.get("retiredNumber"), int) else {}),
                     **({"retiredNumber": old_number} if requested_status == "withdrawn" and previous.get("status") == "published" and old_number is not None else {}),
                     **({"withdrawnReason": reason.strip(), "withdrawnAt": now} if requested_status == "withdrawn" else {}),
@@ -1109,7 +1122,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 }
                 if number in used:
                     raise EventConflict("allocation number is already assigned")
-                allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") or now, "updatedAt": now}
+                allocations["items"][registration_id] = {"allocationNumber": number, "status": "draft", "assignedAt": previous.get("assignedAt") or now, "updatedAt": now, "allocationVersion": (previous.get("allocationVersion", 0) if isinstance(previous.get("allocationVersion", 0), int) else 0) + 1}
                 allocations["history"].append({"id": f"allocation-history-{uuid.uuid4().hex}", "registration_id": registration_id, "registration_reference": registration_reference, "old_number": previous.get("allocationNumber"), "new_number": number, "changed_by_user_id": auth.subject, "changed_by_user_name": None, "changed_at": now, **({"reason": reason.strip()} if isinstance(reason, str) else {})})
             save_allocations_state()
             updated = next(row for row in _allocation_views(dynamodb, organization_id=organization_id, event_id=event_id, compatibility=compatibility, allocations=allocations, event_date_epoch=event_date_epoch) if row["id"] == registration_id)
@@ -2220,6 +2233,7 @@ def _save_normalized_operation(
     state: dict[str, Any],
     expected_version: int,
     actor_id: str,
+    operation_version_guard: tuple[str, int] | None = None,
 ) -> int:
     return save_operation_snapshot(
         client,
@@ -2230,6 +2244,7 @@ def _save_normalized_operation(
         state=state,
         expected_version=expected_version,
         actor_id=actor_id,
+        operation_version_guard=operation_version_guard,
     )
 
 
@@ -2471,6 +2486,7 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
             "allocation_status": saved.get("status", "unassigned") if isinstance(saved, dict) else "unassigned",
             "allocation_assigned_at": saved.get("assignedAt") if isinstance(saved, dict) else None,
             "allocation_updated_at": saved.get("updatedAt") if isinstance(saved, dict) else None,
+            "allocation_version": saved.get("allocationVersion", 0) if isinstance(saved, dict) and isinstance(saved.get("allocationVersion", 0), int) else 0,
             "created_at": row.get("createdAt"),
         })
     return result

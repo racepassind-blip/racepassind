@@ -10,6 +10,7 @@ from backend.domain.errors import RegistrationUnavailable
 from backend.ticket_pdf import verify_ticket_token
 
 from .checkin_transaction import build_checkin_transaction
+from .event_operations_service import load_operation_version
 from .keys import (
     checkin_key,
     event_lookup_key,
@@ -119,6 +120,21 @@ def check_in_registration(
     registration_version = _number(registration, "version")
     event_version = _number(event, "version")
     registration_already_checked_in = _text_optional(registration, "checkInStatus") == "checked_in"
+    allocation_version: int | None = None
+    allocation_state_exists = False
+    operations_version = event.get("operationsStorageVersion")
+    if isinstance(operations_version, dict) and operations_version.get("N"):
+        try:
+            if int(operations_version["N"]) >= 2:
+                allocation_version, allocation_state_exists = load_operation_version(
+                    client,
+                    table_name=core_table_name,
+                    organization_id=org_id,
+                    event_id=event_id,
+                    kind="allocations",
+                )
+        except (TypeError, ValueError):
+            allocation_version = None
     try:
         client.transact_write_items(
             TransactItems=build_checkin_transaction(
@@ -135,6 +151,8 @@ def check_in_registration(
                 registration_version=registration_version,
                 now_epoch=now,
                 registration_already_checked_in=registration_already_checked_in,
+                allocation_version=allocation_version,
+                allocation_state_exists=allocation_state_exists,
             )
         )
     except Exception as error:

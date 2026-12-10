@@ -129,6 +129,10 @@ previous compatibility JSON shape remains a read fallback for older events; it
 is not the canonical writer for new events. If a future workload exceeds the
 bounded snapshot budget, move entries into per-group records or a versioned S3
 export before raising the limit. Never silently grow the event `META` item.
+Allocation and check-in transactions share the event-scoped allocation
+snapshot version, coordinating bib changes with atomic check-in updates.
+Start-list writes condition on that allocation snapshot version, and each
+allocation item has its own monotonic version for stale organizer-tab checks.
 
 ## Indexes and access patterns
 

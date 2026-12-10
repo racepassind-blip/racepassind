@@ -18,6 +18,7 @@ export interface AllocationRegistration {
   allocation_status: "unassigned" | "draft" | "published" | "withdrawn";
   allocation_assigned_at: string | null;
   allocation_updated_at: string | null;
+  allocation_version: number;
   created_at: string;
 }
 
@@ -97,6 +98,7 @@ export interface PublishResult {
 
 export interface EditNumberRequest {
   new_number: number;
+  expected_allocation_version?: number;
 }
 
 export interface AllocationHistoryEntry {
@@ -227,6 +229,9 @@ export function useBatchAllocate(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
     },
   });
 }
@@ -248,6 +253,7 @@ export function useAutoAssign(eventId: string) {
       queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
       queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
     },
   });
 }
@@ -268,6 +274,9 @@ export function usePublishAllocations(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
     },
   });
 }
@@ -291,6 +300,9 @@ export function useEditAllocation(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocations-history", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
     },
   });
 }
@@ -298,16 +310,19 @@ export function useEditAllocation(eventId: string) {
 export function useSetAllocationStatus(eventId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ registrationId, status, reason }: { registrationId: string; status: "unassigned" | "withdrawn"; reason?: string }) =>
+    mutationFn: ({ registrationId, status, reason, expectedAllocationVersion }: { registrationId: string; status: "unassigned" | "withdrawn"; reason?: string; expectedAllocationVersion?: number }) =>
       apiRequest<AllocationRegistration>(`/organizer/events/${eventId}/allocations/${registrationId}`, {
         method: "PATCH",
-        body: JSON.stringify({ status, reason }),
+        body: JSON.stringify({ status, reason, expected_allocation_version: expectedAllocationVersion }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["allocations", eventId] });
       queryClient.invalidateQueries({ queryKey: ["allocation-summary", eventId] });
       queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
       queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
     },
   });
 }
