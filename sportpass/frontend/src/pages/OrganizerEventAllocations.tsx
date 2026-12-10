@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import {
   Search, Filter, ArrowLeft, CalendarDays, User, MapPin, Settings, CheckCircle2, AlertCircle,
   Save, RefreshCw, Play, ListFilter, ListOrdered, Hash, MoreHorizontal, ArrowUp, ArrowDown, GripVertical, Copy, ExternalLink,
-  Download, Printer, WandSparkles, UserX,
+  Download, Printer, WandSparkles, UserX, CircleOff,
   ChevronLeft, ChevronRight
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -367,17 +367,24 @@ const OrganizerEventAllocations = () => {
       toast.error("Checked-in or completed participants cannot be withdrawn or cleared.");
       return;
     }
+    const hasNumber = allocation.allocation_number != null;
     const message = status === "withdrawn"
       ? `Mark ${allocation.participant_name} as a no-show? Their ${numberLabel.toLowerCase()} will be removed from the public list and kept out of automatic reassignment.`
-      : `Restore ${allocation.participant_name} to the unassigned list?`;
+      : hasNumber
+        ? `Unassign ${numberLabel.toLowerCase()} ${allocation.allocation_number} from ${allocation.participant_name}? The registration and ticket will stay active, but the number will be removed from the public list.`
+        : `Restore ${allocation.participant_name} to the unassigned list?`;
     if (!window.confirm(message)) return;
     try {
       await setAllocationStatus.mutateAsync({
         registrationId: allocation.id,
         status,
-        reason: status === "withdrawn" ? "Organizer marked participant as no-show" : "Organizer restored participant",
+        reason: status === "withdrawn"
+          ? "Organizer marked participant as no-show"
+          : hasNumber
+            ? `Organizer unassigned ${numberLabel.toLowerCase()}`
+            : "Organizer restored participant",
       });
-      toast.success(status === "withdrawn" ? "Participant marked as no-show." : "Participant restored.");
+      toast.success(status === "withdrawn" ? "Participant marked as no-show." : hasNumber ? `${numberLabel} unassigned.` : "Participant restored.");
       await Promise.all([refetchAllocations(), refetchReconciliation()]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update participant status");
@@ -747,7 +754,7 @@ const OrganizerEventAllocations = () => {
                     <TableHead>Category</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Registered</TableHead>
-                    <TableHead className="w-[100px] text-right">Actions</TableHead>
+                    <TableHead className="w-[240px] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -783,7 +790,7 @@ const OrganizerEventAllocations = () => {
                         {format(new Date(alloc.created_at), "dd MMM yyyy")}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-1">
                           <Button
                             variant="ghost"
                             size="sm"
@@ -796,6 +803,18 @@ const OrganizerEventAllocations = () => {
                           >
                             Edit
                           </Button>
+                          {alloc.allocation_status !== "withdrawn" && alloc.allocation_number != null && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-amber-700 hover:text-amber-800"
+                              title={`Unassign ${numberLabel.toLowerCase()}`}
+                              disabled={alloc.check_in_status === "checked_in" || alloc.check_in_status === "completed" || setAllocationStatus.isPending}
+                              onClick={() => void handleAllocationStatus(alloc, "unassigned")}
+                            >
+                              <CircleOff className="mr-1 h-4 w-4" /> Unassign
+                            </Button>
+                          )}
                           {alloc.allocation_status === "withdrawn" ? (
                             <Button variant="ghost" size="sm" onClick={() => void handleAllocationStatus(alloc, "unassigned")} disabled={setAllocationStatus.isPending}>
                               Restore

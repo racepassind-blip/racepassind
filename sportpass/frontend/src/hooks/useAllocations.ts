@@ -246,6 +246,8 @@ export function useAutoAssign(eventId: string) {
       queryClient.invalidateQueries({ queryKey: ["allocation-summary", eventId] });
       queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
       queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
     },
   });
 }
