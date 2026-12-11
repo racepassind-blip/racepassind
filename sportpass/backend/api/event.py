@@ -951,18 +951,30 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         for registration_id, item in allocations["items"].items()
                         if isinstance(item, dict) and item.get("status") != "withdrawn" and isinstance(item.get("allocationNumber"), int)
                     }
+                    retired_numbers = {
+                        item.get("retiredNumber")
+                        for item in allocations["items"].values()
+                        if isinstance(item, dict) and isinstance(item.get("retiredNumber"), int)
+                    }
                     for registration_id, number, _ in requested:
                         owner = existing_owners.get(number)
                         if owner is not None and owner != registration_id and owner not in requested_ids:
                             errors.append(f"allocation number {number} is already assigned")
+                        elif number in retired_numbers and owner != registration_id:
+                            errors.append(f"allocation number {number} is reserved from reuse")
                     # A batch is one user action: do not partially apply it.
                     if errors:
                         valid_requested = []
                 valid_requested_ids = {registration_id for registration_id, _, _ in valid_requested}
                 used = {
-                    item["allocationNumber"]
+                    number
                     for registration_id, item in allocations["items"].items()
-                    if registration_id not in valid_requested_ids and isinstance(item, dict) and isinstance(item.get("allocationNumber"), int) and item.get("status") != "withdrawn"
+                    if registration_id not in valid_requested_ids and isinstance(item, dict)
+                    for number in (
+                        ([item.get("allocationNumber")] if item.get("status") != "withdrawn" else [])
+                        + [item.get("retiredNumber")]
+                    )
+                    if isinstance(number, int)
                 }
                 if valid_requested and any(number in used for _, number, _ in valid_requested):
                     errors.append("one or more allocation numbers are already assigned")
@@ -2556,6 +2568,7 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
         saved = allocations["items"].get(row["registrationId"], {})
         saved_status = saved.get("status", "unassigned") if isinstance(saved, dict) else "unassigned"
         saved_number = saved.get("allocationNumber") if isinstance(saved, dict) else None
+        retired_number = saved.get("retiredNumber") if isinstance(saved, dict) and isinstance(saved.get("retiredNumber"), int) else None
         # Treat a stale number on an unassigned/withdrawn record as cleared at
         # the read boundary. This keeps organizer/public exports consistent
         # while older compatibility records are being repaired.
@@ -2577,6 +2590,7 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
             "gender": row.get("gender"),
             "age": row.get("age"),
             "allocation_number": allocation_number,
+            "allocation_retired_number": retired_number,
             "allocation_status": allocation_status,
             "allocation_assigned_at": saved.get("assignedAt") if isinstance(saved, dict) else None,
             "allocation_updated_at": saved.get("updatedAt") if isinstance(saved, dict) else None,

@@ -146,10 +146,11 @@ def test_allocation_views_hide_stale_numbers_from_unassigned_records(monkeypatch
         organization_id="org-1",
         event_id="event-1",
         compatibility={},
-        allocations={"items": {"registration-1": {"allocationNumber": 12, "status": "unassigned"}}},
+        allocations={"items": {"registration-1": {"allocationNumber": 12, "retiredNumber": 11, "status": "unassigned"}}},
     )
 
     assert rows[0]["allocation_number"] is None
+    assert rows[0]["allocation_retired_number"] == 11
     assert rows[0]["allocation_status"] == "unassigned"
 
 
@@ -192,6 +193,43 @@ def test_bulk_unassign_clears_selected_numbers_atomically(monkeypatch):
     assert state["items"]["registration-1"]["allocationNumber"] is None
     assert state["items"]["registration-2"]["allocationNumber"] is None
     assert [entry["old_number"] for entry in state["history"]] == [12, 13]
+
+
+def test_manual_batch_does_not_reuse_a_retired_no_show_number(monkeypatch):
+    import types
+
+    state = {
+        "items": {
+            "registration-withdrawn": {"allocationNumber": None, "retiredNumber": 1, "status": "withdrawn"},
+        },
+        "history": [],
+        "plan": None,
+    }
+    raw_rows = [
+        {"registrationId": "registration-new", "participantName": "Tom", "status": "confirmed", "checkInStatus": "not_checked_in", "registrationReference": "SP-NEW1-TEST", "createdAt": "2026-01-01T00:00:00+00:00"},
+    ]
+    monkeypatch.setattr(event_api, "_authenticated", lambda event: types.SimpleNamespace(subject="organizer-1", roles={"organizer"}))
+    monkeypatch.setattr(event_api, "_organizer_event_context", lambda *args, **kwargs: ("org-1", {}))
+    monkeypatch.setattr(event_api, "_compatibility_from_item", lambda item: {})
+    monkeypatch.setattr(event_api, "_normalized_operations_enabled", lambda item: False)
+    monkeypatch.setattr(event_api, "_allocation_state", lambda compatibility: state)
+    monkeypatch.setattr(event_api, "_race_registration_rows", lambda *args, **kwargs: raw_rows)
+    monkeypatch.setattr(event_api, "_patch_event_compatibility", lambda *args, **kwargs: None)
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda *args, **kwargs: object()))
+
+    response = event_api.handler({
+        "routeKey": "POST /organizer/events/{eventId}/allocations/batch",
+        "pathParameters": {"eventId": "event-1"},
+        "body": json.dumps({"assignments": [{"registration_id": "registration-new", "allocation_number": 1}]}),
+        "requestContext": {"requestId": "request-1"},
+    }, object())
+
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["assigned"] == 0
+    assert body["skipped"] == 1
+    assert body["errors"] == ["allocation number 1 is reserved from reuse"]
+    assert "registration-new" not in state["items"]
 
 
 def test_organizer_addon_guidance_route_is_normalized_and_truthful():

@@ -15,6 +15,7 @@ export interface AllocationRegistration {
   gender: string | null;
   age: number | null;
   allocation_number: number | null;
+  allocation_retired_number?: number | null;
   allocation_status: "unassigned" | "draft" | "published" | "withdrawn";
   allocation_assigned_at: string | null;
   allocation_updated_at: string | null;
@@ -242,6 +243,7 @@ export function useBatchAllocate(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
       queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
@@ -314,6 +316,7 @@ export function usePublishAllocations(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
       queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
@@ -337,6 +340,7 @@ export function useEditAllocation(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
       queryClient.invalidateQueries({
         queryKey: ["allocations-history", eventId],
       });

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import {
   Search, Filter, ArrowLeft, CalendarDays, User, MapPin, Settings, CheckCircle2, AlertCircle,
   Save, RefreshCw, Play, ListFilter, ListOrdered, Hash, MoreHorizontal, ArrowUp, ArrowDown, GripVertical, Copy, ExternalLink,
-  Download, Printer, WandSparkles, UserX, CircleOff,
+  Download, Printer, WandSparkles, UserX, CircleOff, LoaderCircle,
   ChevronLeft, ChevronRight
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -75,6 +75,26 @@ function hasVisibleAllocationNumber(allocation: AllocationRegistration): boolean
     && allocation.allocation_number != null;
 }
 
+/** Return the first unreserved numbers in a range for the organizer preview. */
+export function getAvailableAllocationNumbers(
+  rows: AllocationRegistration[],
+  start: number,
+  end: number,
+  limit = Number.POSITIVE_INFINITY,
+): number[] {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || limit <= 0) return [];
+  const reserved = new Set<number>();
+  for (const row of rows) {
+    if (hasVisibleAllocationNumber(row)) reserved.add(row.allocation_number as number);
+    if (Number.isInteger(row.allocation_retired_number)) reserved.add(row.allocation_retired_number as number);
+  }
+  const available: number[] = [];
+  for (let number = start; number <= end && available.length < limit; number += 1) {
+    if (!reserved.has(number)) available.push(number);
+  }
+  return available;
+}
+
 const allocationSortLabels: Record<AllocationSort, string> = {
   bib: "Bib number (low to high)",
   participant: "Participant name (A–Z)",
@@ -125,14 +145,44 @@ export function buildAllocationPrintDocument(rows: AllocationRegistration[], eve
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(eventName)} · ${escapeHtml(numberLabel)} list</title><style>body{font-family:Arial,sans-serif;color:#172033;padding:28px}header{border-bottom:3px solid #f37928;padding-bottom:16px}h1{margin:0 0 6px;font-size:24px}h2{margin:0 0 6px;font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#f37928}p{color:#5d6678;margin:4px 0}.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}.meta strong{display:block;color:#172033;font-size:13px;margin-top:3px}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d8dce5;padding:9px;text-align:left}th{background:#f3f5f8}.footer{border-top:1px solid #d8dce5;color:#7a8495;font-size:11px;margin-top:28px;padding-top:10px;text-align:center}@media print{body{padding:0}.footer{position:fixed;bottom:0;left:0;right:0}}</style></head><body><header><h2>SportPass India</h2><h1>${escapeHtml(eventName)}</h1><p>${escapeHtml(numberLabel)} allocation list · ${printableRows.length} assigned participants</p><div class="meta"><div>Event date<strong>${escapeHtml(metadata.eventDate || "Not provided")}</strong></div><div>Location<strong>${escapeHtml(metadata.location || "Not provided")}</strong></div><div>Prepared for<strong>Event operations</strong></div></div></header><table><thead><tr><th>${escapeHtml(numberLabel)}</th><th>Participant</th><th>Category</th><th>Registration reference</th></tr></thead><tbody>${body}</tbody></table><div class="footer">SportPass India · Bib allocation list</div><script>window.onload=()=>window.print();</script></body></html>`;
 }
 
+function AllocationLoadingState() {
+  return (
+    <div role="status" aria-live="polite" className="flex min-h-[calc(100vh-9rem)] items-center justify-center px-4 py-12 sm:px-6">
+      <Card className="relative w-full max-w-xl overflow-hidden border-primary/20 bg-card shadow-lg shadow-primary/5">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -right-24 -top-28 h-64 w-64 rounded-full bg-primary/10 blur-3xl" />
+          <div className="absolute -bottom-32 -left-20 h-72 w-72 rounded-full bg-orange-200/25 blur-3xl dark:bg-orange-950/20" />
+        </div>
+        <CardContent className="relative flex min-h-[380px] flex-col items-center justify-center px-6 py-16 text-center sm:min-h-[440px] sm:px-12">
+          <div className="relative mb-7 flex h-20 w-20 items-center justify-center">
+            <div aria-hidden="true" className="absolute inset-0 animate-ping rounded-full bg-primary/10" />
+            <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
+              <LoaderCircle className="h-8 w-8 animate-spin" aria-hidden="true" />
+            </div>
+          </div>
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-primary">SportPass India</p>
+          <h1 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">Preparing your bib workspace</h1>
+          <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground sm:text-base">
+            Loading event details, participants, and allocation status…
+          </p>
+          <div className="mt-8 inline-flex items-center gap-2 rounded-full border bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
+            <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+            Getting everything ready
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 const OrganizerEventAllocations = () => {
   const navigate = useNavigate();
   const { eventId } = useParams();
   const queryClient = useQueryClient();
 
-  const { data: dashboard, locked } = useFreeEventLock(eventId);
-  const { data: allocations = [], isLoading: isLoadingAllocations, refetch: refetchAllocations } = useAllocations(eventId || "");
-  const { data: reconciliation, isLoading: isLoadingReconciliation, refetch: refetchReconciliation } = useAllocationReconciliation(eventId || "");
+  const { data: dashboard, locked, isError: isDashboardError, refetch: refetchDashboard } = useFreeEventLock(eventId);
+  const { data: allocations = [], isLoading: isLoadingAllocations, isError: isAllocationsError, refetch: refetchAllocations } = useAllocations(eventId || "");
+  const { data: reconciliation, isLoading: isLoadingReconciliation, isError: isReconciliationError, refetch: refetchReconciliation } = useAllocationReconciliation(eventId || "");
   const { data: sportConfig } = useAllocationConfig(eventId || "");
 
   const batchAllocate = useBatchAllocate(eventId || "");
@@ -177,7 +227,7 @@ const OrganizerEventAllocations = () => {
   const filteredAllocations = useMemo(() => {
     return allocations.filter((alloc) => {
       const matchesSearch = alloc.participant_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (alloc.allocation_number?.toString() || "").includes(searchTerm);
+        (hasVisibleAllocationNumber(alloc) ? alloc.allocation_number?.toString() || "" : "").includes(searchTerm);
       const matchesStatus = filterStatus === "all" || alloc.allocation_status === filterStatus;
       const matchesCategory = filterCategory === "all" || alloc.category_name === filterCategory;
       return matchesSearch && matchesStatus && matchesCategory;
@@ -243,8 +293,23 @@ const OrganizerEventAllocations = () => {
     return ordered;
   }, [batchEligible, previewOrder]);
 
-  const rangeIsValid = Number.isFinite(rangeStart) && Number.isFinite(rangeEnd) && rangeStart >= 1 && rangeEnd >= rangeStart;
-  const rangeCapacity = rangeIsValid ? rangeEnd - rangeStart + 1 : 0;
+  const rangeIsValid = Number.isInteger(rangeStart) && Number.isInteger(rangeEnd) && rangeStart >= 1 && rangeEnd >= rangeStart;
+  const usedNumbersInRange = rangeIsValid
+    ? new Set(
+      allocations
+        .flatMap((allocation) => {
+          const numbers: number[] = [];
+          if (hasVisibleAllocationNumber(allocation)) numbers.push(allocation.allocation_number as number);
+          if (Number.isInteger(allocation.allocation_retired_number)) numbers.push(allocation.allocation_retired_number as number);
+          return numbers.filter((number) => number >= rangeStart && number <= rangeEnd);
+        }),
+    ).size
+    : 0;
+  const rangeCapacity = rangeIsValid ? Math.max(0, rangeEnd - rangeStart + 1 - usedNumbersInRange) : 0;
+  const availablePreviewNumbers = useMemo(
+    () => getAvailableAllocationNumbers(allocations, rangeStart, rangeEnd, batchEligible.length),
+    [allocations, batchEligible.length, rangeStart, rangeEnd],
+  );
   const rangeInsufficient = !rangeIsValid || orderedPreview.length > rangeCapacity;
   const previewOrderChanged = orderedPreview.some((allocation, index) => allocation.id !== batchEligible[index]?.id);
 
@@ -263,7 +328,12 @@ const OrganizerEventAllocations = () => {
 
   const fitRangeToPreview = () => {
     const participantCount = Math.max(orderedPreview.length, batchEligible.length);
-    setRangeEnd(Math.max(rangeStart, rangeStart + participantCount - 1));
+    if (!Number.isInteger(rangeStart) || rangeStart < 1 || participantCount === 0) return;
+    let candidateEnd = Math.max(rangeStart, rangeStart + participantCount - 1);
+    while (candidateEnd < Number.MAX_SAFE_INTEGER && getAvailableAllocationNumbers(allocations, rangeStart, candidateEnd, participantCount).length < participantCount) {
+      candidateEnd += 1;
+    }
+    setRangeEnd(candidateEnd);
   };
 
   const resetPreviewOrder = () => {
@@ -314,6 +384,10 @@ const OrganizerEventAllocations = () => {
     setDragOverPreviewId(null);
   };
 
+  const refreshAllocationViews = async () => {
+    await Promise.all([refetchAllocations(), refetchReconciliation()]);
+  };
+
   const handleBatchAllocate = async () => {
     if (!eventId) return;
     if (!rangeIsValid) {
@@ -321,24 +395,30 @@ const OrganizerEventAllocations = () => {
       return;
     }
     if (rangeInsufficient) {
-      toast.error(`Range ${rangeStart}-${rangeEnd} only fits ${rangeCapacity} numbers, but ${orderedPreview.length} participants are selected`);
+      toast.error(`Only ${rangeCapacity} unused numbers are available in ${rangeStart}-${rangeEnd}, but ${orderedPreview.length} participants are selected`);
       return;
     }
-    // Build explicit assignments: sequential numbers from rangeStart following
-    // the (possibly reordered) preview order.
+    if (availablePreviewNumbers.length < orderedPreview.length) {
+      toast.error("The selected range changed. Review the available numbers and try again.");
+      return;
+    }
+    // Build explicit assignments from the first available numbers in the range,
+    // following the (possibly reordered) preview order.
     const assignments = orderedPreview.map((alloc, idx) => ({
       registration_id: alloc.id,
-      allocation_number: rangeStart + idx,
+      allocation_number: availablePreviewNumbers[idx],
     }));
     try {
       const result = await batchAllocate.mutateAsync({ assignments });
       if (result.skipped > 0) {
-        toast.warning(`${result.assigned} assigned, ${result.skipped} skipped. ${result.errors[0] ?? ""}`);
+        toast.warning(`The allocation changed while you were reviewing it. ${result.skipped} participant${result.skipped === 1 ? "" : "s"} still need a number. Review the updated available numbers.`);
+        await refreshAllocationViews();
+        return;
       } else {
         toast.success(`${result.assigned} ${numberLabel.toLowerCase()}s allocated`);
       }
       setShowPreviewDialog(false);
-      refetchAllocations();
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to allocate numbers");
     }
@@ -361,7 +441,7 @@ const OrganizerEventAllocations = () => {
       const actionableSkipped = result.skipped.filter((item) => item.reason !== "already_assigned").length;
       if (actionableSkipped > 0) toast.message(`${actionableSkipped} participant${actionableSkipped === 1 ? "" : "s"} still need attention.`);
       setShowAutoAssignDialog(false);
-      await Promise.all([refetchAllocations(), refetchReconciliation()]);
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to auto-assign numbers");
     }
@@ -397,7 +477,7 @@ const OrganizerEventAllocations = () => {
       toast.error("Checked-in or completed participants cannot be withdrawn or cleared.");
       return;
     }
-    const hasNumber = allocation.allocation_number != null;
+    const hasNumber = hasVisibleAllocationNumber(allocation);
     const message = status === "withdrawn"
       ? `Mark ${allocation.participant_name} as a no-show? Their ${numberLabel.toLowerCase()} will be removed from the public list and kept out of automatic reassignment.`
       : hasNumber
@@ -416,7 +496,7 @@ const OrganizerEventAllocations = () => {
             : "Organizer restored participant",
       });
       toast.success(status === "withdrawn" ? "Participant marked as no-show." : hasNumber ? `${numberLabel} unassigned.` : "Participant restored.");
-      await Promise.all([refetchAllocations(), refetchReconciliation()]);
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update participant status");
     }
@@ -459,7 +539,7 @@ const OrganizerEventAllocations = () => {
       });
       setSelectedAllocationIds(new Set());
       toast.success(`${selected.length} ${numberLabel.toLowerCase()}${selected.length === 1 ? "" : "s"} unassigned.`);
-      await Promise.all([refetchAllocations(), refetchReconciliation()]);
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not unassign participants");
     }
@@ -483,7 +563,7 @@ const OrganizerEventAllocations = () => {
       await publishAllocations.mutateAsync({ notify_participants: false });
       toast.success("Allocations published");
       setShowPublishDialog(false);
-      refetchAllocations();
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to publish allocations");
     }
@@ -501,7 +581,7 @@ const OrganizerEventAllocations = () => {
       setShowEditDialog(false);
       setEditingRegistration(null);
       setNewNumber("");
-      refetchAllocations();
+      await refreshAllocationViews();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to update allocation");
     }
@@ -539,14 +619,67 @@ const OrganizerEventAllocations = () => {
         </OrganizerDashboardLayout>
       );
     }
-    return <OrganizerDashboardLayout eventId={eventId}><div>Loading...</div></OrganizerDashboardLayout>;
+    if (isDashboardError) {
+      return (
+        <OrganizerDashboardLayout eventId={eventId}>
+          <div className="flex min-h-[calc(100vh-9rem)] items-center justify-center px-4 py-12 sm:px-6">
+            <Card className="w-full max-w-md">
+              <CardContent className="flex flex-col items-center p-8 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
+                  <AlertCircle className="h-7 w-7" aria-hidden="true" />
+                </div>
+                <h1 className="mt-5 text-xl font-bold tracking-tight">Couldn’t load this event</h1>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">The allocation workspace couldn’t be opened. Try again or return to your events.</p>
+                <div className="mt-6 flex flex-wrap justify-center gap-3">
+                  <Button onClick={() => void refetchDashboard()} variant="default">Try again</Button>
+                  <Button onClick={() => navigate("/organizer")} variant="outline">Back to events</Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </OrganizerDashboardLayout>
+      );
+    }
+    return <OrganizerDashboardLayout eventId={eventId}><AllocationLoadingState /></OrganizerDashboardLayout>;
   }
 
   if (!event.operationalFeatures?.bibNumbersEnabled) {
     return <OrganizerDashboardLayout eventId={eventId}><EventFeatureDisabled eventId={eventId!} feature="bibNumbersEnabled" operationalFeatures={event.operationalFeatures} /></OrganizerDashboardLayout>;
   }
 
+  if (isAllocationsError) {
+    return (
+      <OrganizerDashboardLayout eventId={eventId}>
+        <div className="flex min-h-[calc(100vh-9rem)] items-center justify-center px-4 py-12 sm:px-6">
+          <Card className="w-full max-w-md">
+            <CardContent className="flex flex-col items-center p-8 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
+                <AlertCircle className="h-7 w-7" aria-hidden="true" />
+              </div>
+              <h1 className="mt-5 text-xl font-bold tracking-tight">Couldn’t load participants</h1>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">The allocation list could not be loaded, so no changes are shown. Try again before assigning numbers.</p>
+              <Button className="mt-6" onClick={() => void refetchAllocations()}>Retry participant list</Button>
+            </CardContent>
+          </Card>
+        </div>
+      </OrganizerDashboardLayout>
+    );
+  }
+
   const categories = Array.from(new Set(allocations.map(a => a.category_name).filter(Boolean) as string[]));
+  const draftCount = allocations.filter((allocation) => allocation.allocation_status === "draft").length;
+  const unassignedCount = allocations.filter((allocation) => allocation.allocation_status === "unassigned").length;
+  const publishedCount = allocations.filter((allocation) => allocation.allocation_status === "published").length;
+  const canPublishDrafts = draftCount > 0 && reconciliation?.ready_for_publish === true;
+  const publishDisabledReason = isReconciliationError
+    ? "Retry the assignment health check before publishing"
+    : draftCount === 0
+      ? `Assign ${numberLabel.toLowerCase()}s to create a draft`
+      : !reconciliation?.ready_for_publish
+        ? "Assign every active participant and resolve conflicts before publishing"
+        : "Publish the current bib plan";
+  const editingAllocation = allocations.find((allocation) => allocation.id === editingRegistration);
+  const editingAllocationNeedsNumber = editingAllocation?.allocation_status === "unassigned" || editingAllocation?.allocation_number == null;
 
   return (
     <OrganizerDashboardLayout eventId={eventId}>
@@ -564,7 +697,7 @@ const OrganizerEventAllocations = () => {
             <Button variant="outline" onClick={() => void handleDownloadCsv()} disabled={isLoadingAllocations || allocations.length === 0}>
               <Download className="h-4 w-4" /> Export CSV (Excel-compatible)
             </Button>
-            <Button variant="outline" onClick={handlePrintList} disabled={allocations.every((allocation) => allocation.allocation_number == null || allocation.allocation_status === "withdrawn")}>
+            <Button variant="outline" onClick={handlePrintList} disabled={allocations.every((allocation) => !hasVisibleAllocationNumber(allocation))}>
               <Printer className="h-4 w-4" /> Print / Save PDF
             </Button>
             <Button
@@ -578,10 +711,10 @@ const OrganizerEventAllocations = () => {
             <Button
               variant="outline"
               onClick={() => setShowPublishDialog(true)}
-              disabled={allocations.filter(a => a.allocation_status === "draft").length === 0 || !reconciliation?.ready_for_publish}
-              title={!reconciliation?.ready_for_publish ? "Assign every active participant and resolve conflicts before publishing" : "Publish the current bib plan"}
+              disabled={!canPublishDrafts || publishAllocations.isPending}
+              title={publishDisabledReason}
             >
-              <Play className="h-4 w-4" /> Publish All Draft
+              <Play className="h-4 w-4" /> Publish drafts{draftCount > 0 ? ` (${draftCount})` : ""}
             </Button>
           </div>}
         />
@@ -603,7 +736,7 @@ const OrganizerEventAllocations = () => {
             <CardHeader className="pb-3">
               <CardDescription>Unassigned</CardDescription>
               <CardTitle className="text-2xl text-muted-foreground">
-                {allocations.filter(a => a.allocation_status === "unassigned").length}
+                {unassignedCount}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -616,7 +749,7 @@ const OrganizerEventAllocations = () => {
             <CardHeader className="pb-3">
               <CardDescription>Published</CardDescription>
               <CardTitle className="text-2xl text-primary">
-                {allocations.filter(a => a.allocation_status === "published").length}
+                {publishedCount}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -638,16 +771,22 @@ const OrganizerEventAllocations = () => {
           </Card>
         </div>
 
-        <Alert className={reconciliation?.ready_for_publish ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60"}>
+        <Alert className={isReconciliationError ? "border-destructive/30 bg-destructive/5" : reconciliation?.ready_for_publish ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60"}>
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>{reconciliation?.ready_for_publish ? "Bib plan is ready to publish" : "Reconcile before publishing"}</AlertTitle>
+          <AlertTitle>
+            {isReconciliationError ? "Couldn’t check assignment health" : isLoadingReconciliation ? "Checking assignment health…" : reconciliation?.ready_for_publish ? "Bib plan is ready to publish" : "Reconcile before publishing"}
+          </AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>
-              {reconciliation ? `${reconciliation.counts.assigned} assigned · ${reconciliation.counts.unassigned} unassigned · ${reconciliation.counts.withdrawn} withdrawn` : "Checking assignment health…"}
-              {reconciliation && reconciliation.counts.duplicate_numbers + reconciliation.counts.out_of_range > 0 ? " · Resolve number conflicts before publishing." : ""}
+              {isReconciliationError
+                ? "We couldn’t verify the latest assignment state. Retry before publishing."
+                : reconciliation
+                  ? `${reconciliation.counts.assigned} assigned · ${reconciliation.counts.unassigned} unassigned · ${reconciliation.counts.withdrawn} withdrawn`
+                  : "Checking assignment health…"}
+              {!isReconciliationError && reconciliation && reconciliation.counts.duplicate_numbers + reconciliation.counts.out_of_range > 0 ? " · Resolve number conflicts before publishing." : ""}
             </span>
-            <Button variant="outline" size="sm" onClick={() => void refetchReconciliation()} disabled={isLoadingReconciliation}>
-              <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+            <Button variant="outline" size="sm" onClick={() => void refreshAllocationViews()} disabled={isLoadingAllocations || isLoadingReconciliation}>
+              <RefreshCw className="mr-2 h-4 w-4" /> {isReconciliationError ? "Retry" : "Refresh"}
             </Button>
           </AlertDescription>
         </Alert>
@@ -765,9 +904,9 @@ const OrganizerEventAllocations = () => {
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className={rangeInsufficient ? "text-destructive" : "text-muted-foreground"}>
-                    {rangeIsValid ? `${rangeCapacity} numbers available for ${batchEligible.length} unassigned participants` : "Enter a valid range to continue"}
+                    {rangeIsValid ? `${rangeCapacity} unused number${rangeCapacity === 1 ? "" : "s"} available for ${batchEligible.length} unassigned participant${batchEligible.length === 1 ? "" : "s"}` : "Enter a valid whole-number range to continue"}
                   </span>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={fitRangeToPreview} disabled={batchEligible.length === 0 || !rangeIsValid && rangeStart < 1}>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={fitRangeToPreview} disabled={batchEligible.length === 0 || !Number.isInteger(rangeStart) || rangeStart < 1}>
                     Fit range to participants
                   </Button>
                 </div>
@@ -903,16 +1042,16 @@ const OrganizerEventAllocations = () => {
                           <Button
                             variant="ghost"
                             size="sm"
-                            disabled={alloc.check_in_status === "checked_in" || alloc.check_in_status === "completed"}
+                            disabled={alloc.allocation_status === "withdrawn" || alloc.check_in_status === "checked_in" || alloc.check_in_status === "completed"}
                             onClick={() => {
                               setEditingRegistration(alloc.id);
-                              setNewNumber(alloc.allocation_number || "");
+                              setNewNumber(alloc.allocation_status === "unassigned" ? "" : alloc.allocation_number || "");
                               setShowEditDialog(true);
                             }}
                           >
-                            Edit
+                            {alloc.allocation_status === "unassigned" || alloc.allocation_number == null ? "Assign" : "Edit"}
                           </Button>
-                          {alloc.allocation_status !== "withdrawn" && alloc.allocation_number != null && (
+                          {hasVisibleAllocationNumber(alloc) && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -974,8 +1113,8 @@ const OrganizerEventAllocations = () => {
             <DialogTitle>Batch Allocation Preview</DialogTitle>
             <DialogDescription>
               {orderedPreview.length} participant{orderedPreview.length === 1 ? "" : "s"}
-              {filterCategory !== "all" && ` in "${filterCategory}"`} will get {numberLabel.toLowerCase()}s
-              {" "}from range <span className="font-mono font-semibold">{rangeStart}</span> onwards.
+              {filterCategory !== "all" && ` in "${filterCategory}"`} will get the next available {numberLabel.toLowerCase()}s
+              {" "}in range <span className="font-mono font-semibold">{rangeStart}–{rangeEnd}</span>. Existing assignments are skipped automatically.
               Drag the grip to reorder rows, or use the arrow buttons to change who gets which number.
             </DialogDescription>
           </DialogHeader>
@@ -991,7 +1130,7 @@ const OrganizerEventAllocations = () => {
             <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                The range {rangeStart}–{rangeEnd} only fits {rangeCapacity} number{rangeCapacity === 1 ? "" : "s"},
+                The range {rangeStart}–{rangeEnd} has only {rangeCapacity} unused number{rangeCapacity === 1 ? "" : "s"},
                 but {orderedPreview.length} participants are selected. Widen the range or reduce the batch.
               </span>
             </div>
@@ -1010,8 +1149,8 @@ const OrganizerEventAllocations = () => {
               </TableHeader>
               <TableBody>
                 {orderedPreview.map((alloc, idx) => {
-                  const assignedNumber = rangeStart + idx;
-                  const overCapacity = assignedNumber > rangeEnd;
+                  const assignedNumber = availablePreviewNumbers[idx];
+                  const overCapacity = assignedNumber == null;
                   return (
                     <TableRow
                       key={alloc.id}
@@ -1031,7 +1170,7 @@ const OrganizerEventAllocations = () => {
                         </div>
                       </TableCell>
                       <TableCell className="text-sm">{alloc.category_name || "Uncategorized"}</TableCell>
-                      <TableCell className={`font-mono font-semibold ${overCapacity ? "text-destructive" : ""}`}>{assignedNumber}</TableCell>
+                      <TableCell className={`font-mono font-semibold ${overCapacity ? "text-destructive" : ""}`}>{assignedNumber ?? "No number available"}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
                           <button
@@ -1125,14 +1264,19 @@ const OrganizerEventAllocations = () => {
           <div className="rounded-lg border p-4">
             <div className="space-y-2">
               <p className="text-sm">
-                <strong>{allocations.filter(a => a.allocation_status === "draft").length}</strong> allocations in draft status
+                <strong>{draftCount}</strong> allocations in draft status
               </p>
               <p className="text-sm">
-                <strong>{allocations.filter(a => a.allocation_status === "published").length}</strong> already published
+                <strong>{publishedCount}</strong> already published
               </p>
             </div>
           </div>
-          {!reconciliation?.ready_for_publish && (
+          {isReconciliationError ? (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>We couldn’t verify the latest assignment state. Retry the health check before publishing.</AlertDescription>
+            </Alert>
+          ) : !isLoadingReconciliation && !reconciliation?.ready_for_publish && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>Publishing is unavailable until every active participant has a unique, in-range number. Resolve the reconciliation warnings first.</AlertDescription>
@@ -1143,8 +1287,8 @@ const OrganizerEventAllocations = () => {
           </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPublishDialog(false)}>Cancel</Button>
-            <Button onClick={handlePublish} disabled={publishAllocations.isPending}>
-              {publishAllocations.isPending ? "Publishing..." : "Publish All Draft"}
+            <Button onClick={handlePublish} disabled={publishAllocations.isPending || !canPublishDrafts}>
+              {publishAllocations.isPending ? "Publishing..." : `Publish drafts${draftCount > 0 ? ` (${draftCount})` : ""}`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1154,15 +1298,15 @@ const OrganizerEventAllocations = () => {
       <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit {numberLabel}</DialogTitle>
+            <DialogTitle>{editingAllocationNeedsNumber ? "Assign" : "Edit"} {numberLabel}</DialogTitle>
             <DialogDescription>
-              Update the {numberLabel.toLowerCase()} for this participant
+              {editingAllocationNeedsNumber ? "Give this participant a number before publishing." : `Update the ${numberLabel.toLowerCase()} for this participant.`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="rounded-lg border p-4">
-              <p className="text-sm font-medium">{allocations.find(a => a.id === editingRegistration)?.participant_name}</p>
-              <p className="text-xs text-muted-foreground">{allocations.find(a => a.id === editingRegistration)?.category_name}</p>
+              <p className="text-sm font-medium">{editingAllocation?.participant_name}</p>
+              <p className="text-xs text-muted-foreground">{editingAllocation?.category_name}</p>
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">New {numberLabel}</label>
@@ -1177,7 +1321,7 @@ const OrganizerEventAllocations = () => {
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowEditDialog(false)}>Cancel</Button>
             <Button onClick={handleEditAllocation} disabled={editAllocation.isPending || !newNumber}>
-              {editAllocation.isPending ? "Saving..." : "Save Changes"}
+              {editAllocation.isPending ? "Saving..." : editingAllocationNeedsNumber ? "Assign number" : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>

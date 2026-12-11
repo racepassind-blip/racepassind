@@ -1,4 +1,4 @@
-import { buildAllocationPrintDocument, isAllocationSelectable, sortAllocations } from "@/pages/OrganizerEventAllocations";
+import { buildAllocationPrintDocument, getAvailableAllocationNumbers, isAllocationSelectable, sortAllocations } from "@/pages/OrganizerEventAllocations";
 import type { AllocationRegistration } from "@/hooks/useAllocations";
 
 const row = (id: string, number: number | null, status: AllocationRegistration["allocation_status"] = "published"): AllocationRegistration => ({
@@ -81,5 +81,17 @@ describe("bib allocation sorting", () => {
     expect(isAllocationSelectable(row("Assigned", 1))).toBe(true);
     expect(isAllocationSelectable(row("Cleared", 1, "unassigned"))).toBe(false);
     expect(isAllocationSelectable({ ...row("Checked in", 2), check_in_status: "checked_in" })).toBe(false);
+  });
+
+  it("skips numbers already assigned when building a manual batch", () => {
+    const rows = [
+      row("Cyclofreak", 1, "draft"),
+      row("Tom", null, "unassigned"),
+      row("Asha", 3, "published"),
+      { ...row("No-show", null, "withdrawn"), allocation_retired_number: 4 },
+    ];
+
+    expect(getAvailableAllocationNumbers(rows, 1, 5, 3)).toEqual([2, 5]);
+    expect(getAvailableAllocationNumbers(rows, 1, 1, 1)).toEqual([]);
   });
 });
