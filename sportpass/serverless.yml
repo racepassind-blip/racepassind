@@ -633,6 +633,11 @@ functions:
             name: sportpassJwt
       - httpApi:
           method: POST
+          path: /organizer/events/{eventId}/allocations/unassign
+          authorizer:
+            name: sportpassJwt
+      - httpApi:
+          method: POST
           path: /organizer/events/{eventId}/allocations/auto-assign
           authorizer:
             name: sportpassJwt
