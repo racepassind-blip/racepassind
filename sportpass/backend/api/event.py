@@ -800,6 +800,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             "GET /organizer/events/{eventId}/allocations/reconciliation",
             "GET /organizer/events/{eventId}/allocations.csv",
             "POST /organizer/events/{eventId}/allocations/batch",
+            "POST /organizer/events/{eventId}/allocations/unassign",
+            "POST /organizer/events/{eventId}/allocations/bulk-unassign",
             "POST /organizer/events/{eventId}/allocations/auto-assign",
             "POST /organizer/events/{eventId}/allocations/publish",
             "PATCH /organizer/events/{eventId}/allocations/{registrationId}",
@@ -987,6 +989,85 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 if assigned:
                     save_allocations_state()
                 return _response(200, {"total_processed": len(assignments), "assigned": assigned, "skipped": skipped, "errors": errors}, request_id)
+            if route in {
+                "POST /organizer/events/{eventId}/allocations/unassign",
+                "POST /organizer/events/{eventId}/allocations/bulk-unassign",
+            }:
+                body = _json_body(event)
+                raw_registration_ids = body.get("registration_ids", body.get("registrationIds"))
+                if (
+                    not isinstance(raw_registration_ids, list)
+                    or not raw_registration_ids
+                    or len(raw_registration_ids) > 1000
+                    or any(not isinstance(registration_id, str) or not registration_id.strip() for registration_id in raw_registration_ids)
+                ):
+                    raise ValueError("registration_ids must contain between 1 and 1000 registration ids")
+                registration_ids = [registration_id.strip() for registration_id in raw_registration_ids]
+                if len(set(registration_ids)) != len(registration_ids):
+                    raise ValueError("registration_ids must not contain duplicates")
+                expected_versions = body.get("expected_allocation_versions", body.get("expectedAllocationVersions"))
+                if expected_versions is not None and not isinstance(expected_versions, dict):
+                    raise ValueError("expected_allocation_versions must be an object")
+                reason = body.get("reason")
+                if reason is not None and (not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 240):
+                    raise ValueError("reason must be between 3 and 240 characters")
+                reason_text = reason.strip() if isinstance(reason, str) else "Organizer bulk unassigned bibs"
+
+                by_id = {row["id"]: row for row in rows}
+                missing = [registration_id for registration_id in registration_ids if registration_id not in by_id]
+                if missing:
+                    raise EventUnavailable("one or more registrations are not available")
+
+                now = _iso_timestamp(int(__import__("time").time()))
+                updates: list[tuple[str, dict[str, Any], int]] = []
+                for registration_id in registration_ids:
+                    row = by_id[registration_id]
+                    previous = allocations["items"].get(registration_id, {})
+                    previous = previous if isinstance(previous, dict) else {}
+                    current_version = previous.get("allocationVersion", 0) if isinstance(previous.get("allocationVersion", 0), int) else 0
+                    if isinstance(expected_versions, dict) and registration_id in expected_versions:
+                        expected_version = expected_versions[registration_id]
+                        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+                            raise ValueError("expected_allocation_versions values must be non-negative integers")
+                        if expected_version != current_version:
+                            raise EventConflict("allocation changed; refresh the list and try again")
+                    current_number = previous.get("allocationNumber") if isinstance(previous.get("allocationNumber"), int) else None
+                    if current_number is None:
+                        raise EventConflict(f"registration {registration_id} has no assigned number")
+                    safety_error = allocation_change_error(
+                        check_in_status=row.get("check_in_status"),
+                        current_number=current_number,
+                        requested_status="unassigned",
+                    )
+                    if safety_error:
+                        raise EventConflict(f"registration {registration_id}: {safety_error}")
+                    updates.append((registration_id, previous, current_number))
+
+                history_entries = []
+                for registration_id, previous, old_number in updates:
+                    allocations["items"][registration_id] = {
+                        "allocationNumber": None,
+                        "status": "unassigned",
+                        "assignedAt": previous.get("assignedAt"),
+                        "updatedAt": now,
+                        "allocationVersion": (previous.get("allocationVersion", 0) if isinstance(previous.get("allocationVersion", 0), int) else 0) + 1,
+                        **({"retiredNumber": previous.get("retiredNumber")} if isinstance(previous.get("retiredNumber"), int) else {}),
+                    }
+                    registration_reference = by_id[registration_id].get("registration_reference") or display_registration_reference(registration_id)
+                    history_entries.append({
+                        "id": f"allocation-history-{uuid.uuid4().hex}",
+                        "registration_id": registration_id,
+                        "registration_reference": registration_reference,
+                        "old_number": old_number,
+                        "new_number": None,
+                        "changed_by_user_id": auth.subject,
+                        "changed_by_user_name": None,
+                        "changed_at": now,
+                        "reason": reason_text,
+                    })
+                allocations["history"] = (allocations.get("history", []) + history_entries)[-2000:]
+                save_allocations_state()
+                return _response(200, {"total_processed": len(registration_ids), "unassigned": len(registration_ids), "skipped": 0, "errors": []}, request_id)
             if route == "POST /organizer/events/{eventId}/allocations/auto-assign":
                 body = _json_body(event)
                 start_number = _positive_integer(body.get("start_number", body.get("startNumber")), "start_number")
@@ -1677,6 +1758,10 @@ def _route(event: dict[str, Any]) -> str:
         return "GET /organizer/events/{eventId}/allocations.csv"
     if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/batch"):
         return "POST /organizer/events/{eventId}/allocations/batch"
+    if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/unassign"):
+        return "POST /organizer/events/{eventId}/allocations/unassign"
+    if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/bulk-unassign"):
+        return "POST /organizer/events/{eventId}/allocations/bulk-unassign"
     if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/auto-assign"):
         return "POST /organizer/events/{eventId}/allocations/auto-assign"
     if method == "POST" and path.startswith("/organizer/events/") and path.endswith("/allocations/publish"):
@@ -2469,6 +2554,15 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
     result = []
     for row in rows:
         saved = allocations["items"].get(row["registrationId"], {})
+        saved_status = saved.get("status", "unassigned") if isinstance(saved, dict) else "unassigned"
+        saved_number = saved.get("allocationNumber") if isinstance(saved, dict) else None
+        # Treat a stale number on an unassigned/withdrawn record as cleared at
+        # the read boundary. This keeps organizer/public exports consistent
+        # while older compatibility records are being repaired.
+        allocation_number = saved_number if saved_status in {"draft", "published"} and isinstance(saved_number, int) else None
+        allocation_status = saved_status if saved_status in {"draft", "published", "withdrawn", "unassigned"} else "unassigned"
+        if allocation_status in {"draft", "published"} and allocation_number is None:
+            allocation_status = "unassigned"
         result.append({
             "id": row["registrationId"],
             "registration_reference": row.get("registrationReference") or display_registration_reference(row["registrationId"]),
@@ -2482,8 +2576,8 @@ def _allocation_views(client: Any, *, organization_id: str, event_id: str, compa
             "team_name": None,
             "gender": row.get("gender"),
             "age": row.get("age"),
-            "allocation_number": saved.get("allocationNumber") if isinstance(saved, dict) else None,
-            "allocation_status": saved.get("status", "unassigned") if isinstance(saved, dict) else "unassigned",
+            "allocation_number": allocation_number,
+            "allocation_status": allocation_status,
             "allocation_assigned_at": saved.get("assignedAt") if isinstance(saved, dict) else None,
             "allocation_updated_at": saved.get("updatedAt") if isinstance(saved, dict) else None,
             "allocation_version": saved.get("allocationVersion", 0) if isinstance(saved, dict) and isinstance(saved.get("allocationVersion", 0), int) else 0,
@@ -2535,9 +2629,13 @@ def _allocation_csv(
         "registered_at",
         "allocation_updated_at",
     ])
-    for row in sorted(rows, key=lambda item: (item.get("allocation_number") is None, item.get("allocation_number") or 0, str(item.get("participant_name") or "").casefold())):
+    for row in sorted(rows, key=lambda item: (
+        not (item.get("allocation_status") in {"draft", "published"} and isinstance(item.get("allocation_number"), int)),
+        item.get("allocation_number") or 0,
+        str(item.get("participant_name") or "").casefold(),
+    )):
         # Keep assigned numbers at the top while retaining deterministic name order.
-        number = row.get("allocation_number")
+        number = row.get("allocation_number") if row.get("allocation_status") in {"draft", "published"} else None
         writer.writerow([
             _csv_cell(row.get("registration_reference")),
             _csv_cell(row.get("participant_name")),

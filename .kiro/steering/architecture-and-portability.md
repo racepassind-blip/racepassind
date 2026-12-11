@@ -118,7 +118,7 @@ into the roster index. Attendee filters and export remain release work. Bib
 management extends this organizer boundary with event-scoped allocation plans,
 safe auto-assignment of only unassigned confirmed registrations (optionally scoped
 to the visible registration set), reconciliation of duplicates/range conflicts,
-all-or-nothing batch changes, explicit no-show/restore transitions, actor/timestamp/
+all-or-nothing assignment and bulk-unassignment changes, explicit no-show/restore transitions, actor/timestamp/
 reason history, spreadsheet-safe CSV export, and a printable start-list path with
 event metadata and SportPass branding in both spreadsheet and print outputs. The
 organizer roster defaults to assigned bib-number order (unassigned entries last)

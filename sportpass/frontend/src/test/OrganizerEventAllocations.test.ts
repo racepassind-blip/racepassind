@@ -1,4 +1,4 @@
-import { buildAllocationPrintDocument, sortAllocations } from "@/pages/OrganizerEventAllocations";
+import { buildAllocationPrintDocument, isAllocationSelectable, sortAllocations } from "@/pages/OrganizerEventAllocations";
 import type { AllocationRegistration } from "@/hooks/useAllocations";
 
 const row = (id: string, number: number | null, status: AllocationRegistration["allocation_status"] = "published"): AllocationRegistration => ({
@@ -47,6 +47,16 @@ describe("bib start-list printing", () => {
     expect(html).toContain("SportPass India · Bib allocation list");
     expect(html).not.toContain("<script>alert(1)</script>");
   });
+
+  it("does not print a stale number from an unassigned row", () => {
+    const html = buildAllocationPrintDocument([
+      row("Cleared", 7, "unassigned"),
+      row("Assigned", 8, "published"),
+    ], "Asha 5K", "Bib number");
+
+    expect(html).not.toContain(">7<");
+    expect(html).toContain(">8<");
+  });
 });
 
 describe("bib allocation sorting", () => {
@@ -65,5 +75,11 @@ describe("bib allocation sorting", () => {
     ], "category").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom"]);
     expect(sortAllocations(rows, "registered").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
     expect(sortAllocations(rows, "status").map((item) => item.participant_name)).toEqual(["Asha", "Bala", "Tom", "Waiting"]);
+  });
+
+  it("only selects assigned participants who have not checked in", () => {
+    expect(isAllocationSelectable(row("Assigned", 1))).toBe(true);
+    expect(isAllocationSelectable(row("Cleared", 1, "unassigned"))).toBe(false);
+    expect(isAllocationSelectable({ ...row("Checked in", 2), check_in_status: "checked_in" })).toBe(false);
   });
 });

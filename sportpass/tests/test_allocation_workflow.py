@@ -61,6 +61,15 @@ def test_auto_assign_does_not_reuse_retired_number_from_published_no_show():
     assert result["assignments"] == [{"registration_id": "r-new", "allocation_number": 2}]
 
 
+def test_auto_assign_ignores_stale_number_on_unassigned_record():
+    rows = [_row("r-new", "New participant", "2026-01-01T00:00:00+00:00")]
+    saved = {"r-old": {"allocationNumber": 1, "status": "unassigned"}}
+
+    result = build_auto_assignments(rows, saved, start_number=1, end_number=1)
+
+    assert result["assignments"] == [{"registration_id": "r-new", "allocation_number": 1}]
+
+
 def test_auto_assign_can_be_limited_to_visible_registration_ids():
     rows = [
         _row("r-a", "Asha", "2026-01-01T00:00:00+00:00"),
@@ -119,6 +128,17 @@ def test_reconciliation_excludes_withdrawn_participants_from_publish_readiness()
     assert result["counts"]["withdrawn"] == 1
     assert result["counts"]["unassigned"] == 0
     assert result["ready_for_publish"] is True
+
+
+def test_reconciliation_treats_stale_unassigned_number_as_unassigned():
+    rows = [_row("r-1", "Asha", "2026-01-01T00:00:00+00:00")]
+    saved = {"r-1": {"allocationNumber": 7, "status": "unassigned"}}
+
+    result = allocation_reconciliation(rows, saved)
+
+    assert result["counts"]["assigned"] == 0
+    assert result["counts"]["unassigned"] == 1
+    assert result["issues"][0]["type"] == "unassigned"
 
 
 def test_allocation_csv_is_sorted_and_neutralizes_spreadsheet_formulas():

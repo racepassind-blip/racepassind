@@ -86,6 +86,19 @@ export interface AllocationBatchResult {
   errors: string[];
 }
 
+export interface BulkUnassignRequest {
+  registrationIds: string[];
+  expectedAllocationVersions?: Record<string, number>;
+  reason?: string;
+}
+
+export interface BulkUnassignResult {
+  total_processed: number;
+  unassigned: number;
+  skipped: number;
+  errors: string[];
+}
+
 export interface PublishRequest {
   notify_participants: boolean;
 }
@@ -229,6 +242,33 @@ export function useBatchAllocate(eventId: string) {
       queryClient.invalidateQueries({
         queryKey: ["allocation-summary", eventId],
       });
+      queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });
+    },
+  });
+}
+
+// Clear bib numbers for several participants in one optimistic-safe operation.
+// The backend applies the whole selection atomically and rejects stale rows so
+// a concurrent check-in or edit cannot silently overwrite an organizer's work.
+export function useBulkUnassign(eventId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: BulkUnassignRequest) =>
+      apiRequest<BulkUnassignResult>(`/organizer/events/${eventId}/allocations/unassign`, {
+        method: "POST",
+        body: JSON.stringify({
+          registration_ids: payload.registrationIds,
+          expected_allocation_versions: payload.expectedAllocationVersions,
+          reason: payload.reason,
+        }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["allocations", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-summary", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocation-reconciliation", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["allocations-history", eventId] });
       queryClient.invalidateQueries({ queryKey: ["start-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-number-list", eventId] });
       queryClient.invalidateQueries({ queryKey: ["public-start-list", eventId] });

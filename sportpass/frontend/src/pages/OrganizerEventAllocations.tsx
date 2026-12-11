@@ -1,4 +1,4 @@
-import { useState, useMemo, type DragEvent } from "react";
+import { useEffect, useState, useMemo, type DragEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import {
   CardFooter,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,7 +30,7 @@ import { OrganizerDashboardLayout } from "@/components/OrganizerDashboardLayout"
 import { WorkspacePageHeader } from "@/components/WorkspacePageHeader";
 import { EventFeatureDisabled } from "@/components/EventFeatureDisabled";
 import { useFreeEventLock } from "@/hooks/useFreeEventLock";
-import { useAllocations, useBatchAllocate, usePublishAllocations, useEditAllocation, useAllocationConfig, useAllocationReconciliation, useAutoAssign, useSetAllocationStatus } from "@/hooks/useAllocations";
+import { useAllocations, useBatchAllocate, useBulkUnassign, usePublishAllocations, useEditAllocation, useAllocationConfig, useAllocationReconciliation, useAutoAssign, useSetAllocationStatus } from "@/hooks/useAllocations";
 import type { AllocationRegistration, AllocationRule } from "@/hooks/useAllocations";
 import { downloadApiFile } from "@/lib/api";
 import { getSportConfig } from "@/data/sportConfig";
@@ -62,6 +63,18 @@ export interface AllocationPrintMetadata {
 
 export type AllocationSort = "bib" | "participant" | "category" | "registered" | "status";
 
+export function isAllocationSelectable(allocation: AllocationRegistration): boolean {
+  return (allocation.allocation_status === "draft" || allocation.allocation_status === "published")
+    && allocation.allocation_number != null
+    && allocation.check_in_status !== "checked_in"
+    && allocation.check_in_status !== "completed";
+}
+
+function hasVisibleAllocationNumber(allocation: AllocationRegistration): boolean {
+  return (allocation.allocation_status === "draft" || allocation.allocation_status === "published")
+    && allocation.allocation_number != null;
+}
+
 const allocationSortLabels: Record<AllocationSort, string> = {
   bib: "Bib number (low to high)",
   participant: "Participant name (A–Z)",
@@ -80,8 +93,8 @@ export function sortAllocations(rows: AllocationRegistration[], sortBy: Allocati
   const sorted = [...rows];
   sorted.sort((a, b) => {
     if (sortBy === "bib") {
-      const aUnassigned = a.allocation_number == null;
-      const bUnassigned = b.allocation_number == null;
+      const aUnassigned = !hasVisibleAllocationNumber(a);
+      const bUnassigned = !hasVisibleAllocationNumber(b);
       if (aUnassigned !== bUnassigned) return aUnassigned ? 1 : -1;
       if (!aUnassigned && !bUnassigned && a.allocation_number !== b.allocation_number) {
         return (a.allocation_number ?? 0) - (b.allocation_number ?? 0);
@@ -106,7 +119,7 @@ export function sortAllocations(rows: AllocationRegistration[], sortBy: Allocati
 
 export function buildAllocationPrintDocument(rows: AllocationRegistration[], eventName: string, numberLabel: string, metadata: AllocationPrintMetadata = {}): string {
   const printableRows = rows
-    .filter((row) => row.allocation_status !== "withdrawn" && row.allocation_number != null)
+    .filter((row) => (row.allocation_status === "draft" || row.allocation_status === "published") && row.allocation_number != null)
     .sort((a, b) => (a.allocation_number ?? 0) - (b.allocation_number ?? 0));
   const body = printableRows.map((row) => `<tr><td>${escapeHtml(row.allocation_number)}</td><td>${escapeHtml(row.participant_name)}</td><td>${escapeHtml(row.category_name || "General admission")}</td><td>${escapeHtml(row.registration_reference)}</td></tr>`).join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(eventName)} · ${escapeHtml(numberLabel)} list</title><style>body{font-family:Arial,sans-serif;color:#172033;padding:28px}header{border-bottom:3px solid #f37928;padding-bottom:16px}h1{margin:0 0 6px;font-size:24px}h2{margin:0 0 6px;font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:#f37928}p{color:#5d6678;margin:4px 0}.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}.meta strong{display:block;color:#172033;font-size:13px;margin-top:3px}table{border-collapse:collapse;width:100%;margin-top:24px}th,td{border:1px solid #d8dce5;padding:9px;text-align:left}th{background:#f3f5f8}.footer{border-top:1px solid #d8dce5;color:#7a8495;font-size:11px;margin-top:28px;padding-top:10px;text-align:center}@media print{body{padding:0}.footer{position:fixed;bottom:0;left:0;right:0}}</style></head><body><header><h2>SportPass India</h2><h1>${escapeHtml(eventName)}</h1><p>${escapeHtml(numberLabel)} allocation list · ${printableRows.length} assigned participants</p><div class="meta"><div>Event date<strong>${escapeHtml(metadata.eventDate || "Not provided")}</strong></div><div>Location<strong>${escapeHtml(metadata.location || "Not provided")}</strong></div><div>Prepared for<strong>Event operations</strong></div></div></header><table><thead><tr><th>${escapeHtml(numberLabel)}</th><th>Participant</th><th>Category</th><th>Registration reference</th></tr></thead><tbody>${body}</tbody></table><div class="footer">SportPass India · Bib allocation list</div><script>window.onload=()=>window.print();</script></body></html>`;
@@ -127,6 +140,7 @@ const OrganizerEventAllocations = () => {
   const editAllocation = useEditAllocation(eventId || "");
   const autoAssign = useAutoAssign(eventId || "");
   const setAllocationStatus = useSetAllocationStatus(eventId || "");
+  const bulkUnassign = useBulkUnassign(eventId || "");
 
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -147,6 +161,7 @@ const OrganizerEventAllocations = () => {
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [editingRegistration, setEditingRegistration] = useState<string | null>(null);
   const [newNumber, setNewNumber] = useState<number | "">("");
+  const [selectedAllocationIds, setSelectedAllocationIds] = useState<Set<string>>(new Set());
 
   const event = dashboard?.event;
 
@@ -175,6 +190,21 @@ const OrganizerEventAllocations = () => {
   const pageCount = Math.max(1, Math.ceil(sortedAllocations.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visibleAllocations = sortedAllocations.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const selectableVisibleAllocations = visibleAllocations.filter(isAllocationSelectable);
+  const selectedVisibleCount = selectableVisibleAllocations.filter((allocation) => selectedAllocationIds.has(allocation.id)).length;
+  const allVisibleSelected = selectableVisibleAllocations.length > 0 && selectedVisibleCount === selectableVisibleAllocations.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    setSelectedAllocationIds((current) => {
+      // Selection follows the current filtered roster. Changing a search or
+      // category filter must not leave hidden participants selected for a
+      // destructive action.
+      const validIds = new Set(filteredAllocations.filter(isAllocationSelectable).map((allocation) => allocation.id));
+      const next = new Set([...current].filter((id) => validIds.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [filteredAllocations]);
 
   // Summary by category
   const summaryByCategory = useMemo(() => {
@@ -389,6 +419,49 @@ const OrganizerEventAllocations = () => {
       await Promise.all([refetchAllocations(), refetchReconciliation()]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update participant status");
+    }
+  };
+
+  const toggleAllocationSelection = (registrationId: string, checked: boolean) => {
+    setSelectedAllocationIds((current) => {
+      const next = new Set(current);
+      if (checked) next.add(registrationId);
+      else next.delete(registrationId);
+      return next;
+    });
+  };
+
+  const toggleVisibleSelection = (checked: boolean) => {
+    setSelectedAllocationIds((current) => {
+      const next = new Set(current);
+      for (const allocation of selectableVisibleAllocations) {
+        if (checked) next.add(allocation.id);
+        else next.delete(allocation.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkUnassign = async () => {
+    const selected = allocations.filter((allocation) => selectedAllocationIds.has(allocation.id));
+    if (selected.length === 0) return;
+    const blocked = selected.filter((allocation) => !isAllocationSelectable(allocation));
+    if (blocked.length > 0) {
+      toast.error("Refresh the list and select only assigned participants who have not checked in.");
+      return;
+    }
+    const message = `Unassign ${selected.length} ${numberLabel.toLowerCase()}${selected.length === 1 ? "" : "s"}? The registrations stay active and the numbers will be removed from the public list.`;
+    if (!window.confirm(message)) return;
+    try {
+      await bulkUnassign.mutateAsync({
+        registrationIds: selected.map((allocation) => allocation.id),
+        expectedAllocationVersions: Object.fromEntries(selected.map((allocation) => [allocation.id, allocation.allocation_version])),
+      });
+      setSelectedAllocationIds(new Set());
+      toast.success(`${selected.length} ${numberLabel.toLowerCase()}${selected.length === 1 ? "" : "s"} unassigned.`);
+      await Promise.all([refetchAllocations(), refetchReconciliation()]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not unassign participants");
     }
   };
 
@@ -745,12 +818,38 @@ const OrganizerEventAllocations = () => {
                 </Select>
               </div>
             </div>
+            {selectedAllocationIds.size > 0 && (
+              <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm font-medium text-amber-950">
+                  {selectedAllocationIds.size} participant{selectedAllocationIds.size === 1 ? "" : "s"} selected
+                  <span className="ml-1 font-normal text-amber-900/80">for bib unassignment</span>
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full border-amber-300 text-amber-900 hover:bg-amber-100 sm:w-auto"
+                  onClick={() => void handleBulkUnassign()}
+                  disabled={bulkUnassign.isPending || setAllocationStatus.isPending}
+                >
+                  <CircleOff className="mr-2 h-4 w-4" />
+                  {bulkUnassign.isPending ? "Unassigning…" : "Unassign selected"}
+                </Button>
+              </div>
+            )}
           </CardHeader>
           <CardContent>
             <div className="rounded-md border">
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead className="w-12">
+                      <Checkbox
+                        aria-label="Select all visible assigned participants"
+                        checked={someVisibleSelected ? "indeterminate" : allVisibleSelected}
+                        onCheckedChange={(checked) => toggleVisibleSelection(checked === true)}
+                        disabled={selectableVisibleAllocations.length === 0 || bulkUnassign.isPending}
+                      />
+                    </TableHead>
                     <TableHead>{numberLabel}</TableHead>
                     <TableHead>Participant</TableHead>
                     <TableHead>Category</TableHead>
@@ -762,8 +861,16 @@ const OrganizerEventAllocations = () => {
                 <TableBody>
                   {visibleAllocations.map((alloc) => (
                     <TableRow key={alloc.id}>
+                      <TableCell className="align-top">
+                        <Checkbox
+                          aria-label={`Select ${alloc.participant_name}`}
+                          checked={selectedAllocationIds.has(alloc.id)}
+                          onCheckedChange={(checked) => toggleAllocationSelection(alloc.id, checked === true)}
+                          disabled={!isAllocationSelectable(alloc) || bulkUnassign.isPending || setAllocationStatus.isPending}
+                        />
+                      </TableCell>
                       <TableCell>
-                        {alloc.allocation_number ? (
+                        {hasVisibleAllocationNumber(alloc) ? (
                           <div className="flex items-center gap-2">
                             <span className="font-mono font-bold">{alloc.allocation_number}</span>
                             {alloc.allocation_status === "published" && (
@@ -832,7 +939,7 @@ const OrganizerEventAllocations = () => {
                   ))}
                   {filteredAllocations.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                      <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
                         No participants found matching your filters
                       </TableCell>
                     </TableRow>

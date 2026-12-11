@@ -107,6 +107,8 @@ def test_organizer_operations_routes_are_normalized():
     assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations/reconciliation"}) == "GET /organizer/events/{eventId}/allocations/reconciliation"
     assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/allocations.csv"}) == "GET /organizer/events/{eventId}/allocations.csv"
     assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/allocations/auto-assign"}) == "POST /organizer/events/{eventId}/allocations/auto-assign"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/allocations/unassign"}) == "POST /organizer/events/{eventId}/allocations/unassign"
+    assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/allocations/bulk-unassign"}) == "POST /organizer/events/{eventId}/allocations/bulk-unassign"
     assert _route({"httpMethod": "PATCH", "path": "/organizer/events/event-1/allocations/registration-1"}) == "PATCH /organizer/events/{eventId}/allocations/{registrationId}"
     assert _route({"httpMethod": "POST", "path": "/organizer/events/event-1/race-results/publish"}) == "POST /organizer/events/{eventId}/race-results/publish"
     assert _route({"httpMethod": "GET", "path": "/organizer/events/event-1/start-list"}) == "GET /organizer/events/{eventId}/start-list"
@@ -121,6 +123,75 @@ def test_normalized_bib_snapshot_is_used_by_race_result_views():
         "registration-1",
         allocations={"items": {"registration-1": {"allocationNumber": 42, "status": "published"}}},
     ) == 42
+
+
+def test_allocation_views_hide_stale_numbers_from_unassigned_records(monkeypatch):
+    monkeypatch.setattr(event_api, "_race_registration_rows", lambda *args, **kwargs: [{
+        "registrationId": "registration-1",
+        "participantName": "Asha",
+        "status": "confirmed",
+        "checkInStatus": "not_checked_in",
+        "registrationReference": "SP-AAAA-BBBB",
+        "participantEmail": "asha@example.test",
+        "participantPhone": None,
+        "categoryName": "General",
+        "ticketName": "Entry",
+        "gender": None,
+        "age": None,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+    }])
+
+    rows = event_api._allocation_views(
+        object(),
+        organization_id="org-1",
+        event_id="event-1",
+        compatibility={},
+        allocations={"items": {"registration-1": {"allocationNumber": 12, "status": "unassigned"}}},
+    )
+
+    assert rows[0]["allocation_number"] is None
+    assert rows[0]["allocation_status"] == "unassigned"
+
+
+def test_bulk_unassign_clears_selected_numbers_atomically(monkeypatch):
+    import types
+
+    state = {
+        "items": {
+            "registration-1": {"allocationNumber": 12, "status": "published", "allocationVersion": 3},
+            "registration-2": {"allocationNumber": 13, "status": "draft", "allocationVersion": 1},
+        },
+        "history": [],
+        "plan": None,
+    }
+    raw_rows = [
+        {"registrationId": "registration-1", "participantName": "Asha", "status": "confirmed", "checkInStatus": "not_checked_in", "registrationReference": "SP-AAAA-BBBB", "createdAt": "2026-01-01T00:00:00+00:00"},
+        {"registrationId": "registration-2", "participantName": "Bala", "status": "confirmed", "checkInStatus": "not_checked_in", "registrationReference": "SP-CCCC-DDDD", "createdAt": "2026-01-02T00:00:00+00:00"},
+    ]
+    monkeypatch.setattr(event_api, "_authenticated", lambda event: types.SimpleNamespace(subject="organizer-1", roles={"organizer"}))
+    monkeypatch.setattr(event_api, "_organizer_event_context", lambda *args, **kwargs: ("org-1", {}))
+    monkeypatch.setattr(event_api, "_compatibility_from_item", lambda item: {})
+    monkeypatch.setattr(event_api, "_normalized_operations_enabled", lambda item: False)
+    monkeypatch.setattr(event_api, "_allocation_state", lambda compatibility: state)
+    monkeypatch.setattr(event_api, "_race_registration_rows", lambda *args, **kwargs: raw_rows)
+    monkeypatch.setattr(event_api, "_patch_event_compatibility", lambda *args, **kwargs: None)
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda *args, **kwargs: object()))
+
+    response = event_api.handler({
+        "routeKey": "POST /organizer/events/{eventId}/allocations/unassign",
+        "pathParameters": {"eventId": "event-1"},
+        "body": json.dumps({
+            "registration_ids": ["registration-1", "registration-2"],
+            "expected_allocation_versions": {"registration-1": 3, "registration-2": 1},
+        }),
+        "requestContext": {"requestId": "request-1"},
+    }, object())
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["unassigned"] == 2
+    assert state["items"]["registration-1"]["allocationNumber"] is None
+    assert state["items"]["registration-2"]["allocationNumber"] is None
+    assert [entry["old_number"] for entry in state["history"]] == [12, 13]
 
 
 def test_organizer_addon_guidance_route_is_normalized_and_truthful():

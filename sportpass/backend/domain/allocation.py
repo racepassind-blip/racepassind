@@ -108,7 +108,7 @@ def build_auto_assignments(
     used_numbers = {
         number
         for saved in saved_items.values()
-        for number in ([_saved_number(saved)] if _saved_status(saved) != "withdrawn" else []) + [_saved_retired_number(saved)]
+        for number in ([_saved_number(saved)] if _saved_status(saved) in {"draft", "published"} else []) + [_saved_retired_number(saved)]
         if number is not None
     }
     candidates: list[dict[str, Any]] = []
@@ -197,7 +197,7 @@ def allocation_reconciliation(
         counts["total"] += 1
         saved = saved_items.get(registration_id, {})
         status = _saved_status(saved)
-        number = _saved_number(saved)
+        number = _saved_number(saved) if status in {"draft", "published"} else None
         if status == "withdrawn":
             counts["withdrawn"] += 1
             continue
